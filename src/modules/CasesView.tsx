@@ -19,6 +19,7 @@ import {
   Download,
   Calculator,
   X,
+  AlertTriangle,
 } from 'lucide-react';
 import type {
   CaseNote,
@@ -145,6 +146,9 @@ export const CasesView: React.FC<CasesViewProps> = ({
   const [agreedFeesJod, setAgreedFeesJod] = useState('');
   const [factsSummary, setFactsSummary] = useState('');
   const [saving, setSaving] = useState(false);
+  const [caseSyncError, setCaseSyncError] = useState<string | null>(null);
+  const [pageSyncError, setPageSyncError] = useState<string | null>(null);
+  const [syncBaseCase, setSyncBaseCase] = useState<LegalCase | null | undefined>(undefined);
   const [deleteTarget, setDeleteTarget] = useState<LegalCase | null>(null);
   const [subDeleteTarget, setSubDeleteTarget] = useState<{
     collection: 'hearings' | 'procedures' | 'documents' | 'judgments' | 'case_notes';
@@ -275,6 +279,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
     setClaimAmountJod('');
     setAgreedFeesJod('');
     setFactsSummary('');
+    setCaseSyncError(null);
+    setSyncBaseCase(undefined);
     setCaseModalOpen(true);
   };
 
@@ -297,6 +303,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
     setClaimAmountJod(c.claimAmountJod != null ? String(c.claimAmountJod) : '');
     setAgreedFeesJod(c.agreedFeesJod != null ? String(c.agreedFeesJod) : '');
     setFactsSummary(c.factsSummary ?? '');
+    setCaseSyncError(null);
+    setSyncBaseCase(undefined);
     setCaseModalOpen(true);
   };
 
@@ -313,8 +321,10 @@ export const CasesView: React.FC<CasesViewProps> = ({
     const client = activeClients.find((c) => c.id === clientId);
     if (!caseNumber.trim() || !title.trim() || !client) return;
     setSaving(true);
+    setCaseSyncError(null);
     try {
       const isNew = !editingCase;
+      const previousCaseForSync = syncBaseCase !== undefined ? syncBaseCase : editingCase;
       const id = editingCase?.id ?? makeSafeId('case');
       const internalFileNumber =
         editingCase?.internalFileNumber ??
@@ -323,47 +333,45 @@ export const CasesView: React.FC<CasesViewProps> = ({
       const chosenOpponents = activeOpponents.filter((o) => selectedOpponentIds.includes(o.id)).slice(0, 15);
       const parsedAgreedFees = agreedFeesJod ? Number(agreedFeesJod) : 0;
 
+      const casePayload = {
+        caseNumber: cleanText(caseNumber, 60),
+        internalFileNumber,
+        title: cleanText(title, 200),
+        caseType,
+        courtLevel,
+        courtName: cleanText(courtName, 160),
+        chamberName: cleanText(chamberName, 120),
+        clientId: client.id,
+        clientNameSnapshot: cleanText(client.fullName, 160),
+        clientRole,
+        opponentIds: chosenOpponents.map((o) => o.id),
+        opponentNamesSnapshot: chosenOpponents.map((o) => cleanText(o.fullName, 160)),
+        assignedLawyerId: assigned.uid,
+        assignedLawyerName: cleanText(assigned.fullName, 120),
+        collaboratorUserIds: [],
+        poaId: poaId || undefined,
+        registrationDate,
+        status,
+        confidentialityLevel:
+          user.role === 'owner'
+            ? confidentialityLevel
+            : confidentialityLevel === 'owner_only'
+              ? 'restricted'
+              : confidentialityLevel,
+        claimAmountJod: claimAmountJod ? Number(claimAmountJod) : 0,
+        agreedFeesJod: parsedAgreedFees,
+        factsSummary: cleanText(factsSummary, 4000),
+        isDeleted: editingCase?.isDeleted ?? false,
+        createdBy: editingCase?.createdBy ?? user.uid,
+      };
+
       await saveEntity(
         user,
         'cases',
         id,
-        {
-          caseNumber: cleanText(caseNumber, 60),
-          internalFileNumber,
-          title: cleanText(title, 200),
-          caseType,
-          courtLevel,
-          courtName: cleanText(courtName, 160),
-          chamberName: cleanText(chamberName, 120),
-          clientId: client.id,
-          clientNameSnapshot: cleanText(client.fullName, 160),
-          clientRole,
-          opponentIds: chosenOpponents.map((o) => o.id),
-          opponentNamesSnapshot: chosenOpponents.map((o) => cleanText(o.fullName, 160)),
-          assignedLawyerId: assigned.uid,
-          assignedLawyerName: cleanText(assigned.fullName, 120),
-          collaboratorUserIds: [],
-          poaId: poaId || undefined,
-          registrationDate,
-          status,
-          confidentialityLevel: user.role === 'owner' ? confidentialityLevel : confidentialityLevel === 'owner_only' ? 'restricted' : confidentialityLevel,
-          claimAmountJod: claimAmountJod ? Number(claimAmountJod) : 0,
-          agreedFeesJod: parsedAgreedFees,
-          factsSummary: cleanText(factsSummary, 4000),
-          isDeleted: editingCase?.isDeleted ?? false,
-          createdBy: editingCase?.createdBy ?? user.uid,
-        },
+        casePayload,
         isNew,
         isNew ? `فتح ملف قضية جديد رقم ${caseNumber}: ${title}` : `تحديث ملف القضية رقم ${caseNumber}`
-      );
-
-      // SEC-02: Sync assignedLawyerIds onto linked client, opponents, and POA for scoped lawyer access
-      await syncCasePartyAssignments(
-        user,
-        assigned.uid,
-        client.id,
-        chosenOpponents.map((o) => o.id),
-        poaId || undefined
       );
 
       // Automatically record matching fee_agreement ledger entry when opening a case with agreed fees
@@ -393,23 +401,53 @@ export const CasesView: React.FC<CasesViewProps> = ({
         );
       }
 
-      await addTimelineEvent(
-        user,
-        id,
-        assigned.uid,
-        isNew ? 'case_created' : 'status_changed',
-        isNew
-          ? `فتح ملف القضية (${caseNumber}) أمام ${courtName} للموكل ${client.fullName}`
-          : `تحديث بيانات القضية — الحالة الحالية: ${CASE_STATUS_LABELS[status]}`,
-        id
-      );
+      if (isNew || syncBaseCase === undefined) {
+        await addTimelineEvent(
+          user,
+          id,
+          assigned.uid,
+          isNew ? 'case_created' : 'status_changed',
+          isNew
+            ? `فتح ملف القضية (${caseNumber}) أمام ${courtName} للموكل ${client.fullName}`
+            : `تحديث بيانات القضية — الحالة الحالية: ${CASE_STATUS_LABELS[status]}`,
+          id
+        );
+      }
 
+      // SEC-02: Synchronize assignedLawyerIds (grant + revoke) on linked client, opponents, and POA.
+      // Never ignore errors silently; keep modal open if synchronization did not complete.
+      const savedCaseSnapshot: LegalCase = {
+        id,
+        ...casePayload,
+      };
+      const syncResult = await syncCasePartyAssignments({
+        actor: user,
+        previousCase: previousCaseForSync,
+        nextCase: savedCaseSnapshot,
+        allCases: data.cases,
+      });
+
+      if (!syncResult.ok) {
+        setSyncBaseCase(previousCaseForSync ?? null);
+        setEditingCase(savedCaseSnapshot);
+        setCaseSyncError(
+          syncResult.errorMessageAr ||
+            'تم حفظ القضية، لكن تعذّر تحديث صلاحيات الوصول على السجلات المرتبطة. لم تكتمل العملية.'
+        );
+        await onRefresh();
+        return;
+      }
+
+      setSyncBaseCase(undefined);
+      setCaseSyncError(null);
       setCaseModalOpen(false);
       await onRefresh();
       if (isNew) {
         onSelectCase(id);
         setActiveTab('overview');
       }
+    } catch {
+      setCaseSyncError('تعذّر حفظ بيانات القضية أو مزامنة صلاحيات الأطراف المرتبطة. يُرجى المحاولة مجدداً.');
     } finally {
       setSaving(false);
     }
@@ -836,6 +874,159 @@ export const CasesView: React.FC<CasesViewProps> = ({
       setSaving(false);
     }
   };
+
+  const closeCaseModal = () => {
+    setCaseModalOpen(false);
+    setCaseSyncError(null);
+    setSyncBaseCase(undefined);
+  };
+
+  const caseEditorModal = (
+    <Modal
+      open={caseModalOpen}
+      onClose={closeCaseModal}
+      title={editingCase ? 'تعديل ملف القضية' : 'فتح ملف قضية جديد'}
+      maxWidthClass="max-w-3xl"
+    >
+      <form onSubmit={handleSaveCase} className="space-y-4">
+        {caseSyncError && (
+          <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-xs text-red-700 dark:text-red-300 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{caseSyncError}</span>
+          </div>
+        )}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className={labelClass}>رقم القضية في المحكمة *</label>
+            <input type="text" required maxLength={60} value={caseNumber} onChange={(e) => setCaseNumber(e.target.value)} placeholder="مثال: 1420/2026" className={`${inputClass} font-mono`} />
+          </div>
+          <div>
+            <label className={labelClass}>تاريخ التسجيل *</label>
+            <input type="date" required value={registrationDate} onChange={(e) => setRegistrationDate(e.target.value)} className={`${inputClass} font-mono`} />
+          </div>
+          <div className="sm:col-span-2">
+            <label className={labelClass}>عنوان وموضوع القضية *</label>
+            <input type="text" required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="مثال: مطالبة مالية عن عقد توريد تجاري" className={inputClass} />
+          </div>
+          <div>
+            <label className={labelClass}>الموكل *</label>
+            <select required value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputClass}>
+              <option value="">اختر الموكل...</option>
+              {activeClients.map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={labelClass}>صفة الموكل *</label>
+            <select value={clientRole} onChange={(e) => setClientRole(e.target.value as ClientRoleInCase)} className={inputClass}>
+              {Object.entries(CLIENT_ROLE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </div>
+          <div className="sm:col-span-2">
+            <label className={labelClass}>الخصوم في القضية (يمكن اختيار حتى 15 خصماً)</label>
+            {activeOpponents.length === 0 ? (
+              <div className="text-xs text-slate-500 p-2.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700">
+                لا يوجد خصوم مسجّلون بعد — يمكنك إضافتهم من قسم «الموكلين والخصوم».
+              </div>
+            ) : (
+              <div className="max-h-32 overflow-y-auto p-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {activeOpponents.map((o) => {
+                  const checked = selectedOpponentIds.includes(o.id);
+                  return (
+                    <label
+                      key={o.id}
+                      className={`flex items-center gap-2 text-xs px-2 py-1.5 rounded cursor-pointer ${
+                        checked ? 'bg-[#1E3A5F]/10 text-[#1E3A5F] dark:text-sky-300 font-semibold' : 'hover:bg-slate-50 dark:hover:bg-slate-900'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleOpponentSelection(o.id)}
+                      />
+                      <span className="truncate">{o.fullName}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          <div>
+            <label className={labelClass}>الوكالة المرتبطة</label>
+            <select value={poaId} onChange={(e) => setPoaId(e.target.value)} className={inputClass}>
+              <option value="">غير مرتبطة حالياً</option>
+              {data.poas.filter((p) => !p.isDeleted && (!clientId || p.clientId === clientId)).map((p) => (
+                <option key={p.id} value={p.id}>{p.poaNumber} — {p.clientNameSnapshot}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className={labelClass}>نوع القضية *</label>
+            <select value={caseType} onChange={(e) => setCaseType(e.target.value as CaseType)} className={inputClass}>
+              {Object.entries(CASE_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={labelClass}>درجة المحكمة *</label>
+            <select value={courtLevel} onChange={(e) => setCourtLevel(e.target.value as CourtLevel)} className={inputClass}>
+              {Object.entries(COURT_LEVEL_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={labelClass}>المحكمة *</label>
+            <input list="jordan-courts-list" required maxLength={160} value={courtName} onChange={(e) => setCourtName(e.target.value)} className={inputClass} />
+            <datalist id="jordan-courts-list">
+              {JORDAN_COURTS.map((c) => <option key={c} value={c} />)}
+            </datalist>
+          </div>
+          <div>
+            <label className={labelClass}>الدائرة / الهيئة</label>
+            <input type="text" maxLength={120} value={chamberName} onChange={(e) => setChamberName(e.target.value)} placeholder="مثال: الهيئة الثالثة" className={inputClass} />
+          </div>
+          <div>
+            <label className={labelClass}>المحامي المسؤول *</label>
+            <select value={assignedLawyerId} onChange={(e) => setAssignedLawyerId(e.target.value)} className={inputClass}>
+              {lawyers.map((l) => <option key={l.uid} value={l.uid}>{l.fullName}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={labelClass}>الحالة</label>
+            <select value={status} onChange={(e) => setStatus(e.target.value as CaseStatus)} className={inputClass}>
+              {Object.entries(CASE_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={labelClass}>مستوى السرية</label>
+            <select value={confidentialityLevel} onChange={(e) => setConfidentialityLevel(e.target.value as ConfidentialityLevel)} className={inputClass}>
+              <option value="normal">عادي (فريق المكتب)</option>
+              <option value="restricted">مقيّد (المحامون فقط)</option>
+              {user.role === 'owner' && <option value="owner_only">سري للغاية (المالك فقط)</option>}
+            </select>
+          </div>
+          <div>
+            <label className={labelClass}>قيمة المطالبة (JOD)</label>
+            <input type="number" step="0.001" min="0" value={claimAmountJod} onChange={(e) => setClaimAmountJod(e.target.value)} className={`${inputClass} font-mono`} />
+          </div>
+          <div>
+            <label className={labelClass}>الأتعاب المتفق عليها (JOD)</label>
+            <input type="number" step="0.001" min="0" value={agreedFeesJod} onChange={(e) => setAgreedFeesJod(e.target.value)} className={`${inputClass} font-mono`} />
+          </div>
+          <div className="sm:col-span-2">
+            <label className={labelClass}>ملخص الوقائع والطلبات</label>
+            <textarea rows={3} maxLength={4000} value={factsSummary} onChange={(e) => setFactsSummary(e.target.value)} className={inputClass} />
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <button type="button" onClick={closeCaseModal} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
+            إلغاء
+          </button>
+          <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer disabled:opacity-50">
+            {saving ? 'جارٍ الحفظ...' : editingCase ? 'حفظ التعديلات' : 'إنشاء ملف القضية'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
 
   // -------------------------------------------------------------------------
   // Case File Detail View (8 Interconnected Tabs)
@@ -1540,6 +1731,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
           danger
           busy={saving}
         />
+
+        {caseEditorModal}
       </div>
     );
   }
@@ -1549,6 +1742,22 @@ export const CasesView: React.FC<CasesViewProps> = ({
   // -------------------------------------------------------------------------
   return (
     <div className="space-y-5">
+      {pageSyncError && (
+        <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-xs text-red-700 dark:text-red-300 flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{pageSyncError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPageSyncError(null)}
+            className="text-red-500 hover:text-red-700 cursor-pointer shrink-0"
+            title="إغلاق"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2 flex-1">
           <div className="relative flex-1 min-w-[220px]">
@@ -1654,144 +1863,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
       )}
 
       {/* Create / Edit Case Modal */}
-      <Modal
-        open={caseModalOpen}
-        onClose={() => setCaseModalOpen(false)}
-        title={editingCase ? 'تعديل ملف القضية' : 'فتح ملف قضية جديد'}
-        maxWidthClass="max-w-3xl"
-      >
-        <form onSubmit={handleSaveCase} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className={labelClass}>رقم القضية في المحكمة *</label>
-              <input type="text" required maxLength={60} value={caseNumber} onChange={(e) => setCaseNumber(e.target.value)} placeholder="مثال: 1420/2026" className={`${inputClass} font-mono`} />
-            </div>
-            <div>
-              <label className={labelClass}>تاريخ التسجيل *</label>
-              <input type="date" required value={registrationDate} onChange={(e) => setRegistrationDate(e.target.value)} className={`${inputClass} font-mono`} />
-            </div>
-            <div className="sm:col-span-2">
-              <label className={labelClass}>عنوان وموضوع القضية *</label>
-              <input type="text" required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="مثال: مطالبة مالية عن عقد توريد تجاري" className={inputClass} />
-            </div>
-            <div>
-              <label className={labelClass}>الموكل *</label>
-              <select required value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputClass}>
-                <option value="">اختر الموكل...</option>
-                {activeClients.map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className={labelClass}>صفة الموكل *</label>
-              <select value={clientRole} onChange={(e) => setClientRole(e.target.value as ClientRoleInCase)} className={inputClass}>
-                {Object.entries(CLIENT_ROLE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </select>
-            </div>
-            <div className="sm:col-span-2">
-              <label className={labelClass}>الخصوم في القضية (يمكن اختيار حتى 15 خصماً)</label>
-              {activeOpponents.length === 0 ? (
-                <div className="text-xs text-slate-500 p-2.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700">
-                  لا يوجد خصوم مسجّلون بعد — يمكنك إضافتهم من قسم «الموكلين والخصوم».
-                </div>
-              ) : (
-                <div className="max-h-32 overflow-y-auto p-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  {activeOpponents.map((o) => {
-                    const checked = selectedOpponentIds.includes(o.id);
-                    return (
-                      <label
-                        key={o.id}
-                        className={`flex items-center gap-2 text-xs px-2 py-1.5 rounded cursor-pointer ${
-                          checked ? 'bg-[#1E3A5F]/10 text-[#1E3A5F] dark:text-sky-300 font-semibold' : 'hover:bg-slate-50 dark:hover:bg-slate-900'
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleOpponentSelection(o.id)}
-                        />
-                        <span className="truncate">{o.fullName}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-            <div>
-              <label className={labelClass}>الوكالة المرتبطة</label>
-              <select value={poaId} onChange={(e) => setPoaId(e.target.value)} className={inputClass}>
-                <option value="">غير مرتبطة حالياً</option>
-                {data.poas.filter((p) => !p.isDeleted && (!clientId || p.clientId === clientId)).map((p) => (
-                  <option key={p.id} value={p.id}>{p.poaNumber} — {p.clientNameSnapshot}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className={labelClass}>نوع القضية *</label>
-              <select value={caseType} onChange={(e) => setCaseType(e.target.value as CaseType)} className={inputClass}>
-                {Object.entries(CASE_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className={labelClass}>درجة المحكمة *</label>
-              <select value={courtLevel} onChange={(e) => setCourtLevel(e.target.value as CourtLevel)} className={inputClass}>
-                {Object.entries(COURT_LEVEL_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className={labelClass}>المحكمة *</label>
-              <input list="jordan-courts-list" required maxLength={160} value={courtName} onChange={(e) => setCourtName(e.target.value)} className={inputClass} />
-              <datalist id="jordan-courts-list">
-                {JORDAN_COURTS.map((c) => <option key={c} value={c} />)}
-              </datalist>
-            </div>
-            <div>
-              <label className={labelClass}>الدائرة / الهيئة</label>
-              <input type="text" maxLength={120} value={chamberName} onChange={(e) => setChamberName(e.target.value)} placeholder="مثال: الهيئة الثالثة" className={inputClass} />
-            </div>
-            <div>
-              <label className={labelClass}>المحامي المسؤول *</label>
-              <select value={assignedLawyerId} onChange={(e) => setAssignedLawyerId(e.target.value)} className={inputClass}>
-                {lawyers.map((l) => <option key={l.uid} value={l.uid}>{l.fullName}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className={labelClass}>الحالة</label>
-              <select value={status} onChange={(e) => setStatus(e.target.value as CaseStatus)} className={inputClass}>
-                {Object.entries(CASE_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className={labelClass}>مستوى السرية</label>
-              <select value={confidentialityLevel} onChange={(e) => setConfidentialityLevel(e.target.value as ConfidentialityLevel)} className={inputClass}>
-                <option value="normal">عادي (فريق المكتب)</option>
-                <option value="restricted">مقيّد (المحامون فقط)</option>
-                {user.role === 'owner' && <option value="owner_only">سري للغاية (المالك فقط)</option>}
-              </select>
-            </div>
-            <div>
-              <label className={labelClass}>قيمة المطالبة (JOD)</label>
-              <input type="number" step="0.001" min="0" value={claimAmountJod} onChange={(e) => setClaimAmountJod(e.target.value)} className={`${inputClass} font-mono`} />
-            </div>
-            <div>
-              <label className={labelClass}>الأتعاب المتفق عليها (JOD)</label>
-              <input type="number" step="0.001" min="0" value={agreedFeesJod} onChange={(e) => setAgreedFeesJod(e.target.value)} className={`${inputClass} font-mono`} />
-            </div>
-            <div className="sm:col-span-2">
-              <label className={labelClass}>ملخص الوقائع والطلبات</label>
-              <textarea rows={3} maxLength={4000} value={factsSummary} onChange={(e) => setFactsSummary(e.target.value)} className={inputClass} />
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-            <button type="button" onClick={() => setCaseModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
-              إلغاء
-            </button>
-            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer disabled:opacity-50">
-              {saving ? 'جارٍ الحفظ...' : editingCase ? 'حفظ التعديلات' : 'إنشاء ملف القضية'}
-            </button>
-          </div>
-        </form>
-      </Modal>
+      {caseEditorModal}
 
       <ConfirmActionModal
         open={Boolean(deleteTarget)}
@@ -1799,10 +1871,27 @@ export const CasesView: React.FC<CasesViewProps> = ({
         onConfirm={async () => {
           if (!deleteTarget) return;
           setSaving(true);
+          setPageSyncError(null);
           try {
             await softDeleteEntity(user, 'cases', deleteTarget.id, `القضية ${deleteTarget.caseNumber}`);
+            const syncResult = await syncCasePartyAssignments({
+              actor: user,
+              previousCase: deleteTarget,
+              nextCase: { ...deleteTarget, isDeleted: true },
+              allCases: data.cases,
+            });
             setDeleteTarget(null);
+            if (!syncResult.ok) {
+              setPageSyncError(
+                syncResult.errorMessageAr
+                  ? syncResult.errorMessageAr.replace('تم حفظ بيانات القضية', 'تم نقل القضية إلى سلة المحذوفات')
+                  : 'تم نقل القضية إلى سلة المحذوفات، لكن فشل تحديث صلاحيات الوصول على السجلات المرتبطة.'
+              );
+            }
             await onRefresh();
+          } catch {
+            setDeleteTarget(null);
+            setPageSyncError('تعذّر إتمام نقل القضية أو تحديث صلاحيات الوصول المرتبطة بها.');
           } finally {
             setSaving(false);
           }

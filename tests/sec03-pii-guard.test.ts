@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  assessRedactionSafety,
   hasResidualPii,
   inspectAndSanitizeAttachments,
   redactPiiServerSide,
@@ -91,6 +92,89 @@ describe('SEC-03: Server-Side PII Redaction Engine', () => {
     assert.equal(res.redactedText, safeLegal);
     assert.equal(res.redactionCount, 0);
     assert.equal(hasResidualPii(res.redactedText, SAMPLE_PARTIES), false);
+  });
+
+  it('redacts unregistered Arabic party names in natural phrasing WITHOUT ":" or "-" punctuation', () => {
+    const raw =
+      'تقدم الموكل فادي ناصر الزعبي بدعوى مطالبة مالية ضد الخصم أحمد محمود أمام المحكمة، كما تقدم المدعي سليم الخطيب بلائحة ضد المدعى عليه رامي حسان القضاة وضد المدعى عليه شركة البنيان الأردنية للتجارة.';
+    const res = redactPiiServerSide(raw, { clients: [], opponents: [] });
+
+    for (const leaked of [
+      'فادي ناصر الزعبي',
+      'أحمد محمود',
+      'سليم الخطيب',
+      'رامي حسان القضاة',
+      'شركة البنيان الأردنية للتجارة',
+    ]) {
+      assert.equal(
+        res.redactedText.includes(leaked),
+        false,
+        `Expected natural Arabic party name "${leaked}" to be redacted`
+      );
+    }
+    assert.ok(res.redactionCount >= 5);
+    assert.equal(hasResidualPii(res.redactedText, { clients: [], opponents: [] }), false);
+  });
+
+  it('does NOT falsely redact Arabic legal verbs/prepositions following role nouns', () => {
+    const legalProse =
+      'قام الموكل برفع دعوى فسخ عقد أمام محكمة البداية، وقد طالب المدعي بالتعويض عن الأضرار، بينما دفع المدعى عليه بعدم الاختصاص المكاني.';
+    const res = redactPiiServerSide(legalProse, { clients: [], opponents: [] });
+    assert.equal(res.redactedText, legalProse);
+    assert.equal(res.redactionCount, 0);
+    assert.equal(hasResidualPii(res.redactedText, { clients: [], opponents: [] }), false);
+  });
+
+  it('hasResidualPii & assessRedactionSafety detect unregistered Arabic names, natural phrases, addresses, and varied numbers', () => {
+    const emptyParties: ServerKnownParties = { clients: [], opponents: [] };
+
+    // Natural Arabic role + unregistered name without colon/dash
+    const naturalSamples = [
+      'حضر الموكل فادي ناصر الزعبي الجلسة',
+      'أقر الخصم أحمد محمود بالمبلغ',
+      'تقدم المدعي سليم الخطيب بالبينة',
+      'تبلغ المدعى عليه طارق نواف الحديد المذكرة',
+    ];
+    for (const sample of naturalSamples) {
+      assert.equal(hasResidualPii(sample, emptyParties), true, `Expected residual PII for: ${sample}`);
+    }
+
+    // Unregistered Arabic names without role prefix (compound/patronymic/identity cues)
+    const unverifiedNameSamples = [
+      'وقع العقد الشاهد عبد الله السالم بتاريخ اليوم',
+      'أفاد محمد بن علي الخالدي بوقوع الحادث',
+      'تم استلام المبلغ من أبو طارق الزعبي',
+      'المفوض بالتوقيع يدعى مازن العلي',
+      'الطرف الثالث اسمه سامر الحديد',
+      'Signed by John Smith on behalf of the buyer',
+    ];
+    for (const sample of unverifiedNameSamples) {
+      const safety = assessRedactionSafety(sample, emptyParties);
+      assert.equal(safety.safe, false, `Expected safety gate to reject unverified name in: ${sample}`);
+      assert.equal(hasResidualPii(sample, emptyParties), true);
+    }
+
+    // Varied address formats
+    const addressSamples = [
+      'المقيم في عمّان عبدون قرب الدوار الرابع',
+      'يسكن في إربد الحي الشرقي',
+      'شارع مكة بناية 12 شقة 5',
+    ];
+    for (const sample of addressSamples) {
+      assert.equal(hasResidualPii(sample, emptyParties), true, `Expected residual address for: ${sample}`);
+    }
+
+    // Varied numeric formats (spaced/dashed IDs, Arabic-Indic digits, spaced IBAN, long numeric IDs)
+    const numberSamples = [
+      'الرقم الوطني 998 102 3456',
+      'الرقم الوطني 998-102-3456',
+      'الرقم الوطني ٩٩٨ ١٠٢ ٣٤٥٦',
+      'JO94 CBJO 0010 0000 0000 0131 0003 02',
+      'رقم الحساب 445566778899',
+    ];
+    for (const sample of numberSamples) {
+      assert.equal(hasResidualPii(sample, emptyParties), true, `Expected residual numeric PII for: ${sample}`);
+    }
   });
 });
 
@@ -187,6 +271,25 @@ describe('SEC-03: Attachment Inspection & Blocking Guard', () => {
     if (!res.ok) {
       assert.equal(res.status, 400);
       assert.equal(res.reasonCode, 'UNSUPPORTED_MIME');
+    }
+  });
+
+  it('BLOCKS text/plain attachment containing unverified personal name that Regex cannot safely guarantee', () => {
+    const uncertainTxt = 'تم استلام البضاعة بواسطة عبد الله السالم في المستودع.';
+    const res = inspectAndSanitizeAttachments(
+      [
+        {
+          name: 'witness_note.txt',
+          mimeType: 'text/plain',
+          dataBase64: Buffer.from(uncertainTxt, 'utf-8').toString('base64'),
+        },
+      ],
+      { enforceRedaction: true, knownParties: { clients: [], opponents: [] } }
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.status, 422);
+      assert.equal(res.reasonCode, 'PII_VERIFICATION_UNCERTAIN');
     }
   });
 

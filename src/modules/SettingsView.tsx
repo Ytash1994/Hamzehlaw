@@ -21,6 +21,7 @@ import {
   purgeEntityPermanently,
   restoreBackupPayload,
   restoreEntity,
+  syncCasePartyAssignments,
   type BackupPayload,
 } from '../lib/firestoreService';
 import { formatTimestamp, JORDAN_CITIES } from '../lib/jordanCatalog';
@@ -193,10 +194,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
 
   const handleRestoreTrashItem = async (item: TrashItem) => {
     setTrashBusy(true);
+    setStatusBanner(null);
+    setErrorBanner(null);
     try {
       await restoreEntity(user, item.collectionName, item.id, item.label);
+      if (item.collectionName === 'cases') {
+        const restoredCase = data.cases.find((c) => c.id === item.id);
+        if (restoredCase) {
+          const syncResult = await syncCasePartyAssignments({
+            actor: user,
+            previousCase: { ...restoredCase, isDeleted: true },
+            nextCase: { ...restoredCase, isDeleted: false },
+            allCases: data.cases,
+          });
+          if (!syncResult.ok) {
+            setErrorBanner(
+              syncResult.errorMessageAr
+                ? syncResult.errorMessageAr.replace('تم حفظ بيانات القضية', `تمت استعادة (${item.collectionLabel}): ${item.label}`)
+                : `تمت استعادة (${item.collectionLabel}): ${item.label}، لكن فشل تحديث صلاحيات الوصول على السجلات المرتبطة.`
+            );
+            await onRefresh();
+            return;
+          }
+        }
+      }
       setStatusBanner(`تمت استعادة (${item.collectionLabel}): ${item.label}`);
       await onRefresh();
+    } catch {
+      setErrorBanner(`تعذّرت استعادة (${item.collectionLabel}): ${item.label} أو مزامنة صلاحياتها.`);
     } finally {
       setTrashBusy(false);
     }

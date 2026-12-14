@@ -12,6 +12,7 @@ let currentMockUser: VerifiedUser;
 let capturedGeminiCalls: Array<{ model: string; parts: GeminiPart[] }> = [];
 let capturedLogs: Array<{ label: string; meta: Record<string, string | number> }> = [];
 let nextGeminiError: Error | null = null;
+let nextPartyLookupError: Error | null = null;
 
 const MOCK_KNOWN_PARTIES: ServerKnownParties = {
   clients: [
@@ -57,7 +58,14 @@ before(async () => {
       req.verifiedUser = currentMockUser;
       next();
     },
-    loadKnownParties: async () => MOCK_KNOWN_PARTIES,
+    loadKnownParties: async () => {
+      if (nextPartyLookupError) {
+        const err = nextPartyLookupError;
+        nextPartyLookupError = null;
+        throw err;
+      }
+      return MOCK_KNOWN_PARTIES;
+    },
     generateContent: async ({ model, parts }) => {
       capturedGeminiCalls.push({ model, parts });
       if (nextGeminiError) {
@@ -89,6 +97,7 @@ beforeEach(() => {
   capturedGeminiCalls = [];
   capturedLogs = [];
   nextGeminiError = null;
+  nextPartyLookupError = null;
 });
 
 after(async () => {
@@ -261,6 +270,61 @@ describe('SEC-03: /api/ai/assist Server-Side Enforcement & Bypass Prevention', (
     assert.equal(serializedLog.includes('9911045678'), false);
     assert.equal(serializedLog.includes('mahmoud.atoum@client.jo'), false);
     assert.equal(serializedLog.includes('0795544332'), false);
+  });
+
+  it('FAILS CLOSED (HTTP 503, 0 Gemini calls) with generic Arabic error when Firestore party lookup fails', async () => {
+    nextPartyLookupError = new Error(
+      'INTERNAL_FIRESTORE_ERR: PERMISSION_DENIED on projects/secret-proj/databases/db1 with token xyz'
+    );
+    const { status, json } = await postAssist({
+      taskType: 'analyze_facts',
+      prompt: 'الموكل محمود خالد العتوم يطالب بمبلغ 5000 دينار.',
+      explicitConsentConfirmed: true,
+      piiRedacted: false,
+    });
+
+    assert.equal(status, 503);
+    assert.equal(json.reasonCode, 'PII_LOOKUP_UNAVAILABLE');
+    assert.equal(capturedGeminiCalls.length, 0);
+    // Generic Arabic message must NOT leak internal error details
+    const errText = String(json.error ?? '');
+    assert.ok(errText.includes('تعذّر التحقق من بيانات الخصوصية'));
+    assert.equal(errText.includes('INTERNAL_FIRESTORE_ERR'), false);
+    assert.equal(errText.includes('PERMISSION_DENIED'), false);
+    assert.equal(errText.includes('secret-proj'), false);
+    assert.equal(errText.includes('xyz'), false);
+  });
+
+  it('redacts natural Arabic party names WITHOUT ":" or "-" before sending to Gemini', async () => {
+    const { status, json } = await postAssist({
+      taskType: 'analyze_facts',
+      prompt:
+        'تقدم الموكل فادي ناصر الزعبي بدعوى مطالبة مالية ضد الخصم أحمد محمود، وأبرز المدعي سليم الخطيب سند الدين ضد المدعى عليه طارق نواف الحديد.',
+      explicitConsentConfirmed: true,
+      piiRedacted: false,
+    });
+
+    assert.equal(status, 200);
+    assert.equal(json.piiRedacted, true);
+    assert.equal(capturedGeminiCalls.length, 1);
+    const sentText = capturedGeminiCalls[0].parts.map((p) => p.text ?? '').join('\n');
+    for (const name of ['فادي ناصر الزعبي', 'أحمد محمود', 'سليم الخطيب', 'طارق نواف الحديد']) {
+      assert.equal(sentText.includes(name), false, `Expected "${name}" to be redacted before Gemini`);
+    }
+  });
+
+  it('REJECTS request BEFORE Gemini (HTTP 422) when text contains unverified unregistered personal name', async () => {
+    const { status, json } = await postAssist({
+      taskType: 'draft_memo',
+      prompt: 'بموجب شهادة عبد الله السالم الذي أفاد بأن الطرف الذي يدعى مازن العلي استلم المبلغ.',
+      explicitConsentConfirmed: true,
+      piiRedacted: true,
+    });
+
+    assert.equal(status, 422);
+    assert.equal(json.reasonCode, 'PII_VERIFICATION_UNCERTAIN');
+    assert.equal(capturedGeminiCalls.length, 0);
+    assert.ok(String(json.error ?? '').includes('مراجعة النص'));
   });
 });
 

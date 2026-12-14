@@ -1,5 +1,4 @@
 import {
-  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -19,6 +18,16 @@ import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { normalizeArabic, timestampToMillis } from './jordanCatalog';
 import { deleteLocalAttachment, parseAttachmentsJson } from './localAttachmentsDb';
+import {
+  buildPartySyncErrorMessageAr,
+  executePartyAssignmentSync,
+  hasAssignmentStructureChanged,
+  planCasePartyAssignmentDiffs,
+  type CasePartySnapshot,
+  type PartyCollection,
+  type PartySyncFailure,
+  type PartySyncResult,
+} from './partyAssignmentSync';
 import type {
   AiInteraction,
   AuditAction,
@@ -602,50 +611,81 @@ export async function syncCaseNextHearingDate(caseId: string, nextDate: string):
   }
 }
 
+export type { CasePartySnapshot, PartySyncResult } from './partyAssignmentSync';
+
 /**
- * SEC-02: Synchronizes assignedLawyerIds on the case's linked client, opponents, and POA
- * so scoped lawyers (associate_lawyer / assigned_only) can read only their authorized parties
- * while Firestore Rules block all unassigned client/opponent/POA reads.
+ * SEC-02: Synchronizes `assignedLawyerIds` on linked clients, opponents, and POAs
+ * across case creation, editing, lawyer reassignment, party changes, soft-delete,
+ * and restore.
+ *
+ * - Never ignores Firestore errors silently.
+ * - Revokes a previously assigned lawyer ONLY when that lawyer has no other
+ *   active (non-deleted) case referencing the same party.
+ * - Preserves all other existing lawyer UIDs on the party document.
  */
-export async function syncCasePartyAssignments(
-  actor: UserProfile,
-  assignedLawyerId: string,
-  clientId?: string,
-  opponentIds?: string[],
-  poaId?: string
-): Promise<void> {
-  if (!assignedLawyerId) return;
+export async function syncCasePartyAssignments(params: {
+  actor: UserProfile;
+  previousCase: CasePartySnapshot | null;
+  nextCase: CasePartySnapshot | null;
+  allCases: CasePartySnapshot[];
+}): Promise<PartySyncResult> {
+  const { actor, previousCase, nextCase, allCases } = params;
+  const diffs = planCasePartyAssignmentDiffs(previousCase, nextCase, allCases);
+  if (diffs.length === 0) {
+    return { ok: true, updatedCount: 0, skippedCount: 0, failures: [] };
+  }
+
   const canSyncParties =
     actor.role === 'owner' ||
     ((actor.role === 'senior_lawyer' || actor.role === 'secretary') && actor.scope === 'all_office');
-  if (!canSyncParties) return;
 
-  const updates: Array<Promise<unknown>> = [];
-  if (clientId) {
-    updates.push(
-      updateDoc(doc(db, 'clients', clientId), {
-        assignedLawyerIds: arrayUnion(assignedLawyerId),
-        updatedAt: serverTimestamp(),
-      }).catch(() => {})
-    );
+  if (!canSyncParties) {
+    // If an associate lawyer only edited non-assignment fields (e.g., status/notes),
+    // no party permission update is required.
+    if (!hasAssignmentStructureChanged(previousCase, nextCase)) {
+      return { ok: true, updatedCount: 0, skippedCount: diffs.length, failures: [] };
+    }
+    const failures: PartySyncFailure[] = diffs.map((diff) => ({
+      collection: diff.party.collection,
+      id: diff.party.id,
+      stage: 'authorization',
+      reasonCode: 'UNAUTHORIZED_ACTOR',
+      message: 'Actor lacks office-wide permission to update party assignments',
+    }));
+    return {
+      ok: false,
+      updatedCount: 0,
+      skippedCount: 0,
+      failures,
+      errorMessageAr: buildPartySyncErrorMessageAr(failures),
+    };
   }
-  for (const oppId of (opponentIds ?? []).slice(0, 15)) {
-    updates.push(
-      updateDoc(doc(db, 'opponents', oppId), {
-        assignedLawyerIds: arrayUnion(assignedLawyerId),
+
+  const firestoreStore = {
+    async getAssignedLawyerIds(collectionName: PartyCollection, id: string) {
+      const snap = await getDoc(doc(db, collectionName, id));
+      if (!snap.exists()) {
+        return { exists: false, assignedLawyerIds: [] };
+      }
+      const raw = snap.data()?.assignedLawyerIds;
+      const assignedLawyerIds = Array.isArray(raw)
+        ? raw.filter((item): item is string => typeof item === 'string')
+        : [];
+      return { exists: true, assignedLawyerIds };
+    },
+    async setAssignedLawyerIds(
+      collectionName: PartyCollection,
+      id: string,
+      nextAssignedLawyerIds: string[]
+    ) {
+      await updateDoc(doc(db, collectionName, id), {
+        assignedLawyerIds: nextAssignedLawyerIds,
         updatedAt: serverTimestamp(),
-      }).catch(() => {})
-    );
-  }
-  if (poaId) {
-    updates.push(
-      updateDoc(doc(db, 'power_of_attorneys', poaId), {
-        assignedLawyerIds: arrayUnion(assignedLawyerId),
-        updatedAt: serverTimestamp(),
-      }).catch(() => {})
-    );
-  }
-  await Promise.all(updates);
+      });
+    },
+  };
+
+  return executePartyAssignmentSync(diffs, firestoreStore);
 }
 
 export async function purgeEntityPermanently(

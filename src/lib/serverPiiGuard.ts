@@ -1,9 +1,15 @@
 /**
- * SEC-03: Authoritative Server-Side PII Detection, Redaction & Attachment Guard
+ * SEC-03: Authoritative Server-Side PII Detection, Redaction, Safety Assessment & Attachment Guard
  *
  * Enforces mandatory PII inspection and redaction inside the backend before ANY text or
  * attachment is transmitted to Gemini, independent of client-provided `piiRedacted` flags.
- * Complies with Article 15 of the Jordanian Personal Data Protection Law No. 24 of 2023.
+ *
+ * IMPORTANT SECURITY DESIGN:
+ * Regex alone CANNOT guarantee 100% removal of arbitrary unregistered personal names.
+ * After redaction, `assessRedactionSafety()` evaluates the outbound text for residual PII
+ * AND uncertain/unverified personal-name or personal-data indicators. If the server cannot
+ * verify text safety with high confidence, it REJECTS the request before Gemini and asks
+ * the user to manually review and anonymize the text.
  */
 
 export interface KnownClientParty {
@@ -34,6 +40,11 @@ export interface ServerRedactionResult {
   redactedText: string;
   redactionCount: number;
   categories: string[];
+}
+
+export interface RedactionSafetyAssessment {
+  safe: boolean;
+  reasons: string[];
 }
 
 export interface RawAttachmentInput {
@@ -78,7 +89,8 @@ export interface AttachmentGuardBlocked {
     | 'TOO_MANY_ATTACHMENTS'
     | 'PAYLOAD_TOO_LARGE'
     | 'MIME_SPOOFING_OR_BINARY_TEXT'
-    | 'BINARY_ATTACHMENT_PII_NOT_GUARANTEED';
+    | 'BINARY_ATTACHMENT_PII_NOT_GUARANTEED'
+    | 'PII_VERIFICATION_UNCERTAIN';
 }
 
 export type AttachmentGuardResult = AttachmentGuardSuccess | AttachmentGuardBlocked;
@@ -123,12 +135,128 @@ const DIGIT_CLASS = '[0-9\\u0660-\\u0669\\u06F0-\\u06F9]';
 const NON_DIGIT_LOOKBEHIND = '(?<![0-9\\u0660-\\u0669\\u06F0-\\u06F9])';
 const NON_DIGIT_LOOKAHEAD = '(?![0-9\\u0660-\\u0669\\u06F0-\\u06F9])';
 
+/**
+ * Arabic legal verbs, prepositions, pronouns, adjectives, and case terms that indicate
+ * the boundary of a natural Arabic person/entity name (so legal prose like
+ * "قام الموكل برفع دعوى" or "المدعي يطالب بالتعويض" is not falsely treated as a name).
+ */
+const ARABIC_NAME_STOP_WORDS = new Set([
+  'في', 'من', 'الي', 'إلى', 'على', 'علي', 'عن', 'مع', 'ضد', 'امام', 'أمام', 'لدى', 'لدي',
+  'وفق', 'حسب', 'بشأن', 'بشان', 'حول', 'خلال', 'قبل', 'بعد', 'بين', 'تحت', 'فوق', 'دون', 'بلا',
+  'بان', 'بأن', 'ان', 'أن', 'إن', 'انه', 'أنه', 'انها', 'أنها', 'قد', 'لم', 'لن', 'لا', 'ما',
+  'هو', 'هي', 'هم', 'هن', 'هذا', 'هذه', 'هؤلاء', 'ذلك', 'تلك', 'الذي', 'التي', 'الذين', 'اللواتي',
+  'و', 'او', 'أو', 'ثم', 'بل', 'لكن', 'ولكن', 'حيث', 'كما', 'لانه', 'لأنه', 'لانها', 'لأنها', 'بسبب',
+  'قام', 'تقوم', 'يقوم', 'قامت', 'تقدم', 'يتقدم', 'تقدمت', 'طالب', 'يطالب', 'طالبت', 'رفع', 'يرفع', 'رفعت',
+  'امتنع', 'يمتنع', 'امتنعت', 'حضر', 'يحضر', 'حضرت', 'قدم', 'يقدم', 'قدمت', 'وقع', 'يوقع', 'وقعت',
+  'استلم', 'يستلم', 'استلمت', 'دفع', 'يدفع', 'دفعت', 'اقر', 'أقر', 'انكر', 'أنكر', 'طلب', 'يطلب', 'طلبت',
+  'يملك', 'تملك', 'يمثل', 'تمثل', 'سدد', 'يسدد', 'التزم', 'يلتزم', 'خالف', 'يخالف', 'تخلف', 'يتخلف',
+  'يرغب', 'ترغب', 'يدعي', 'تدعي', 'يقر', 'تقر', 'ينكر', 'تنكر', 'يرد', 'ترد', 'يعترض', 'تعترض',
+  'برفع', 'بتقديم', 'بسداد', 'بدفع', 'بموجب', 'بناء', 'بناءً', 'بتاريخ', 'بمبلغ', 'بقيمة', 'بحق', 'بصفته', 'بصفتها',
+  'بوكالته', 'بنفسه', 'بنفسها', 'بالاصالة', 'بالأصالة', 'بالوكالة', 'شخصيا', 'شخصياً', 'قانونيا', 'قانونياً',
+  'رقم', 'مبلغ', 'قيمة', 'تاريخ', 'عقد', 'دعوى', 'دعوي', 'قضية', 'قضيه', 'محكمة', 'محكمه', 'جلسة', 'جلسه',
+  'مذكرة', 'مذكره', 'لائحة', 'لائحه', 'حكم', 'قرار', 'وكالة', 'وكاله', 'سند', 'شيك', 'كمبيالة', 'كمبياله',
+  'اتفاقية', 'اتفاقيه', 'فاتورة', 'فاتوره', 'انذار', 'إنذار', 'تبليغ', 'استئناف', 'تمييز', 'تنفيذ', 'طعن',
+  'المذكور', 'المذكورة', 'المذكوره', 'اعلاه', 'أعلاه', 'ادناه', 'أدناه', 'السابق', 'السابقة', 'الحالي', 'الحالية',
+  'الاول', 'الأول', 'الاولى', 'الأولى', 'الثاني', 'الثانية', 'الثالث', 'الثالثة', 'الاصلي', 'الأصلي',
+  'المتدخل', 'المشار', 'اليه', 'إليه', 'اليها', 'إليها', 'له', 'لها', 'لهم', 'عليه', 'عليها', 'عليهم',
+  'عنه', 'عنها', 'عنهم', 'منه', 'منها', 'فيه', 'فيها', 'كل', 'جميع', 'غير', 'اي', 'أي', 'بعض',
+  'المدعي', 'المدّعي', 'المدعى', 'المدّعى', 'الخصم', 'الموكل', 'المشتكي', 'المشتكى', 'المستأنف', 'المستانف',
+  'الدائن', 'المدين', 'المحكوم', 'والمدعي', 'والمدعى', 'والخصم', 'والموكل', 'والمستأنف', 'والمدين', 'والدائن',
+  'والشاهد', 'والكفيل', 'وضد', 'وعلى', 'وفي', 'ومن', 'ولم', 'وقد', 'وهو', 'وهي', 'وذلك', 'وحيث', 'وكما',
+  'والرقم', 'والهاتف', 'والعنوان', 'والبريد', 'ورقم', 'ومبلغ', 'بتوقيع', 'لصالح', 'تجاه',
+  'عدم', 'بعدم', 'لعدم', 'الاختصاص', 'المكاني', 'النوعي', 'بالتعويض', 'بتعويض', 'بفسخ',
+  'بإخلاء', 'باخلاء', 'بطلب', 'بإلزام', 'بالزام', 'بإبطال', 'بابطال', 'برد', 'بإحالة', 'باحالة',
+  'بتسليم', 'بالدفع', 'بالسداد', 'بالوفاء', 'بحجة', 'بمقتضى', 'بمقتضي', 'باعتباره', 'باعتبارها',
+  'بالطعن', 'باستئناف', 'بالاستئناف', 'بالتمييز', 'بالتنفيذ', 'بالتبليغ', 'بالانذار', 'بالإنذار',
+  'بالإقرار', 'بالاقرار', 'بالانكار', 'بالإنكار',
+]);
+
+const ARABIC_ENTITY_PREFIXES = new Set([
+  'شركة', 'شركه', 'مؤسسة', 'مؤسسه', 'مجموعة', 'مجموعه', 'بنك', 'مصرف', 'جمعية', 'جمعيه', 'مكتب', 'شركاء',
+]);
+
+const ARABIC_LEGAL_ENTITY_SUFFIXES = new Set([
+  'ذ.م.م', 'م.ع.م', 'م.خ.م', 'المحدودة', 'المحدوده', 'المساهمة', 'المساهمه', 'العامة', 'العامه',
+  'الخاصة', 'الخاصه', 'التجارية', 'التجاريه', 'للتجارة', 'للتجاره', 'للمقاولات', 'للتوريدات',
+  'للاستثمار', 'للخدمات', 'الاردنية', 'الأردنية', 'الاردنيه', 'الأردنيه', 'الحديثة', 'الحديثه',
+  'الدولية', 'الدوليه', 'المتحدة', 'المتحده',
+]);
+
+// Compound Arabic given-name first tokens (e.g., عبد الله / عبد الرحمن / أبو ...)
+const ARABIC_COMPOUND_NAME_HEADS = new Set(['عبد', 'ابو', 'أبو', 'ام', 'أم', 'ابن', 'بن', 'بنت', 'آل', 'ال']);
+
+const ARABIC_PARTY_ROLES_NATURAL = [
+  'المدّعى\\s+عليه',
+  'المدعى\\s+عليه',
+  'المدّعى\\s+عليها',
+  'المدعى\\s+عليها',
+  'المشتكى\\s+عليه',
+  'المشتكي\\s+عليه',
+  'المستأنف\\s+ضده',
+  'المستأنف\\s+ضدها',
+  'المحكوم\\s+عليه',
+  'المحكوم\\s+له',
+  'المفوض\\s+بالتوقيع',
+  'اسم\\s+الموكل',
+  'اسم\\s+العميل',
+  'اسم\\s+الخصم',
+  'الاسم\\s+الكامل',
+  'الموكل',
+  'الموكلة',
+  'العميل',
+  'الخصم',
+  'المدّعي',
+  'المدعي',
+  'المدّعية',
+  'المدعية',
+  'المشتكي',
+  'المستأنف',
+  'الدائن',
+  'المدين',
+  'الشاهد',
+  'الكفيل',
+  'المدعو',
+  'المدعوة',
+  'السيد',
+  'السيدة',
+  'الأستاذ',
+  'الاستاذ',
+  'الدكتور',
+  'المهندس',
+  'المرحوم',
+];
+
+const JORDAN_CITIES_PATTERN =
+  '(?:عمّان|عمان|إربد|اربد|الزرقاء|العقبة|السلط|مأدبا|مادبا|الكرك|معان|الطفيلة|جرش|عجلون|المفرق|الرمثا|الرصيفة)';
+
+const JORDAN_NEIGHBORHOODS_PATTERN =
+  '(?:الشميساني|عبدون|تلاع\\s+العلي|دابوق|الصويفية|الرابية|الجبيهة|خلدا|مرج\\s+الحمام|دير\\s+غبار|جبل\\s+عمّان|جبل\\s+عمان|جبل\\s+الحسين|الشمالي|الهاشمي|أم\\s+أذينة|ام\\s+اذينة|البيادر|وادي\\s+السير|شفاء\\s+بدران|طبربور|ماركا|أبو\\s+نصير|ابو\\s+نصير|المقابلين|ضاحية\\s+الرشيد|ضاحية\\s+الياسمين|حي\\s+نزال)';
+
+const ENGLISH_SAFE_PROPER_PHRASES = new Set([
+  'jordan', 'amman', 'irbid', 'zarqa', 'aqaba', 'google', 'search', 'grounding', 'gemini',
+  'personal', 'data', 'protection', 'law', 'civil', 'procedure', 'commercial', 'court',
+  'supreme', 'cassation', 'appeal', 'magistrate', 'execution', 'notary', 'public',
+  'central', 'bank', 'ministry', 'justice', 'legal', 'office', 'draft', 'report',
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
+  'september', 'october', 'november', 'december', 'monday', 'tuesday', 'wednesday',
+  'thursday', 'friday', 'saturday', 'sunday', 'jod', 'iban', 'cliq', 'pdf', 'txt',
+]);
+
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 export function normalizeDigits(value: string): string {
   return value.replace(/[٠-٩۰-۹]/g, (ch) => ARABIC_INDIC_DIGIT_MAP[ch] ?? ch);
+}
+
+function normalizeArabicToken(token: string): string {
+  return token
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .trim();
 }
 
 function digitToFlexibleClass(digit: string): string {
@@ -201,7 +329,6 @@ function buildJordanPhoneVariants(rawPhone: string): RegExp[] {
   const regexes: RegExp[] = [];
   const base = buildFlexibleIdOrPhoneRegex(digits, 7);
   if (base) regexes.push(base);
-  // If stored as 079xxxxxxx, also match 96279xxxxxxx and 79xxxxxxx
   if (digits.startsWith('0') && digits.length === 10) {
     const withoutZero = digits.slice(1);
     const intl = buildFlexibleIdOrPhoneRegex(`962${withoutZero}`, 9);
@@ -213,15 +340,126 @@ function buildJordanPhoneVariants(rawPhone: string): RegExp[] {
   return regexes;
 }
 
+function isArabicNameStopWord(rawWord: string): boolean {
+  const stripped = rawWord.replace(/[\u064B-\u065F\u0670\u0640]/g, '').trim();
+  if (!stripped) return true;
+  if (ARABIC_NAME_STOP_WORDS.has(stripped)) return true;
+  if (ARABIC_NAME_STOP_WORDS.has(normalizeArabicToken(stripped))) return true;
+  return false;
+}
+
+/**
+ * Redacts natural Arabic party-name phrases WITHOUT requiring ":" or "-" after the role,
+ * such as:
+ *   - "الموكل فادي ناصر الزعبي"
+ *   - "الخصم أحمد محمود"
+ *   - "المدعي سليم الخطيب"
+ *   - "المدعى عليه رامي حسان القضاة"
+ *   - "المدعى عليه شركة البنيان الأردنية للتجارة"
+ *
+ * Safely stops before Arabic legal verbs, prepositions, punctuation, or placeholders `[...]`.
+ */
+function redactNaturalArabicPartyNames(
+  inputText: string,
+  allocatePlaceholder: (prefix: string, category: string) => string
+): string {
+  const roleRegex = new RegExp(
+    `(^|[\\s،,.;:()«»"\\n])((?:و)?(?:${ARABIC_PARTY_ROLES_NATURAL.join('|')}))([ \\t]+)(?![\\[:：\\-])`,
+    'g'
+  );
+
+  let out = '';
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = roleRegex.exec(inputText)) !== null) {
+    const matchStart = match.index;
+    const leadSep = match[1];
+    const roleToken = match[2];
+    const spaceAfterRole = match[3];
+    const afterRoleStart = matchStart + leadSep.length + roleToken.length + spaceAfterRole.length;
+
+    // Extract candidate Arabic tokens immediately following the role
+    const tail = inputText.slice(afterRoleStart);
+    const candidateTokens: Array<{ raw: string; endOffset: number }> = [];
+    const tokenScanRegex = /^([ \t]*)([\u0621-\u064A\u064B-\u065F\u0670\u0640]+(?:\.[\u0621-\u064A]+)*)/;
+    let offset = 0;
+    let isEntityName = false;
+
+    while (candidateTokens.length < 6) {
+      const slice = tail.slice(offset);
+      if (!slice) break;
+      // Stop on newlines, punctuation, digits, or redaction placeholders
+      if (/^[\n\r،,.;:()\[\]«»"\-—/\\0-9\u0660-\u0669]/.test(slice)) break;
+      const m = tokenScanRegex.exec(slice);
+      if (!m) break;
+      const leadingWs = m[1];
+      const word = m[2];
+      // Do not consume across multiple words if leading whitespace didn't exist on token > 0
+      if (candidateTokens.length > 0 && leadingWs.length === 0) break;
+
+      const normWord = normalizeArabicToken(word);
+      const isPrefixEntity = ARABIC_ENTITY_PREFIXES.has(word) || ARABIC_ENTITY_PREFIXES.has(normWord);
+      const isLegalSuffix = ARABIC_LEGAL_ENTITY_SUFFIXES.has(word) || ARABIC_LEGAL_ENTITY_SUFFIXES.has(normWord);
+
+      if (candidateTokens.length === 0 && isPrefixEntity) {
+        isEntityName = true;
+      }
+
+      // Stop if we hit a stop-word (unless it is a legal entity suffix inside a company name)
+      if (!isLegalSuffix && isArabicNameStopWord(word)) {
+        break;
+      }
+
+      // Stop if a conjunction-prefixed verb/role starts a new clause (e.g. "والمدعى", "ويطالب", "ورقم")
+      if (candidateTokens.length >= 2 && word.startsWith('و') && word.length >= 3) {
+        const withoutWaw = word.slice(1);
+        if (isArabicNameStopWord(withoutWaw)) {
+          break;
+        }
+      }
+
+      offset += leadingWs.length + word.length;
+      candidateTokens.push({ raw: word, endOffset: offset });
+
+      // Stop after entity legal-form suffix like ذ.م.م / م.ع.م
+      if (isEntityName && (word === 'ذ.م.م' || word === 'م.ع.م' || word === 'م.خ.م')) {
+        break;
+      }
+      // For personal names (non-entity), 4 tokens is typical max (first + father + grandfather + family)
+      if (!isEntityName && candidateTokens.length >= 4) {
+        // Allow a 5th token only if one of the previous tokens was a compound head like "عبد" / "أبو" / "بن"
+        const hasCompound = candidateTokens.some((t) => ARABIC_COMPOUND_NAME_HEADS.has(normalizeArabicToken(t.raw)));
+        if (!hasCompound || candidateTokens.length >= 5) break;
+      }
+    }
+
+    // Require at least 2 tokens for natural Arabic person/entity names without punctuation
+    // (prevents redacting single adjectives like "الموكل الجديد" or "الخصم الأول")
+    if (candidateTokens.length >= 2) {
+      const consumedLen = candidateTokens[candidateTokens.length - 1].endOffset;
+      out += inputText.slice(lastIdx, afterRoleStart);
+      out += allocatePlaceholder('طرف', 'natural_arabic_party_name');
+      lastIdx = afterRoleStart + consumedLen;
+      roleRegex.lastIndex = lastIdx;
+    }
+  }
+
+  out += inputText.slice(lastIdx);
+  return out;
+}
+
 /**
  * Authoritative server-side PII redaction covering:
  * - Registered clients, representatives, opponents, opposing lawyers (names, IDs, phones, emails, addresses)
- * - Unregistered personal/party names after legal/identity labels
- * - Jordanian National IDs (10 digits) & Commercial Registration IDs (9 digits / labeled)
+ * - Unregistered personal/party names (both punctuated AND natural Arabic phrases without ":" / "-")
+ * - Jordanian National IDs (10 digits, compact or spaced/dashed, Latin & Arabic-Indic)
+ * - Commercial Registration IDs (9 digits / labeled)
  * - Phone numbers (Jordanian mobile/landline & international, Latin & Arabic-Indic digits)
  * - Email addresses
- * - IBANs, labeled bank account numbers, CliQ aliases, payment card numbers
- * - Physical addresses & dates of birth
+ * - IBANs (compact or spaced/dashed), labeled bank account numbers, CliQ aliases, payment card numbers
+ * - Physical addresses (labeled, natural residency phrases, Jordanian city + neighborhood/street)
+ * - Dates of birth & passport numbers
  */
 export function redactPiiServerSide(
   inputText: string,
@@ -235,12 +473,16 @@ export function redactPiiServerSide(
   let counter = 0;
   const categorySet = new Set<string>();
 
+  const allocatePlaceholder = (prefix: string, category: string): string => {
+    counter += 1;
+    categorySet.add(category);
+    return `[${prefix}-${counter}]`;
+  };
+
   const replaceDirect = (regex: RegExp, prefix: string, category: string) => {
     text = text.replace(regex, (match) => {
       if (!match.trim() || /^\[[^\]]+\]$/.test(match.trim())) return match;
-      counter += 1;
-      categorySet.add(category);
-      return `[${prefix}-${counter}]`;
+      return allocatePlaceholder(prefix, category);
     });
   };
 
@@ -248,9 +490,7 @@ export function redactPiiServerSide(
     text = text.replace(regex, (fullMatch, labelPart: string, valuePart: string) => {
       const trimmedVal = (valuePart ?? '').trim();
       if (!trimmedVal || trimmedVal.startsWith('[')) return fullMatch;
-      counter += 1;
-      categorySet.add(category);
-      return `${labelPart}[${prefix}-${counter}]`;
+      return `${labelPart}${allocatePlaceholder(prefix, category)}`;
     });
   };
 
@@ -324,26 +564,21 @@ export function redactPiiServerSide(
   // -------------------------------------------------------------------------
   // 2. Bank Accounts, IBANs & Payment Cards
   // -------------------------------------------------------------------------
-  // Jordanian IBAN (JO + 28 chars) & international IBANs (15–34 chars, optional spaces/dashes)
   text = text.replace(
-    /\b[A-Z]{2}[0-9\u0660-\u0669]{2}(?:[\s-]?[A-Z0-9\u0660-\u0669]{4}){2,7}(?:[\s-]?[A-Z0-9\u0660-\u0669]{1,4})?\b/gi,
+    /\b[A-Z]{2}[0-9\u0660-\u0669]{2}(?:[\s-]?[A-Z0-9\u0660-\u0669]{2,4}){3,9}\b/gi,
     (match) => {
       const compact = normalizeDigits(match).replace(/[\s-]/g, '');
       if (compact.length < 15 || compact.length > 34) return match;
-      counter += 1;
-      categorySet.add('iban_or_bank_account');
-      return `[حساب-بنكي-${counter}]`;
+      return allocatePlaceholder('حساب-بنكي', 'iban_or_bank_account');
     }
   );
 
-  // Labeled bank accounts / CliQ / IBAN (supports colon, dash, or space separator)
   replaceLabeledValue(
     /((?:رقم\s+الحساب(?:\s+البنكي)?|الحساب\s+البنكي|حساب\s+بنكي|رقم\s+الآيبان|الآيبان|آيبان|حساب\s+كليك|كليك|IBAN|Bank\s+Account|Account\s+(?:No\.?|Number|#)|CliQ)(?:\s*[:：\-]\s*|\s+))([A-Za-z0-9\u0660-\u0669][A-Za-z0-9\u0660-\u0669\-/_.]{4,34})/gi,
     'حساب-بنكي',
     'iban_or_bank_account'
   );
 
-  // Credit/debit card numbers (15-16 digits)
   replaceDirect(
     new RegExp(
       `${NON_DIGIT_LOOKBEHIND}(?:[3456٣٤٥٦]${DIGIT_CLASS}{3})[\\s-]?${DIGIT_CLASS}{4}[\\s-]?${DIGIT_CLASS}{4}[\\s-]?${DIGIT_CLASS}{3,4}${NON_DIGIT_LOOKAHEAD}`,
@@ -365,7 +600,6 @@ export function redactPiiServerSide(
   // -------------------------------------------------------------------------
   // 4. Phone Numbers (Jordanian mobile/landline + international + labeled)
   // -------------------------------------------------------------------------
-  // Jordanian mobile (+962 / 00962 / 0 + 7[789] + 7 digits, Latin or Arabic-Indic)
   replaceDirect(
     new RegExp(
       `${NON_DIGIT_LOOKBEHIND}(?:(?:\\+|00|٠٠)[\\s.-]?(?:962|٩٦٢)[\\s.-]?(?:0|٠)?|(?:0|٠))[\\s.-]?[7٧][789٧٨٩][\\s.-]?${DIGIT_CLASS}{3}[\\s.-]?${DIGIT_CLASS}{4}${NON_DIGIT_LOOKAHEAD}`,
@@ -375,7 +609,6 @@ export function redactPiiServerSide(
     'phone'
   );
 
-  // Jordanian landline (+962 / 00962 / 0 + [2356] + 7 digits)
   replaceDirect(
     new RegExp(
       `${NON_DIGIT_LOOKBEHIND}(?:(?:\\+|00|٠٠)[\\s.-]?(?:962|٩٦٢)[\\s.-]?|(?:0|٠))[\\s.-]?[2356٢٣٥٦][\\s.-]?${DIGIT_CLASS}{3}[\\s.-]?${DIGIT_CLASS}{4}${NON_DIGIT_LOOKAHEAD}`,
@@ -385,7 +618,6 @@ export function redactPiiServerSide(
     'phone'
   );
 
-  // International phone numbers (+XX or 00XX followed by 7-13 digits)
   replaceDirect(
     new RegExp(
       `(?:\\+|00|٠٠)${DIGIT_CLASS}{1,3}[\\s.-]?\\(?${DIGIT_CLASS}{1,4}\\)?[\\s.-]?${DIGIT_CLASS}{3,4}[\\s.-]?${DIGIT_CLASS}{3,4}${NON_DIGIT_LOOKAHEAD}`,
@@ -395,7 +627,6 @@ export function redactPiiServerSide(
     'phone'
   );
 
-  // Labeled phone numbers
   replaceLabeledValue(
     /((?:رقم\s+)?(?:الهاتف|هاتف|الجوال|جوال|الموبايل|موبايل|الخلوي|خلوي|التلفون|تلفون|الواتساب|واتساب|Phone|Mobile|Tel\.?|WhatsApp)(?:\s*[:：\-]\s*|\s+))(\+?[0-9\u0660-\u0669][0-9\u0660-\u0669\s\-().]{6,18})/gi,
     'هاتف',
@@ -405,27 +636,26 @@ export function redactPiiServerSide(
   // -------------------------------------------------------------------------
   // 5. National IDs, Commercial Registration IDs, Tax IDs, Passports
   // -------------------------------------------------------------------------
-  // Labeled national / commercial / tax / passport identifiers
   replaceLabeledValue(
-    /((?:الرقم\s+الوطني|رقم\s+وطني|رقم\s+الهوية(?:\s+الشخصية)?|هوية\s+رقم|الرقم\s+التجاري|رقم\s+السجل(?:\s+التجاري)?|السجل\s+التجاري|رقم\s+المنشأة|الرقم\s+الضريبي|رقم\s+جواز(?:\s+السفر)?|جواز\s+سفر|National\s+ID|Commercial\s+(?:ID|Reg(?:istration)?)|Tax\s+ID|Passport(?:\s+(?:No\.?|Number))?)(?:\s*[:：\-]\s*|\s+))([A-Za-z0-9\u0660-\u0669][A-Za-z0-9\u0660-\u0669\-/]{4,20})/gi,
+    /((?:الرقم\s+الوطني|رقم\s+وطني|رقم\s+الهوية(?:\s+الشخصية)?|هوية\s+رقم|الرقم\s+التجاري|رقم\s+السجل(?:\s+التجاري)?|السجل\s+التجاري|رقم\s+المنشأة|الرقم\s+الضريبي|رقم\s+جواز(?:\s+السفر)?|جواز\s+سفر|National\s+ID|Commercial\s+(?:ID|Reg(?:istration)?)|Tax\s+ID|Passport(?:\s+(?:No\.?|Number))?)(?:\s*[:：\-]\s*|\s+))([A-Za-z0-9\u0660-\u0669](?:[\s\-/]?[A-Za-z0-9\u0660-\u0669]){4,19})/gi,
     'رقم-تعريفي',
     'national_or_commercial_id'
   );
 
-  // Standalone 10-digit Jordanian National IDs (starts with 1, 2, or 9; Latin or Arabic-Indic)
+  // Standalone 10-digit Jordanian National IDs (compact or grouped like 998-102-3456 / 998 102 3456)
   replaceDirect(
     new RegExp(
-      `${NON_DIGIT_LOOKBEHIND}[129١٢٩]${DIGIT_CLASS}{9}${NON_DIGIT_LOOKAHEAD}`,
+      `${NON_DIGIT_LOOKBEHIND}[129١٢٩]${DIGIT_CLASS}{2}[\\s-]?${DIGIT_CLASS}{3}[\\s-]?${DIGIT_CLASS}{4}${NON_DIGIT_LOOKAHEAD}`,
       'g'
     ),
     'رقم-وطني',
     'national_or_commercial_id'
   );
 
-  // Standalone 9-digit Jordanian Commercial/Company Registration IDs (starts with 1 or 2)
+  // Standalone 9-digit Jordanian Commercial/Company Registration IDs (compact or grouped)
   replaceDirect(
     new RegExp(
-      `${NON_DIGIT_LOOKBEHIND}[12١٢]${DIGIT_CLASS}{8}${NON_DIGIT_LOOKAHEAD}`,
+      `${NON_DIGIT_LOOKBEHIND}[12١٢]${DIGIT_CLASS}{2}[\\s-]?${DIGIT_CLASS}{3}[\\s-]?${DIGIT_CLASS}{3}${NON_DIGIT_LOOKAHEAD}`,
       'g'
     ),
     'رقم-تجاري',
@@ -436,19 +666,28 @@ export function redactPiiServerSide(
   // 6. Physical Addresses & Dates of Birth
   // -------------------------------------------------------------------------
   replaceLabeledValue(
-    /((?:العنوان(?:\s+الكامل)?|عنوان\s+السكن|مكان\s+الإقامة|موطنه\s+المختار|Address|Residence)\s*[:：\-]\s*|(?:المقيم\s+في|الكائن\s+في)(?:\s*[:：\-]\s*|\s+))([^\n.;()\[\]]{4,140})/gi,
+    /((?:العنوان(?:\s+الكامل)?|عنوان\s+السكن|مكان\s+الإقامة|موطنه\s+المختار|Address|Residence)\s*[:：\-]\s*|(?:المقيم\s+في|المقيمة\s+في|الكائن\s+في|الكائنة\s+في|يسكن\s+في|تسكن\s+في|تقطن\s+في|يقطن\s+في|عنوانه\s+في|عنوانها\s+في)(?:\s*[:：\-]\s*|\s+))([^\n.;()\[\]]{4,140})/gi,
     'عنوان',
     'address'
   );
 
-  // Street + building/apartment address fragments
+  // Jordanian city + neighborhood / street address patterns
   replaceDirect(
-    /(?:شارع|حي|منطقة)\s+[\u0600-\u06FF0-9\u0660-\u0669\s\-]{3,45}(?:[،,\-—]\s*(?:بناية|عمارة|مجمع|طابق|شقة|مكتب)\s*[\u0600-\u06FF0-9\u0660-\u0669\s\-رقم]{1,30})+/g,
+    new RegExp(
+      `${JORDAN_CITIES_PATTERN}\\s*(?:[-—،,]\\s*|\\s+)(?:${JORDAN_NEIGHBORHOODS_PATTERN}|شارع\\s+[\\u0600-\\u06FF0-9\\u0660-\\u0669\\s\\-]{3,45})(?:\\s*[-—،,]\\s*(?:شارع|بناية|عمارة|مجمع|طابق|شقة|مكتب|حي|رقم)[\\u0600-\\u06FF0-9\\u0660-\\u0669\\s\\-]{1,40})*`,
+      'g'
+    ),
     'عنوان',
     'address'
   );
 
-  // Date of birth
+  // Street + building/apartment address fragments (comma, dash, or space separated)
+  replaceDirect(
+    /(?:شارع|حي|منطقة)\s+[\u0600-\u06FF0-9\u0660-\u0669\s\-]{2,45}?(?:(?:[،,\-—]\s*|\s+)(?:بناية|عمارة|مجمع|طابق|شقة|مكتب)\s*[\u0600-\u06FF0-9\u0660-\u0669\-رقم]{1,20})+/g,
+    'عنوان',
+    'address'
+  );
+
   replaceLabeledValue(
     /((?:تاريخ\s+الميلاد|مواليد|Date\s+of\s+Birth|DOB)\s*[:：\-]?\s*)([0-9\u0660-\u0669]{1,4}[/\-.][0-9\u0660-\u0669]{1,2}[/\-.][0-9\u0660-\u0669]{1,4})/gi,
     'تاريخ-ميلاد',
@@ -456,14 +695,22 @@ export function redactPiiServerSide(
   );
 
   // -------------------------------------------------------------------------
-  // 7. Labeled Unregistered Personal / Party Names (Client / Opponent / Individual)
+  // 7. Unregistered Party / Personal Names (Punctuated AND Natural Arabic)
   // -------------------------------------------------------------------------
+  // 7a. Punctuated Arabic labels ("الموكل: فادي ناصر الزعبي")
   replaceLabeledValue(
-    /((?:اسم\s+الموكل|الموكل|اسم\s+العميل|العميل|اسم\s+الخصم|الخصم|المدّعي|المدعي|المدّعى\s+عليه|المدعى\s+عليه|المشتكي|المشتكى\s+عليه|المستأنف\s+ضده|المستأنف|المحكوم\s+له|المحكوم\s+عليه|الدائن|المدين|المفوض\s+بالتوقيع|الاسم\s+الكامل|السيد|السيدة)\s*[:：\-]\s*)([^\n،,.;:()\[\]]{3,80})/g,
+    new RegExp(
+      `((?:${ARABIC_PARTY_ROLES_NATURAL.join('|')})\\s*[:：\\-]\\s*)([^\\n،,.;:()\\[\\]]{3,80})`,
+      'g'
+    ),
     'طرف',
     'labeled_party_name'
   );
 
+  // 7b. Natural Arabic phrasing WITHOUT ":" or "-" ("الموكل فادي ناصر الزعبي", "الخصم أحمد محمود", "المدعي سليم الخطيب")
+  text = redactNaturalArabicPartyNames(text, allocatePlaceholder);
+
+  // 7c. English labeled party names
   replaceLabeledValue(
     /((?:Client(?:\s+Name)?|Opponent(?:\s+Name)?|Full\s+Name|Plaintiff|Defendant)\s*[:\-]\s*)([A-Za-z][A-Za-z\s.'-]{2,60})/gi,
     'طرف',
@@ -478,39 +725,164 @@ export function redactPiiServerSide(
 }
 
 /**
- * Post-redaction verification check to confirm no obvious raw PII survived
- * before claiming `piiRedacted: true`.
+ * Assesses whether the text is reliably free of residual PII AND free of uncertain
+ * unregistered personal-name or personal-data indicators that Regex alone cannot
+ * safely guarantee removing.
+ *
+ * Returns `{ safe: false, reasons }` whenever the server cannot guarantee text safety
+ * with high confidence, allowing `/api/ai/assist` to fail-closed before calling Gemini.
  */
-export function hasResidualPii(text: string, knownParties: ServerKnownParties): boolean {
-  if (!text) return false;
-  // Emails
-  if (/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(text)) return true;
-  // Jordanian IBAN
-  if (/\bJO[0-9\u0660-\u0669]{2}[A-Z0-9\u0660-\u0669]{26}\b/i.test(text)) return true;
-  // Jordanian mobile phone
+export function assessRedactionSafety(
+  text: string,
+  knownParties: ServerKnownParties
+): RedactionSafetyAssessment {
+  if (!text || !text.trim()) return { safe: true, reasons: [] };
+  const reasons: string[] = [];
+
+  // Strip already-redacted placeholders `[...]` before scanning residual text
+  const withoutPlaceholders = text.replace(/\[[^\]]{2,40}\]/g, ' ');
+
+  // 1. Emails
+  if (/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(withoutPlaceholders)) {
+    reasons.push('residual_email');
+  }
+
+  // 2. IBANs (compact or spaced/dashed)
+  const ibanCandidate = withoutPlaceholders.match(
+    /\b[A-Z]{2}[0-9\u0660-\u0669]{2}(?:[\s-]?[A-Z0-9\u0660-\u0669]{2,4}){3,9}\b/gi
+  );
+  if (
+    ibanCandidate?.some((m) => {
+      const len = normalizeDigits(m).replace(/[\s-]/g, '').length;
+      return len >= 15 && len <= 34;
+    })
+  ) {
+    reasons.push('residual_iban');
+  }
+
+  // 3. Phone numbers (Jordanian mobile/landline + international, Latin & Arabic-Indic)
   if (
     new RegExp(
       `${NON_DIGIT_LOOKBEHIND}(?:(?:\\+|00|٠٠)[\\s.-]?(?:962|٩٦٢)[\\s.-]?(?:0|٠)?|(?:0|٠))[\\s.-]?[7٧][789٧٨٩][\\s.-]?${DIGIT_CLASS}{3}[\\s.-]?${DIGIT_CLASS}{4}${NON_DIGIT_LOOKAHEAD}`
-    ).test(text)
+    ).test(withoutPlaceholders) ||
+    new RegExp(
+      `${NON_DIGIT_LOOKBEHIND}(?:(?:\\+|00|٠٠)[\\s.-]?(?:962|٩٦٢)[\\s.-]?|(?:0|٠))[\\s.-]?[2356٢٣٥٦][\\s.-]?${DIGIT_CLASS}{3}[\\s.-]?${DIGIT_CLASS}{4}${NON_DIGIT_LOOKAHEAD}`
+    ).test(withoutPlaceholders) ||
+    new RegExp(
+      `(?:\\+|00|٠٠)${DIGIT_CLASS}{1,3}[\\s.-]?\\(?${DIGIT_CLASS}{1,4}\\)?[\\s.-]?${DIGIT_CLASS}{3,4}[\\s.-]?${DIGIT_CLASS}{3,4}${NON_DIGIT_LOOKAHEAD}`
+    ).test(withoutPlaceholders)
   ) {
-    return true;
+    reasons.push('residual_phone');
   }
-  // 10-digit Jordanian national ID
-  if (new RegExp(`${NON_DIGIT_LOOKBEHIND}[129١٢٩]${DIGIT_CLASS}{9}${NON_DIGIT_LOOKAHEAD}`).test(text)) {
-    return true;
+
+  // 4. National IDs (10-digit) & Commercial IDs (9-digit), compact or spaced/dashed, Latin & Arabic-Indic
+  if (
+    new RegExp(
+      `${NON_DIGIT_LOOKBEHIND}[129١٢٩]${DIGIT_CLASS}{2}[\\s-]?${DIGIT_CLASS}{3}[\\s-]?${DIGIT_CLASS}{4}${NON_DIGIT_LOOKAHEAD}`
+    ).test(withoutPlaceholders) ||
+    new RegExp(
+      `${NON_DIGIT_LOOKBEHIND}[12١٢]${DIGIT_CLASS}{2}[\\s-]?${DIGIT_CLASS}{3}[\\s-]?${DIGIT_CLASS}{3}${NON_DIGIT_LOOKAHEAD}`
+    ).test(withoutPlaceholders)
+  ) {
+    reasons.push('residual_national_or_commercial_id');
   }
-  // Known client/opponent full names
-  for (const party of [...(knownParties.clients ?? []), ...(knownParties.opponents ?? [])]) {
-    if (party.fullName && party.fullName.trim().length >= 3) {
-      const rx = buildArabicFlexibleRegex(party.fullName);
-      if (rx && rx.test(text)) return true;
+
+  // 5. Unexplained long numeric identifiers (8+ consecutive digits, e.g. bank account / ID / phone fragment)
+  if (new RegExp(`${NON_DIGIT_LOOKBEHIND}${DIGIT_CLASS}{8,19}${NON_DIGIT_LOOKAHEAD}`).test(withoutPlaceholders)) {
+    reasons.push('residual_long_numeric_identifier');
+  }
+
+  // 6. Known registered clients & opponents (names, representatives, IDs, phones, emails, addresses)
+  for (const cl of knownParties.clients ?? []) {
+    for (const field of [cl.fullName, cl.representativeName, cl.address]) {
+      if (field && field.trim().length >= 3) {
+        const rx = buildArabicFlexibleRegex(field);
+        if (rx && rx.test(withoutPlaceholders)) {
+          reasons.push('residual_registered_client');
+          break;
+        }
+      }
     }
-    if (party.nationalOrCommercialId && party.nationalOrCommercialId.trim().length >= 5) {
-      const rx = buildFlexibleIdOrPhoneRegex(party.nationalOrCommercialId, 5);
-      if (rx && rx.test(text)) return true;
+    if (cl.nationalOrCommercialId && cl.nationalOrCommercialId.trim().length >= 5) {
+      const rx = buildFlexibleIdOrPhoneRegex(cl.nationalOrCommercialId, 5);
+      if (rx && rx.test(withoutPlaceholders)) reasons.push('residual_registered_client_id');
     }
   }
-  return false;
+  for (const opp of knownParties.opponents ?? []) {
+    for (const field of [opp.fullName, opp.opposingLawyerName, opp.address]) {
+      if (field && field.trim().length >= 3) {
+        const rx = buildArabicFlexibleRegex(field);
+        if (rx && rx.test(withoutPlaceholders)) {
+          reasons.push('residual_registered_opponent');
+          break;
+        }
+      }
+    }
+    if (opp.nationalOrCommercialId && opp.nationalOrCommercialId.trim().length >= 5) {
+      const rx = buildFlexibleIdOrPhoneRegex(opp.nationalOrCommercialId, 5);
+      if (rx && rx.test(withoutPlaceholders)) reasons.push('residual_registered_opponent_id');
+    }
+  }
+
+  // 7. Residual physical addresses (labeled, residency verb, or city + neighborhood/street)
+  if (
+    /(?:العنوان(?:\s+الكامل)?|عنوان\s+السكن|مكان\s+الإقامة|موطنه\s+المختار|Address|Residence)\s*[:：\-]\s*[^\s\[]/i.test(text) ||
+    /(?:المقيم\s+في|المقيمة\s+في|الكائن\s+في|يسكن\s+في|تسكن\s+في|تقطن\s+في|يقطن\s+في)\s+[^\s\[]/.test(text) ||
+    new RegExp(`${JORDAN_CITIES_PATTERN}\\s*(?:[-—،,]\\s*|\\s+)(?:${JORDAN_NEIGHBORHOODS_PATTERN}|شارع\\s+)`).test(withoutPlaceholders) ||
+    /(?:شارع|حي|منطقة)\s+[\u0600-\u06FF0-9\u0660-\u0669\s\-]{2,45}?(?:[،,\-—]\s*|\s+)(?:بناية|عمارة|مجمع|طابق|شقة|مكتب)/.test(withoutPlaceholders)
+  ) {
+    reasons.push('residual_address');
+  }
+
+  // 8. Residual natural or punctuated Arabic party-role + name phrase
+  const probeNatural = redactNaturalArabicPartyNames(text, () => '[PROBE]');
+  if (probeNatural !== text) {
+    reasons.push('residual_natural_party_name');
+  }
+
+  // 9. Uncertain / unverified unregistered personal names that Regex CANNOT safely guarantee removing:
+  //    a) Arabic patronymic or compound personal-name cues (e.g. "محمد بن علي", "عبد الله السالم", "أبو طارق الخالدي")
+  const patronymicPattern =
+    /(?:^|[\s،,.;:()«»"\n])(?:[\u0621-\u064A]{2,15}\s+(?:بن|ابن|بنت)\s+[\u0621-\u064A]{2,15}|(?:عبد)\s+(?:الله|الرحمن|الرحيم|الكريم|العزيز|الحميد|القادر|المجيد|اللطيف|الوهاب|الفتاح|السلام|المالك|الرزاق|الحكيم|الناصر|الهادي)\s+[\u0621-\u064A]{2,18}|(?:أبو|ابو)\s+[\u0621-\u064A]{2,15}\s+[\u0621-\u064A]{2,18})(?=$|[\s،,.;:()«»"\n])/;
+  if (patronymicPattern.test(withoutPlaceholders)) {
+    reasons.push('uncertain_unregistered_arabic_name');
+  }
+
+  //    b) Explicit personal-identity narrative cues left unredacted (e.g. "اسمه ...", "اسمها ...", "هويته ...", "حسابه ...")
+  const identityNarrativeCue =
+    /(?:^|[\s،,.;:()«»"\n])(?:اسمه|اسمها|باسم\s+(?:السيد|السيدة|المدعو|المدعوة)?|يدعى|تدعى|هويته|هويتها|رقمه\s+الوطني|رقمها\s+الوطني|حسابه\s+البنكي|حسابها\s+البنكي|عنوانه|عنوانها|هاتفه|هاتفها|جواله|جوالها|بريده|بريدها)(?:\s*[:：\-]?\s*)([\u0621-\u064AA-Za-z0-9\u0660-\u0669]{2,})/;
+  const cueMatch = identityNarrativeCue.exec(text);
+  if (cueMatch) {
+    const followedToken = cueMatch[1];
+    // Safe only if followed by a redaction placeholder `[` (already excluded by char class) or stop word like "في" / "غير"
+    if (!isArabicNameStopWord(followedToken)) {
+      reasons.push('uncertain_personal_identity_reference');
+    }
+  }
+
+  //    c) Unregistered English full names (2-3 consecutive capitalized words not in safe legal terms)
+  const englishFullNameMatches = withoutPlaceholders.match(/\b[A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,}){1,2}\b/g) ?? [];
+  for (const phrase of englishFullNameMatches) {
+    const words = phrase.toLowerCase().split(/\s+/);
+    const allSafe = words.every((w) => ENGLISH_SAFE_PROPER_PHRASES.has(w));
+    if (!allSafe) {
+      reasons.push('uncertain_unregistered_latin_name');
+      break;
+    }
+  }
+
+  return {
+    safe: reasons.length === 0,
+    reasons: Array.from(new Set(reasons)),
+  };
+}
+
+/**
+ * Post-redaction verification check: returns `true` whenever residual PII OR uncertain
+ * unverified personal-name/data indicators remain in the text.
+ */
+export function hasResidualPii(text: string, knownParties: ServerKnownParties): boolean {
+  return !assessRedactionSafety(text, knownParties).safe;
 }
 
 function detectBinaryMagic(buf: Buffer): 'pdf' | 'png' | 'jpeg' | 'webp' | 'binary_unknown' | 'text' {
@@ -524,7 +896,6 @@ function detectBinaryMagic(buf: Buffer): 'pdf' | 'png' | 'jpeg' | 'webp' | 'bina
   ) {
     return 'webp';
   }
-  // Detect NUL bytes or high ratio of non-text control bytes
   const sampleLen = Math.min(buf.length, 4096);
   let controlBytes = 0;
   for (let i = 0; i < sampleLen; i += 1) {
@@ -542,7 +913,8 @@ function detectBinaryMagic(buf: Buffer): 'pdf' | 'png' | 'jpeg' | 'webp' | 'bina
  * Inspects and enforces SEC-03 attachment security policy:
  * - Rejects unsupported MIME types (no silent coercion to PDF).
  * - Validates magic bytes against claimed MIME type (blocks PDF/image spoofed as text/plain).
- * - For `text/plain`: decodes UTF-8 and applies server-side PII redaction when required.
+ * - For `text/plain`: decodes UTF-8, applies server-side PII redaction, and verifies safety
+ *   with `assessRedactionSafety` (rejecting uncertain text before Gemini).
  * - For binary `application/pdf` & `image/*`: BLOCKS sending with HTTP 422 when redaction
  *   is enforced/requested because complete visual/embedded PII removal cannot be guaranteed.
  */
@@ -603,7 +975,6 @@ export function inspectAndSanitizeAttachments(
     const buf = Buffer.from(rawData, 'base64');
     const detected = detectBinaryMagic(buf);
 
-    // Redact PII from attachment filename when redaction is enforced
     const nameRedaction = options.enforceRedaction
       ? redactPiiServerSide(rawName, options.knownParties)
       : { redactedText: rawName, redactionCount: 0, categories: [] };
@@ -624,15 +995,15 @@ export function inspectAndSanitizeAttachments(
       if (options.enforceRedaction) {
         const redacted = redactPiiServerSide(decodedText, options.knownParties);
         totalAttachmentRedactions += redacted.redactionCount;
-        const residual = hasResidualPii(redacted.redactedText, options.knownParties);
-        if (residual) {
+        const safety = assessRedactionSafety(redacted.redactedText, options.knownParties);
+        if (!safety.safe) {
           allAttachmentsRedactedAndVerified = false;
           return {
             ok: false,
             status: 422,
-            reasonCode: 'BINARY_ATTACHMENT_PII_NOT_GUARANTEED',
+            reasonCode: 'PII_VERIFICATION_UNCERTAIN',
             error:
-              'تعذّر التحقق الكامل من إزالة البيانات الشخصية من المرفق النصي. يُرجى مراجعة النص وحذف البيانات الشخصية يدوياً قبل الإرسال.',
+              'تعذّر التحقق بدرجة موثوقة من خلوّ المرفق النصي من جميع الأسماء أو البيانات الشخصية. يُرجى مراجعة المرفق يدوياً واستبدال أي أسماء أو بيانات شخصية برموز مستعارة قبل إعادة الإرسال.',
           };
         }
         sanitized.push({
@@ -657,7 +1028,6 @@ export function inspectAndSanitizeAttachments(
       continue;
     }
 
-    // Binary PDF or Image attachments
     const expectedMagic =
       rawMime === 'application/pdf'
         ? 'pdf'
@@ -686,8 +1056,6 @@ export function inspectAndSanitizeAttachments(
       };
     }
 
-    // Only reachable when office policy aiRequirePiiRedaction == false AND redaction was not requested.
-    // Never claim piiRedacted: true for binary attachments.
     allAttachmentsRedactedAndVerified = false;
     sanitized.push({
       kind: 'binary',

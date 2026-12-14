@@ -5,7 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
-  hasResidualPii,
+  assessRedactionSafety,
   inspectAndSanitizeAttachments,
   redactPiiServerSide,
   type KnownClientParty,
@@ -87,6 +87,15 @@ async function fetchFirestoreDocWithToken(
   return (await res.json()) as FirestoreDocResponse;
 }
 
+class PartyLookupError extends Error {
+  status: number;
+  constructor(status = 503) {
+    super('PARTY_LOOKUP_FAILED');
+    this.name = 'PartyLookupError';
+    this.status = status;
+  }
+}
+
 async function runFirestoreQueryWithToken(
   fbConfig: FirebaseAppletConfig,
   idToken: string,
@@ -102,7 +111,9 @@ async function runFirestoreQueryWithToken(
     },
     body: JSON.stringify({ structuredQuery }),
   });
-  if (!res.ok) return [];
+  if (!res.ok) {
+    throw new PartyLookupError(res.status);
+  }
   const rows = (await res.json()) as FirestoreRunQueryRow[];
   return rows.map((r) => r.document).filter((d): d is FirestoreDocResponse => Boolean(d?.fields));
 }
@@ -198,12 +209,13 @@ async function fetchAuthorizedPartiesFromFirestore(
         : {}),
   };
 
+  // SEC-03: Fail-closed — NEVER fall back to empty lists if Firestore lookup fails
   const [clientDocs, opponentDocs, caseDocs] = await Promise.all([
-    runFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, clientQuery).catch(() => []),
+    runFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, clientQuery),
     verifiedUser.role === 'accountant'
       ? Promise.resolve([])
-      : runFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, opponentQuery).catch(() => []),
-    runFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, caseQuery).catch(() => []),
+      : runFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, opponentQuery),
+    runFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, caseQuery),
   ]);
 
   const clients: KnownClientParty[] = [];
@@ -494,7 +506,9 @@ export function createApiApp(deps: ApiAppDependencies = {}): Express {
     deps.loadKnownParties ??
     (async (verifiedUser: VerifiedUser): Promise<ServerKnownParties> => {
       const fbConfig = loadFirebaseConfig();
-      if (!fbConfig) return { clients: [], opponents: [] };
+      if (!fbConfig) {
+        throw new PartyLookupError(503);
+      }
       return fetchAuthorizedPartiesFromFirestore(fbConfig, verifiedUser);
     });
 
@@ -642,15 +656,25 @@ export function createApiApp(deps: ApiAppDependencies = {}): Express {
       }
 
       // SEC-03: Never trust client `piiRedacted`. Enforce office policy server-side.
-      // If `officeRequirePiiRedaction` is true (fail-closed default), redaction is mandatory
-      // regardless of what the client sends. If the client also requested/claimed redaction,
-      // the server still enforces and verifies redaction authoritatively.
       const enforceServerRedaction =
         verifiedUser.officeRequirePiiRedaction || clientClaimedPiiRedacted === true;
 
-      const knownParties: ServerKnownParties = enforceServerRedaction
-        ? await loadKnownParties(verifiedUser).catch(() => ({ clients: [], opponents: [] }))
-        : { clients: [], opponents: [] };
+      // SEC-03: Fail-closed if fetching authorized client/opponent records fails.
+      // NEVER continue with an empty fallback list and NEVER send anything to Gemini.
+      let knownParties: ServerKnownParties = { clients: [], opponents: [] };
+      if (enforceServerRedaction) {
+        try {
+          knownParties = await loadKnownParties(verifiedUser);
+        } catch (lookupErr: unknown) {
+          safeLogger('AI PII Party Lookup Failed', buildSafeErrorLogMeta(lookupErr));
+          res.status(503).json({
+            error:
+              'تعذّر التحقق من بيانات الخصوصية المطلوبة لمعالجة الطلب حالياً. تم إيقاف الإرسال حفاظاً على سرية البيانات، يُرجى المحاولة مجدداً بعد قليل.',
+            reasonCode: 'PII_LOOKUP_UNAVAILABLE',
+          });
+          return;
+        }
+      }
 
       // SEC-03: Inspect attachments (validates MIME + magic bytes, redacts text/plain,
       // blocks binary PDF/images whenever redaction is enforced/requested).
@@ -679,19 +703,20 @@ export function createApiApp(deps: ApiAppDependencies = {}): Express {
         finalContext = contextRedaction.redactedText;
         totalServerRedactions += promptRedaction.redactionCount + contextRedaction.redactionCount;
 
-        // Post-redaction verification: fail-closed if residual PII still remains
-        const residualInPrompt = hasResidualPii(finalPrompt, knownParties);
-        const residualInContext = hasResidualPii(finalContext, knownParties);
-        if (residualInPrompt || residualInContext) {
+        // Post-redaction safety gate: Regex alone cannot guarantee removing all arbitrary names.
+        // If residual PII or uncertain personal-name indicators remain, reject before Gemini.
+        const promptSafety = assessRedactionSafety(finalPrompt, knownParties);
+        const contextSafety = assessRedactionSafety(finalContext, knownParties);
+        if (!promptSafety.safe || !contextSafety.safe) {
           res.status(422).json({
             error:
-              'تعذّر التحقق الكامل من إزالة البيانات الشخصية من النص المدخل. يُرجى مراجعة النص وحذف أي بيانات شخصية متبقية قبل الإرسال.',
-            reasonCode: 'RESIDUAL_PII_DETECTED',
+              'تعذّر التحقق بدرجة موثوقة من خلوّ النص من جميع الأسماء أو البيانات الشخصية. يُرجى مراجعة النص يدوياً واستبدال أي أسماء أو بيانات شخصية برموز مستعارة مثل [موكل-1] أو [خصم-1] ثم إعادة المحاولة.',
+            reasonCode: 'PII_VERIFICATION_UNCERTAIN',
           });
           return;
         }
 
-        // Only claim `piiRedacted: true` when EVERY part (text + attachments) was verified redacted
+        // Only claim `piiRedacted: true` when EVERY part (text + attachments) passed safety verification
         serverVerifiedPiiRedacted = attachmentGuard.allAttachmentsRedactedAndVerified;
       } else {
         // Policy explicitly disabled by office owner AND client did not request redaction.
