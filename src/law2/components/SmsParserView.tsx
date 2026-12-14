@@ -1,0 +1,405 @@
+import { useMemo, useState } from 'react';
+import {
+  CalendarPlus,
+  CheckCircle2,
+  ExternalLink,
+  FilePenLine,
+  Save,
+  Sparkles,
+} from 'lucide-react';
+import { formatJod, todayIso } from '../../lib/jordanCatalog';
+import {
+  addTimelineEvent,
+  makeSafeId,
+  saveEntity,
+  syncCaseNextHearingDate,
+} from '../../lib/firestoreService';
+import type { Hearing, LegalProcedure, OfficeDataBundle, UserProfile } from '../../types/legal';
+import type { Law2DraftInput } from '../docGenerator';
+import {
+  MOJ_SMS_EXAMPLES,
+  downloadCalendarIcs,
+  parseMojMessageText,
+} from '../smsParser';
+
+interface SmsParserViewProps {
+  officeUser: UserProfile | null;
+  officeData: OfficeDataBundle | null;
+  onOfficeDataMutated?: () => Promise<void>;
+  onSendToStudio: (preload: Partial<Law2DraftInput>) => void;
+}
+
+export function SmsParserView({
+  officeUser,
+  officeData,
+  onOfficeDataMutated,
+  onSendToStudio,
+}: SmsParserViewProps) {
+  const [rawText, setRawText] = useState(MOJ_SMS_EXAMPLES[0].text);
+  const [selectedCaseId, setSelectedCaseId] = useState('');
+  const [savingToOffice, setSavingToOffice] = useState(false);
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const parsed = useMemo(() => parseMojMessageText(rawText), [rawText]);
+  const activeCases = useMemo(
+    () => (officeData?.cases ?? []).filter((c) => !c.isDeleted),
+    [officeData]
+  );
+
+  // Auto-match case in user's office by case number if found
+  const matchedOfficeCase = useMemo(() => {
+    if (selectedCaseId) {
+      return activeCases.find((c) => c.id === selectedCaseId) ?? null;
+    }
+    if (!parsed.caseNumber) return null;
+    return (
+      activeCases.find((c) => c.caseNumber.includes(parsed.caseNumber ?? '')) ?? null
+    );
+  }, [activeCases, parsed.caseNumber, selectedCaseId]);
+
+  const effectiveTargetDate =
+    parsed.eventKind === 'hearing'
+      ? parsed.extractedDate || todayIso()
+      : parsed.calculatedDeadlineDate || parsed.extractedDate || todayIso();
+
+  const handleDownloadIcs = () => {
+    downloadCalendarIcs({
+      title: parsed.summaryTitle,
+      dateIso: effectiveTargetDate,
+      timeHm: parsed.extractedTime || '09:30',
+      location: parsed.courtName || 'المحاكم الأردنية',
+      description: `${parsed.rawText}${
+        parsed.efawateercomRef ? `\nمرجع eFAWATEERcom: ${parsed.efawateercomRef}` : ''
+      }`,
+    });
+  };
+
+  const handleSaveToOfficeFirestore = async () => {
+    if (!officeUser || !matchedOfficeCase) {
+      setSaveError('اختر قضية من مكتبك (وتأكد من تسجيل دخولك في النظام الرئيسي) لحفظ الموعد في قاعدة البيانات.');
+      return;
+    }
+    setSavingToOffice(true);
+    setSaveMessage(null);
+    setSaveError(null);
+
+    try {
+      if (parsed.eventKind === 'hearing') {
+        const id = makeSafeId('hrg');
+        const payload: Omit<Hearing, 'id'> = {
+          caseId: matchedOfficeCase.id,
+          caseNumberSnapshot: matchedOfficeCase.caseNumber,
+          caseTitleSnapshot: matchedOfficeCase.title,
+          clientNameSnapshot: matchedOfficeCase.clientNameSnapshot,
+          courtNameSnapshot: parsed.courtName || matchedOfficeCase.courtName,
+          assignedLawyerId: matchedOfficeCase.assignedLawyerId,
+          hearingDate: effectiveTargetDate,
+          hearingTime: parsed.extractedTime || '09:30',
+          purpose: 'جلسة محكمة (مستخرجة من إشعار وزارة العدل)',
+          status: 'scheduled',
+          minutesSummary: parsed.rawText.slice(0, 1200),
+          isDeleted: false,
+          createdBy: officeUser.uid,
+        };
+        await saveEntity(
+          officeUser,
+          'hearings',
+          id,
+          payload as unknown as Record<string, unknown>,
+          true,
+          `جدولة جلسة (${effectiveTargetDate}) للقضية ${matchedOfficeCase.caseNumber} من Law2`
+        );
+        await syncCaseNextHearingDate(matchedOfficeCase.id, effectiveTargetDate);
+        await addTimelineEvent(
+          officeUser,
+          matchedOfficeCase.id,
+          matchedOfficeCase.assignedLawyerId,
+          'hearing_added',
+          `إضافة جلسة بتاريخ ${effectiveTargetDate} عبر محوّل إشعارات وزارة العدل (Law2)`,
+          id
+        );
+        setSaveMessage(
+          `تم حفظ الجلسة بنجاح في سجل مكتبك للقضية (${matchedOfficeCase.caseNumber}) بتاريخ ${effectiveTargetDate}.`
+        );
+      } else {
+        const id = makeSafeId('prc');
+        const procedureType =
+          parsed.eventKind === 'judgment_appeal'
+            ? 'appeal_deadline'
+            : parsed.eventKind === 'execution_notice'
+            ? 'execution_action'
+            : parsed.eventKind === 'notification'
+            ? 'notification'
+            : 'other';
+
+        const payload: Omit<LegalProcedure, 'id'> = {
+          caseId: matchedOfficeCase.id,
+          caseNumberSnapshot: matchedOfficeCase.caseNumber,
+          assignedLawyerId: matchedOfficeCase.assignedLawyerId,
+          procedureType,
+          title: parsed.suggestedDeadlineLabel || parsed.eventKindLabel,
+          description: parsed.rawText.slice(0, 1200),
+          dueDate: effectiveTargetDate,
+          isStatutoryDeadline: Boolean(parsed.suggestedDeadlineDays),
+          status: 'pending',
+          isDeleted: false,
+          createdBy: officeUser.uid,
+        };
+        await saveEntity(
+          officeUser,
+          'procedures',
+          id,
+          payload as unknown as Record<string, unknown>,
+          true,
+          `إضافة مهلة (${effectiveTargetDate}) للقضية ${matchedOfficeCase.caseNumber} من Law2`
+        );
+        await addTimelineEvent(
+          officeUser,
+          matchedOfficeCase.id,
+          matchedOfficeCase.assignedLawyerId,
+          'procedure_added',
+          `إضافة إجراء/مهلة (${payload.title}) بتاريخ استحقاق ${effectiveTargetDate} من Law2`,
+          id
+        );
+        setSaveMessage(
+          `تم حفظ الإجراء والمهلة القانونية بنجاح في سجل مكتبك للقضية (${matchedOfficeCase.caseNumber}) بتاريخ استحقاق ${effectiveTargetDate}.`
+        );
+      }
+      await onOfficeDataMutated?.();
+    } catch {
+      setSaveError('تعذّر الحفظ في قاعدة بيانات المكتب. تحقق من صلاحيات حسابك على هذه القضية.');
+    } finally {
+      setSavingToOffice(false);
+    }
+  };
+
+  const handleOpenInStudio = () => {
+    const targetTrack =
+      parsed.eventKind === 'judgment_appeal'
+        ? 'appeal_filing'
+        : parsed.eventKind === 'execution_notice'
+        ? 'execution_case'
+        : parsed.eventKind === 'notification'
+        ? 'pleading_submission'
+        : 'civil_lawsuit';
+
+    onSendToStudio({
+      track: targetTrack,
+      courtName: parsed.courtName,
+      caseNumber: parsed.caseNumber,
+      caseYear: parsed.caseYear,
+      judgmentDate: parsed.eventKind === 'judgment_appeal' ? parsed.extractedDate : undefined,
+      appealDays:
+        parsed.suggestedDeadlineDays === 30
+          ? 30
+          : parsed.suggestedDeadlineDays === 15
+          ? 15
+          : 10,
+      factsText: parsed.rawText,
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+            محوّل رسائل وزارة العدل (SMS) ونص الاستعلام إلى مواعيد ومهل قانونية
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            ألصق أي رسالة SMS من المحكمة أو نصاً منسوخاً من صفحة الاستعلام، فيستخرج النظام تلقائياً رقم الدعوى، الموعد، فاتورة eFAWATEERcom، وآخر يوم قانوني للطعن ويحفظها في تقويمك أو مكتبك بضغطة زر.
+          </p>
+        </div>
+        <a
+          href="https://old-services.moj.gov.jo/Search"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+        >
+          <ExternalLink className="w-3.5 h-3.5" />
+          فتح بوابة الاستعلام الرسمية (MOJ)
+        </a>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Input Box */}
+        <div className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              ألصق نص الرسالة أو نتيجة الاستعلام هنا
+            </label>
+            <button
+              type="button"
+              onClick={() => setRawText('')}
+              className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
+            >
+              مسح النص
+            </button>
+          </div>
+
+          <textarea
+            rows={7}
+            value={rawText}
+            onChange={(e) => {
+              setRawText(e.target.value);
+              setSaveMessage(null);
+              setSaveError(null);
+            }}
+            placeholder="مثال: تم تحديد موعد الجلسة القادمة في القضية رقم 4821/2025 لدى محكمة صلح حقوق عمان بتاريخ 2026-04-22 الساعة 09:30..."
+            className="w-full p-3.5 text-sm leading-relaxed bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#143354]"
+          />
+
+          <div className="space-y-1.5">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              جرّب أمثلة واقعية بضغطة واحدة:
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {MOJ_SMS_EXAMPLES.map((ex) => (
+                <button
+                  key={ex.label}
+                  type="button"
+                  onClick={() => {
+                    setRawText(ex.text);
+                    setSaveMessage(null);
+                    setSaveError(null);
+                  }}
+                  className="px-3 py-1.5 text-xs bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg transition-colors cursor-pointer"
+                >
+                  {ex.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Extracted Result & 1-Click Actions */}
+        <div className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-5">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#143354] dark:text-amber-400" />
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                البيانات المستخرجة تلقائياً
+              </h2>
+            </div>
+            <span className="text-xs font-semibold text-[#143354] dark:text-amber-400">
+              {parsed.eventKindLabel}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4 text-xs">
+            <div>
+              <span className="text-slate-500 dark:text-slate-400 block">رقم الدعوى والسنة</span>
+              <span className="text-sm font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 mt-0.5 block">
+                {parsed.caseNumber ? `${parsed.caseNumber}/${parsed.caseYear ?? ''}` : 'غير مذكور'}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500 dark:text-slate-400 block">المحكمة / الدائرة</span>
+              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 mt-0.5 block">
+                {parsed.courtName || 'غير محددة في النص'}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500 dark:text-slate-400 block">التاريخ والوقت المستخرج</span>
+              <span className="text-sm font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 mt-0.5 block">
+                {parsed.extractedDate || '—'}
+                {parsed.extractedTime ? ` · ${parsed.extractedTime}` : ''}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500 dark:text-slate-400 block">فاتورة eFAWATEERcom</span>
+              <span className="text-sm font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 mt-0.5 block">
+                {parsed.efawateercomRef || '—'}
+                {typeof parsed.feeAmountJod === 'number'
+                  ? ` (${formatJod(parsed.feeAmountJod)})`
+                  : ''}
+              </span>
+            </div>
+          </div>
+
+          {parsed.calculatedDeadlineDate && (
+            <div className="p-3.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 space-y-1">
+              <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                {parsed.suggestedDeadlineLabel}
+              </div>
+              <div className="text-base font-mono font-bold tabular-nums text-amber-900 dark:text-amber-300">
+                آخر موعد قانوني: {parsed.calculatedDeadlineDate} ({parsed.calculatedDeadlineWeekday})
+              </div>
+              {parsed.shiftedForWeekend && (
+                <div className="text-[11px] text-amber-800 dark:text-amber-400">
+                  تم ترحيل التاريخ تلقائياً ليوم الأحد لتجنب عطلة الجمعة/السبت.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Save directly to Office Firestore when logged in */}
+          {officeUser && activeCases.length > 0 && (
+            <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                ربط وحفظ مباشر في ملفات «مكتبي القانوني» (سحابي):
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <select
+                  value={matchedOfficeCase?.id ?? ''}
+                  onChange={(e) => setSelectedCaseId(e.target.value)}
+                  className="flex-1 px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                >
+                  <option value="">اختر القضية في مكتبك...</option>
+                  {activeCases.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.caseNumber} — {c.clientNameSnapshot}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={savingToOffice || !matchedOfficeCase}
+                  onClick={() => void handleSaveToOfficeFirestore()}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#143354] hover:bg-[#0F2740] rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {savingToOffice
+                    ? 'جارٍ الحفظ...'
+                    : parsed.eventKind === 'hearing'
+                    ? 'حفظ كجلسة في المكتب'
+                    : 'حفظ كمهلة في المكتب'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {saveMessage && (
+            <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{saveMessage}</span>
+            </div>
+          )}
+          {saveError && <div className="text-xs text-red-700 dark:text-red-400">{saveError}</div>}
+
+          {/* Always-Available Instant Actions */}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              onClick={handleDownloadIcs}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#143354] hover:bg-[#0F2740] rounded-lg transition-colors cursor-pointer"
+            >
+              <CalendarPlus className="w-3.5 h-3.5" />
+              تنزيل تذكير لتقويم الهاتف / Google (.ics)
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenInStudio}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <FilePenLine className="w-3.5 h-3.5" />
+              تجهيز لائحة / طعن لهذه القضية فوراً
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

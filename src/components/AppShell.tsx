@@ -202,6 +202,18 @@ export const AppShell: React.FC<AppShellProps> = ({
           </button>
         )}
 
+        <button
+          type="button"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            window.location.hash = '#/Law2';
+          }}
+          className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-[#1E3A5F] dark:text-amber-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+        >
+          <Scale className="w-3.5 h-3.5" />
+          فتح المشروع الفرعي (Law2)
+        </button>
+
         <div className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800">
           <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">{user.fullName}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
