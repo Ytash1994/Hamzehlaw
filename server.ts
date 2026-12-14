@@ -1,9 +1,18 @@
 import 'dotenv/config';
-import express, { type Request, type Response, type NextFunction } from 'express';
+import express, { type Express, type Request, type Response, type NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import {
+  hasResidualPii,
+  inspectAndSanitizeAttachments,
+  redactPiiServerSide,
+  type KnownClientParty,
+  type KnownOpponentParty,
+  type RawAttachmentInput,
+  type ServerKnownParties,
+} from './src/lib/serverPiiGuard';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -26,32 +35,40 @@ function loadFirebaseConfig(): FirebaseAppletConfig | null {
   }
 }
 
-interface VerifiedUser {
+export interface VerifiedUser {
   uid: string;
   email: string;
   emailVerified: boolean;
   idToken: string;
   role: string;
+  scope: 'all_office' | 'assigned_only';
   isActive: boolean;
   canUseAi: boolean;
   officeAiEnabled: boolean;
+  officeRequirePiiRedaction: boolean;
 }
 
-interface AuthenticatedRequest extends Request {
+export interface AuthenticatedRequest extends Request {
   verifiedUser?: VerifiedUser;
 }
 
 const BOOTSTRAP_OWNER_EMAIL = 'xtashtoush@gmail.com';
 const TRIAL_ADMIN_EMAIL = 'admin@hamza-law.jo';
 
-interface FirestoreStringVal {
+interface FirestoreFieldVal {
   stringValue?: string;
-}
-interface FirestoreBoolVal {
   booleanValue?: boolean;
+  arrayValue?: {
+    values?: Array<{ stringValue?: string }>;
+  };
 }
+
 interface FirestoreDocResponse {
-  fields?: Record<string, FirestoreStringVal & FirestoreBoolVal>;
+  fields?: Record<string, FirestoreFieldVal>;
+}
+
+interface FirestoreRunQueryRow {
+  document?: FirestoreDocResponse;
 }
 
 async function fetchFirestoreDocWithToken(
@@ -70,7 +87,175 @@ async function fetchFirestoreDocWithToken(
   return (await res.json()) as FirestoreDocResponse;
 }
 
-async function verifyFirebaseAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+async function runFirestoreQueryWithToken(
+  fbConfig: FirebaseAppletConfig,
+  idToken: string,
+  structuredQuery: Record<string, unknown>
+): Promise<FirestoreDocResponse[]> {
+  const dbId = fbConfig.firestoreDatabaseId || '(default)';
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents:runQuery`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ structuredQuery }),
+  });
+  if (!res.ok) return [];
+  const rows = (await res.json()) as FirestoreRunQueryRow[];
+  return rows.map((r) => r.document).filter((d): d is FirestoreDocResponse => Boolean(d?.fields));
+}
+
+/**
+ * SEC-02 & SEC-03: Fetches authorized client/opponent entities from Firestore using the
+ * caller's own ID token (so Firestore Security Rules strictly enforce role & scope) to power
+ * authoritative server-side PII redaction before sending any prompt to Gemini.
+ */
+async function fetchAuthorizedPartiesFromFirestore(
+  fbConfig: FirebaseAppletConfig,
+  verifiedUser: VerifiedUser
+): Promise<ServerKnownParties> {
+  const isOwner = verifiedUser.role === 'owner';
+  const hasOfficeWideScope = isOwner || verifiedUser.scope === 'all_office';
+  const isOfficeWideLegal = isOwner || (verifiedUser.role === 'senior_lawyer' && hasOfficeWideScope);
+  const isOfficeWideSecretary = verifiedUser.role === 'secretary' && hasOfficeWideScope;
+  const isOfficeWideAccountant = verifiedUser.role === 'accountant' && hasOfficeWideScope;
+  const canReadAllClients = isOwner || isOfficeWideLegal || isOfficeWideSecretary || isOfficeWideAccountant;
+  const canReadAllOpponents = isOwner || isOfficeWideLegal || isOfficeWideSecretary;
+  const isScoped = verifiedUser.role === 'associate_lawyer' || (!hasOfficeWideScope && !isOwner);
+
+  const clientQuery: Record<string, unknown> = {
+    from: [{ collectionId: 'clients' }],
+    limit: 300,
+    ...(canReadAllClients
+      ? {}
+      : {
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'assignedLawyerIds' },
+              op: 'ARRAY_CONTAINS',
+              value: { stringValue: verifiedUser.uid },
+            },
+          },
+        }),
+  };
+
+  const opponentQuery: Record<string, unknown> = {
+    from: [{ collectionId: 'opponents' }],
+    limit: 300,
+    ...(canReadAllOpponents
+      ? {}
+      : {
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'assignedLawyerIds' },
+              op: 'ARRAY_CONTAINS',
+              value: { stringValue: verifiedUser.uid },
+            },
+          },
+        }),
+  };
+
+  const caseFilters: Array<Record<string, unknown>> = [];
+  if (!isOwner) {
+    caseFilters.push({
+      fieldFilter: {
+        field: { fieldPath: 'confidentialityLevel' },
+        op: 'IN',
+        value: {
+          arrayValue: {
+            values: [{ stringValue: 'normal' }, { stringValue: 'restricted' }],
+          },
+        },
+      },
+    });
+  }
+  if (isScoped) {
+    caseFilters.push({
+      fieldFilter: {
+        field: { fieldPath: 'assignedLawyerId' },
+        op: 'EQUAL',
+        value: { stringValue: verifiedUser.uid },
+      },
+    });
+  }
+
+  const caseQuery: Record<string, unknown> = {
+    from: [{ collectionId: 'cases' }],
+    limit: 300,
+    ...(caseFilters.length === 1
+      ? { where: caseFilters[0] }
+      : caseFilters.length > 1
+        ? {
+            where: {
+              compositeFilter: {
+                op: 'AND',
+                filters: caseFilters,
+              },
+            },
+          }
+        : {}),
+  };
+
+  const [clientDocs, opponentDocs, caseDocs] = await Promise.all([
+    runFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, clientQuery).catch(() => []),
+    verifiedUser.role === 'accountant'
+      ? Promise.resolve([])
+      : runFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, opponentQuery).catch(() => []),
+    runFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, caseQuery).catch(() => []),
+  ]);
+
+  const clients: KnownClientParty[] = [];
+  for (const d of clientDocs) {
+    const f = d.fields;
+    if (!f || f.isDeleted?.booleanValue) continue;
+    clients.push({
+      fullName: f.fullName?.stringValue,
+      representativeName: f.representativeName?.stringValue,
+      nationalOrCommercialId: f.nationalOrCommercialId?.stringValue,
+      phone: f.phone?.stringValue,
+      secondaryPhone: f.secondaryPhone?.stringValue,
+      email: f.email?.stringValue,
+      address: f.address?.stringValue,
+    });
+  }
+
+  const opponents: KnownOpponentParty[] = [];
+  for (const d of opponentDocs) {
+    const f = d.fields;
+    if (!f || f.isDeleted?.booleanValue) continue;
+    opponents.push({
+      fullName: f.fullName?.stringValue,
+      nationalOrCommercialId: f.nationalOrCommercialId?.stringValue,
+      phone: f.phone?.stringValue,
+      address: f.address?.stringValue,
+      opposingLawyerName: f.opposingLawyerName?.stringValue,
+      opposingLawyerPhone: f.opposingLawyerPhone?.stringValue,
+    });
+  }
+
+  // Also include client/opponent snapshots from authorized cases (ensures scoped lawyers'
+  // legacy case parties are still redacted server-side even before client backfill).
+  for (const d of caseDocs) {
+    const f = d.fields;
+    if (!f || f.isDeleted?.booleanValue) continue;
+    const clientSnap = f.clientNameSnapshot?.stringValue;
+    if (clientSnap && clientSnap.trim().length >= 3) {
+      clients.push({ fullName: clientSnap });
+    }
+    const oppSnaps = f.opponentNamesSnapshot?.arrayValue?.values ?? [];
+    for (const v of oppSnaps) {
+      if (v.stringValue && v.stringValue.trim().length >= 3) {
+        opponents.push({ fullName: v.stringValue });
+      }
+    }
+  }
+
+  return { clients, opponents };
+}
+
+async function defaultVerifyFirebaseAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({ error: 'مطلوب مصادقة صالحة للوصول إلى المساعد القانوني الذكي.' });
@@ -115,7 +300,7 @@ async function verifyFirebaseAuth(req: AuthenticatedRequest, res: Response, next
       return;
     }
 
-    // Fetch authoritative role & office AI settings directly from Firestore
+    // Fetch authoritative role, scope & office AI privacy settings directly from Firestore
     const [userDoc, settingsDoc] = await Promise.all([
       fetchFirestoreDocWithToken(fbConfig, idToken, `users/${encodeURIComponent(user.localId)}`),
       fetchFirestoreDocWithToken(fbConfig, idToken, 'office_settings/primary'),
@@ -125,6 +310,14 @@ async function verifyFirebaseAuth(req: AuthenticatedRequest, res: Response, next
     const role = isBootstrapped
       ? 'owner'
       : (userDoc?.fields?.role?.stringValue ?? 'none');
+    const rawScope = userDoc?.fields?.scope?.stringValue;
+    const scope: 'all_office' | 'assigned_only' = isBootstrapped
+      ? 'all_office'
+      : role === 'associate_lawyer'
+        ? 'assigned_only'
+        : rawScope === 'all_office'
+          ? 'all_office'
+          : 'assigned_only';
     const isActive = isBootstrapped
       ? true
       : Boolean(userDoc?.fields?.isActive?.booleanValue);
@@ -136,6 +329,11 @@ async function verifyFirebaseAuth(req: AuthenticatedRequest, res: Response, next
       settingsDoc?.fields?.aiEnabled?.booleanValue === undefined
         ? true
         : Boolean(settingsDoc.fields.aiEnabled.booleanValue);
+    // SEC-03: Server-enforced fail-closed default (true) for aiRequirePiiRedaction
+    const officeRequirePiiRedaction =
+      settingsDoc?.fields?.aiRequirePiiRedaction?.booleanValue === undefined
+        ? true
+        : Boolean(settingsDoc.fields.aiRequirePiiRedaction.booleanValue);
 
     if (!isActive || role === 'none') {
       res.status(403).json({ error: 'حسابك غير فعّال أو غير مُدرج ضمن فريق المكتب المصرّح له.' });
@@ -148,9 +346,11 @@ async function verifyFirebaseAuth(req: AuthenticatedRequest, res: Response, next
       emailVerified: Boolean(user.emailVerified || isTrialPasswordAdmin),
       idToken,
       role,
+      scope,
       isActive,
       canUseAi,
       officeAiEnabled,
+      officeRequirePiiRedaction,
     };
     next();
   } catch {
@@ -199,7 +399,49 @@ const TASK_INSTRUCTIONS: Record<AiTaskType, string> = {
   admin_report: 'أعدّ تقريراً إدارياً تنفيذياً واضحاً لإدارة مكتب المحامي حمزه الشرعة اعتماداً على المؤشرات والإحصائيات المرفقة فقط، متضمناً قراءة الأداء، المخاطر التشغيلية (الجلسات والمواعيد الحرجة)، وتوصيات تنظيمية عملية.',
 };
 
-async function startServer() {
+export interface GeminiPart {
+  text?: string;
+  inlineData?: { mimeType: string; data: string };
+}
+
+export interface GeminiGenerateResult {
+  text?: string;
+  candidates?: Array<{
+    groundingMetadata?: {
+      groundingChunks?: Array<{
+        web?: { uri?: string; title?: string };
+      }>;
+    };
+  }>;
+}
+
+export interface ApiAppDependencies {
+  authMiddleware?: (req: AuthenticatedRequest, res: Response, next: NextFunction) => void | Promise<void>;
+  loadKnownParties?: (user: VerifiedUser) => Promise<ServerKnownParties>;
+  generateContent?: (params: {
+    model: string;
+    parts: GeminiPart[];
+    systemInstruction: string;
+    useSearch: boolean;
+  }) => Promise<GeminiGenerateResult>;
+  logger?: (label: string, safeMeta: Record<string, string | number>) => void;
+}
+
+/**
+ * SEC-03: Produces a strictly sanitized error descriptor so document content or PII
+ * echoed in upstream exception messages can NEVER appear in server logs.
+ */
+function buildSafeErrorLogMeta(err: unknown): Record<string, string | number> {
+  const errObj = typeof err === 'object' && err !== null ? (err as Record<string, unknown>) : {};
+  const rawStatus = typeof errObj.status === 'number' ? errObj.status : typeof errObj.code === 'number' ? errObj.code : 500;
+  const errName = err instanceof Error ? err.name.slice(0, 60) : 'UnknownError';
+  return {
+    name: errName,
+    status: rawStatus,
+  };
+}
+
+export function createApiApp(deps: ApiAppDependencies = {}): Express {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -214,15 +456,6 @@ async function startServer() {
     res.json({ ok: true, service: 'maktabi-alqanuni-api' });
   });
 
-  const ALLOWED_ATTACHMENT_MIMES = new Set([
-    'application/pdf',
-    'image/png',
-    'image/jpeg',
-    'image/webp',
-    'text/plain',
-  ]);
-
-  const BASE64_PATTERN = /^[A-Za-z0-9+/=\r\n]+$/;
   const SAFE_HTTP_URL_PATTERN = /^https?:\/\/[^\s]+$/i;
   const AI_RATE_WINDOW_MS = 10 * 60 * 1000;
   const AI_RATE_MAX_REQUESTS = 20;
@@ -250,7 +483,68 @@ async function startServer() {
     );
   }
 
-  app.post('/api/ai/assist', verifyFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const authMiddleware = deps.authMiddleware ?? defaultVerifyFirebaseAuth;
+  const safeLogger =
+    deps.logger ??
+    ((label: string, meta: Record<string, string | number>) => {
+      console.error(label, JSON.stringify(meta));
+    });
+
+  const loadKnownParties =
+    deps.loadKnownParties ??
+    (async (verifiedUser: VerifiedUser): Promise<ServerKnownParties> => {
+      const fbConfig = loadFirebaseConfig();
+      if (!fbConfig) return { clients: [], opponents: [] };
+      return fetchAuthorizedPartiesFromFirestore(fbConfig, verifiedUser);
+    });
+
+  const runGeminiGeneration =
+    deps.generateContent ??
+    (async ({
+      model,
+      parts,
+      systemInstruction,
+      useSearch,
+    }: {
+      model: string;
+      parts: GeminiPart[];
+      systemInstruction: string;
+      useSearch: boolean;
+    }): Promise<GeminiGenerateResult> => {
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        const missingErr = new Error('MISSING_GEMINI_API_KEY') as Error & { status?: number };
+        missingErr.status = 503;
+        throw missingErr;
+      }
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+      const isLite = model === 'gemini-3.5-flash-lite';
+      const resp = await ai.models.generateContent({
+        model,
+        contents: [{ role: 'user', parts }],
+        config: {
+          systemInstruction,
+          ...(isLite
+            ? {}
+            : {
+                thinkingConfig: {
+                  thinkingLevel: ThinkingLevel.LOW,
+                },
+              }),
+          ...(useSearch ? { tools: [{ googleSearch: {} }] } : {}),
+        },
+      });
+      return resp as unknown as GeminiGenerateResult;
+    });
+
+  app.post('/api/ai/assist', authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
         taskType,
@@ -260,7 +554,7 @@ async function startServer() {
         pdfMimeType,
         attachments,
         explicitConsentConfirmed,
-        piiRedacted,
+        piiRedacted: clientClaimedPiiRedacted,
         allowWebSearch,
       } = req.body as {
         taskType?: AiTaskType;
@@ -268,7 +562,7 @@ async function startServer() {
         contextText?: string;
         pdfBase64?: string;
         pdfMimeType?: string;
-        attachments?: Array<{ name?: string; mimeType?: string; dataBase64?: string }>;
+        attachments?: RawAttachmentInput[];
         explicitConsentConfirmed?: boolean;
         piiRedacted?: boolean;
         allowWebSearch?: boolean;
@@ -322,91 +616,120 @@ async function startServer() {
         res.status(400).json({ error: 'تنسيق السياق المرفق غير صالح.' });
         return;
       }
-      const safePrompt = (prompt ?? '').trim().slice(0, 15000);
-      const safeContext = (contextText ?? '').trim().slice(0, 45000);
 
-      const apiKey = process.env.GEMINI_API_KEY;
-      if (!apiKey) {
+      const rawPrompt = (prompt ?? '').trim().slice(0, 15000);
+      const rawContext = (contextText ?? '').trim().slice(0, 45000);
+
+      // Collect raw attachments (multi-attachment array + legacy single pdfBase64)
+      const rawAttachments: RawAttachmentInput[] = [];
+      if (attachments !== undefined) {
+        if (!Array.isArray(attachments)) {
+          res.status(400).json({ error: 'تنسيق قائمة المرفقات غير صالح.' });
+          return;
+        }
+        rawAttachments.push(...attachments);
+      } else if (pdfBase64 !== undefined) {
+        rawAttachments.push({
+          name: 'document.pdf',
+          mimeType: pdfMimeType ?? 'application/pdf',
+          dataBase64: pdfBase64,
+        });
+      }
+
+      if (!rawPrompt && !rawContext && rawAttachments.length === 0) {
+        res.status(400).json({ error: 'يُرجى إدخال نص طلب أو إرفاق مستند للتحليل.' });
+        return;
+      }
+
+      // SEC-03: Never trust client `piiRedacted`. Enforce office policy server-side.
+      // If `officeRequirePiiRedaction` is true (fail-closed default), redaction is mandatory
+      // regardless of what the client sends. If the client also requested/claimed redaction,
+      // the server still enforces and verifies redaction authoritatively.
+      const enforceServerRedaction =
+        verifiedUser.officeRequirePiiRedaction || clientClaimedPiiRedacted === true;
+
+      const knownParties: ServerKnownParties = enforceServerRedaction
+        ? await loadKnownParties(verifiedUser).catch(() => ({ clients: [], opponents: [] }))
+        : { clients: [], opponents: [] };
+
+      // SEC-03: Inspect attachments (validates MIME + magic bytes, redacts text/plain,
+      // blocks binary PDF/images whenever redaction is enforced/requested).
+      const attachmentGuard = inspectAndSanitizeAttachments(rawAttachments, {
+        enforceRedaction: enforceServerRedaction,
+        knownParties,
+      });
+
+      if (!attachmentGuard.ok) {
+        res.status(attachmentGuard.status).json({
+          error: attachmentGuard.error,
+          reasonCode: attachmentGuard.reasonCode,
+        });
+        return;
+      }
+
+      let finalPrompt = rawPrompt;
+      let finalContext = rawContext;
+      let totalServerRedactions = attachmentGuard.totalAttachmentRedactions;
+      let serverVerifiedPiiRedacted = false;
+
+      if (enforceServerRedaction) {
+        const promptRedaction = redactPiiServerSide(rawPrompt, knownParties);
+        const contextRedaction = redactPiiServerSide(rawContext, knownParties);
+        finalPrompt = promptRedaction.redactedText;
+        finalContext = contextRedaction.redactedText;
+        totalServerRedactions += promptRedaction.redactionCount + contextRedaction.redactionCount;
+
+        // Post-redaction verification: fail-closed if residual PII still remains
+        const residualInPrompt = hasResidualPii(finalPrompt, knownParties);
+        const residualInContext = hasResidualPii(finalContext, knownParties);
+        if (residualInPrompt || residualInContext) {
+          res.status(422).json({
+            error:
+              'تعذّر التحقق الكامل من إزالة البيانات الشخصية من النص المدخل. يُرجى مراجعة النص وحذف أي بيانات شخصية متبقية قبل الإرسال.',
+            reasonCode: 'RESIDUAL_PII_DETECTED',
+          });
+          return;
+        }
+
+        // Only claim `piiRedacted: true` when EVERY part (text + attachments) was verified redacted
+        serverVerifiedPiiRedacted = attachmentGuard.allAttachmentsRedactedAndVerified;
+      } else {
+        // Policy explicitly disabled by office owner AND client did not request redaction.
+        // Never falsely claim data was redacted.
+        serverVerifiedPiiRedacted = false;
+      }
+
+      if (!deps.generateContent && !process.env.GEMINI_API_KEY) {
         res.status(503).json({
           error: 'مفتاح خدمة Gemini غير مهيأ على الخادم. يُرجى التحقق من إعدادات البيئة.',
         });
         return;
       }
 
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
-
-      // Normalize attachments list (supports multiple attachments + legacy single pdfBase64)
-      const normalizedAttachments: Array<{ name: string; mimeType: string; dataBase64: string }> = [];
-      if (Array.isArray(attachments)) {
-        for (const item of attachments) {
-          if (item?.dataBase64 && typeof item.dataBase64 === 'string' && BASE64_PATTERN.test(item.dataBase64)) {
-            const mime =
-              item.mimeType && ALLOWED_ATTACHMENT_MIMES.has(item.mimeType)
-                ? item.mimeType
-                : 'application/pdf';
-            normalizedAttachments.push({
-              name: typeof item.name === 'string' ? item.name.slice(0, 160) : 'attachment',
-              mimeType: mime,
-              dataBase64: item.dataBase64,
-            });
-          }
-        }
-      } else if (pdfBase64 && typeof pdfBase64 === 'string' && BASE64_PATTERN.test(pdfBase64)) {
-        normalizedAttachments.push({
-          name: 'document.pdf',
-          mimeType: pdfMimeType && ALLOWED_ATTACHMENT_MIMES.has(pdfMimeType) ? pdfMimeType : 'application/pdf',
-          dataBase64: pdfBase64,
-        });
-      }
-
-      if (normalizedAttachments.length > 5) {
-        res.status(400).json({ error: 'الحد الأقصى هو 5 مرفقات في الطلب الواحد.' });
-        return;
-      }
-
-      const totalBase64Chars = normalizedAttachments.reduce((sum, a) => sum + a.dataBase64.length, 0);
-      if (totalBase64Chars > 18_000_000) {
-        res.status(413).json({ error: 'إجمالي حجم المرفقات يتجاوز الحد المسموح به (12 ميجابايت).' });
-        return;
-      }
-
-      if (!safePrompt && !safeContext && normalizedAttachments.length === 0) {
-        res.status(400).json({ error: 'يُرجى إدخال نص طلب أو إرفاق مستند للتحليل.' });
-        return;
-      }
-
       const taskDirective = TASK_INSTRUCTIONS[taskType];
       const attachmentNamesLine =
-        normalizedAttachments.length > 0
-          ? `المرفقات المرسلة مع هذا الطلب (${normalizedAttachments.length}): ${normalizedAttachments
-              .map((a, idx) => `(${idx + 1}) ${a.name}`)
+        attachmentGuard.attachments.length > 0
+          ? `المرفقات المرسلة مع هذا الطلب (${attachmentGuard.attachments.length}): ${attachmentGuard.attachments
+              .map((a, idx) => `(${idx + 1}) ${a.safeName}`)
               .join(' ، ')}`
           : '';
 
       const combinedPrompt = [
         `المهمة المطلوبة: ${taskDirective}`,
         attachmentNamesLine,
-        piiRedacted
-          ? 'ملاحظة: تم إخفاء الهويات والأرقام الشخصية قبل الإرسال التزاماً بالخصوصية؛ احتفظ بالرموز المستعارة كما هي.'
+        serverVerifiedPiiRedacted
+          ? 'ملاحظة: تم التحقق وإخفاء الهويات والأرقام والبيانات الشخصية على الخادم قبل الإرسال التزاماً بالخصوصية؛ احتفظ بالرموز المستعارة كما هي.'
           : '',
-        safePrompt ? `طلب المحامي:\n${safePrompt}` : '',
-        safeContext ? `السياق والمقتطفات المصرح بها:\n${safeContext}` : '',
+        finalPrompt ? `طلب المحامي:\n${finalPrompt}` : '',
+        finalContext ? `السياق والمقتطفات المصرح بها:\n${finalContext}` : '',
       ]
         .filter(Boolean)
         .join('\n\n');
 
-      const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [];
-      for (const att of normalizedAttachments) {
-        if (att.mimeType === 'text/plain') {
-          const decodedText = Buffer.from(att.dataBase64, 'base64').toString('utf-8').slice(0, 25000);
-          parts.push({ text: `--- محتوى الملف المرفق (${att.name}) ---\n${decodedText}` });
+      const parts: GeminiPart[] = [];
+      for (const att of attachmentGuard.attachments) {
+        if (att.kind === 'text') {
+          parts.push({ text: `--- محتوى الملف المرفق (${att.safeName}) ---\n${att.text}` });
         } else {
           parts.push({
             inlineData: {
@@ -420,40 +743,30 @@ async function startServer() {
 
       const useSearchGrounding = taskType === 'jordan_legislation' && Boolean(allowWebSearch);
 
-      const runGeneration = async (modelName: string, withSearch: boolean) => {
-        const isLite = modelName === 'gemini-3.5-flash-lite';
-        return ai.models.generateContent({
-          model: modelName,
-          contents: [{ role: 'user', parts }],
-          config: {
-            systemInstruction: LEGAL_SYSTEM_INSTRUCTION,
-            ...(isLite
-              ? {}
-              : {
-                  thinkingConfig: {
-                    thinkingLevel: ThinkingLevel.LOW,
-                  },
-                }),
-            ...(withSearch ? { tools: [{ googleSearch: {} }] } : {}),
-          },
-        });
-      };
-
-      let response;
+      let response: GeminiGenerateResult;
       let usedModel = 'gemini-4-hydrogen';
       let fallbackNote = '';
 
       try {
-        response = await runGeneration('gemini-4-hydrogen', useSearchGrounding);
+        response = await runGeminiGeneration({
+          model: 'gemini-4-hydrogen',
+          parts,
+          systemInstruction: LEGAL_SYSTEM_INSTRUCTION,
+          useSearch: useSearchGrounding,
+        });
       } catch (primaryErr) {
         if (!isQuotaOrRateLimitError(primaryErr)) {
           throw primaryErr;
         }
-        // Wait briefly and fall back to lighter free-tier model (and without search tool if search quota triggered 429)
         await new Promise((r) => setTimeout(r, 1500));
         try {
           usedModel = 'gemini-3.5-flash-lite';
-          response = await runGeneration('gemini-3.5-flash-lite', false);
+          response = await runGeminiGeneration({
+            model: 'gemini-3.5-flash-lite',
+            parts,
+            systemInstruction: LEGAL_SYSTEM_INSTRUCTION,
+            useSearch: false,
+          });
           if (useSearchGrounding) {
             fallbackNote =
               '\n\n---\nتنبيه تقني: تم استنفاد حصة البحث الشبكي المباشر المجانية (Google Search Grounding) مؤقتاً، لذا تم توليد هذه المسودة عبر النموذج الخفيف دون بحث حيّ. يُرجى التحقق المباشر من أرقام المواد في ديوان التشريع والرأي (lob.gov.jo).';
@@ -487,11 +800,12 @@ async function startServer() {
         sources: webSources,
         model: usedModel,
         isUnverifiedDraft: true,
-        piiRedacted: Boolean(piiRedacted),
+        piiRedacted: serverVerifiedPiiRedacted,
+        serverRedactionCount: totalServerRedactions,
       });
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Unexpected AI proxy error';
-      console.error('AI Proxy Error:', message);
+      // SEC-03: Never log prompt content, document bytes, or PII from error messages
+      safeLogger('AI Proxy Error', buildSafeErrorLogMeta(error));
       if (isQuotaOrRateLimitError(error)) {
         res.status(429).json({
           error:
@@ -504,6 +818,12 @@ async function startServer() {
       });
     }
   });
+
+  return app;
+}
+
+async function startServer() {
+  const app = createApiApp();
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -529,4 +849,9 @@ async function startServer() {
   });
 }
 
-startServer();
+const isDirectExecution =
+  Boolean(process.argv[1]) && path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isDirectExecution) {
+  startServer();
+}

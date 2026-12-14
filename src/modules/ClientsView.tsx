@@ -237,6 +237,9 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
           phone: cleanText(oppPhone, 40),
           opposingLawyerName: cleanText(oppLawyer, 160),
           opposingLawyerPhone: cleanText(oppLawyerPhone, 40),
+          ...(isNew && (user.role === 'associate_lawyer' || user.scope === 'assigned_only')
+            ? { assignedLawyerIds: [user.uid] }
+            : {}),
           isDeleted: editingOpponent?.isDeleted ?? false,
           createdBy: editingOpponent?.createdBy ?? user.uid,
         },

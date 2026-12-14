@@ -200,6 +200,7 @@ export interface Client {
   representativeName?: string;
   notes?: string;
   status: ClientStatus;
+  assignedLawyerIds?: string[];
   isDeleted: boolean;
   deletedAt?: string;
   deletedBy?: string;
@@ -217,6 +218,7 @@ export interface Opponent {
   address?: string;
   opposingLawyerName?: string;
   opposingLawyerPhone?: string;
+  assignedLawyerIds?: string[];
   isDeleted: boolean;
   createdAt?: unknown;
   createdBy: string;
@@ -386,6 +388,7 @@ export interface PowerOfAttorney {
   status: PoaStatus;
   scopeSummary?: string;
   linkedCaseIds?: string[];
+  assignedLawyerIds?: string[];
   isDeleted: boolean;
   createdAt?: unknown;
   createdBy: string;

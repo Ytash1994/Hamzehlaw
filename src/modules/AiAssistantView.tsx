@@ -459,7 +459,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         userName: cleanText(user.fullName, 120),
         userRole: user.role,
         taskType,
-        piiRedacted: enablePiiRedaction,
+        piiRedacted: apiResult.piiRedacted,
         explicitConsentConfirmed: true,
         promptSummary: cleanText(
           `${AI_TASK_LABELS[taskType].title}${attSummary}: ${redactionPreview.redactedPrompt || attachments.map((a) => a.name).join('، ') || 'تحليل سياق'}`,
@@ -479,7 +479,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         'ai_send',
         'ai_interactions',
         interactionId,
-        `استخدام المساعد الذكي (${AI_TASK_LABELS[taskType].title} — ${attachments.length} مرفقات) — إخفاء الهوية: ${enablePiiRedaction ? 'مفعّل' : 'غير مفعّل'}`
+        `استخدام المساعد الذكي (${AI_TASK_LABELS[taskType].title} — ${attachments.length} مرفقات) — إخفاء الهوية (تحقق الخادم): ${apiResult.piiRedacted ? 'مفعّل' : 'غير مفعّل'}`
       );
       await onRefresh();
     } catch (err) {

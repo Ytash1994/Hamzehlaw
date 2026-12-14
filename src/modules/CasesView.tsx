@@ -72,6 +72,7 @@ import {
   saveEntity,
   softDeleteEntity,
   syncCaseNextHearingDate,
+  syncCasePartyAssignments,
 } from '../lib/firestoreService';
 import {
   formatFileSize,
@@ -354,6 +355,15 @@ export const CasesView: React.FC<CasesViewProps> = ({
         },
         isNew,
         isNew ? `فتح ملف قضية جديد رقم ${caseNumber}: ${title}` : `تحديث ملف القضية رقم ${caseNumber}`
+      );
+
+      // SEC-02: Sync assignedLawyerIds onto linked client, opponents, and POA for scoped lawyer access
+      await syncCasePartyAssignments(
+        user,
+        assigned.uid,
+        client.id,
+        chosenOpponents.map((o) => o.id),
+        poaId || undefined
       );
 
       // Automatically record matching fee_agreement ledger entry when opening a case with agreed fees

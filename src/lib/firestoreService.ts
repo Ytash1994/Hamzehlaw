@@ -1,4 +1,5 @@
 import {
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -249,6 +250,11 @@ async function fetchCollection<T>(
 export async function loadOfficeData(user: UserProfile): Promise<OfficeDataBundle> {
   const role = user.role;
   const uid = user.uid;
+  const hasOfficeWideScope = role === 'owner' || user.scope === 'all_office';
+  const isOfficeWideLegal = role === 'owner' || (role === 'senior_lawyer' && hasOfficeWideScope);
+  const isOfficeWideSecretary = role === 'secretary' && hasOfficeWideScope;
+  const isOfficeWideAccountant = role === 'accountant' && hasOfficeWideScope;
+  const isScopedToAssigned = role === 'associate_lawyer' || !hasOfficeWideScope;
 
   // Settings
   let settings: OfficeSettings | null = null;
@@ -261,27 +267,34 @@ export async function loadOfficeData(user: UserProfile): Promise<OfficeDataBundl
     handleFirestoreError(err, OperationType.GET, 'office_settings/primary');
   }
 
-  const usersPromise =
-    role === 'owner' || role === 'senior_lawyer'
-      ? fetchCollection<UserProfile>('users', [])
-      : Promise.resolve([user]);
+  const usersPromise = isOfficeWideLegal
+    ? fetchCollection<UserProfile>('users', [])
+    : Promise.resolve([user]);
 
   const invitesPromise =
     role === 'owner'
       ? fetchCollection<UserInvite>('user_invites', [])
       : Promise.resolve([]);
 
-  const clientsPromise = fetchCollection<Client>('clients', []);
+  // SEC-02: Enforce role + scope client access matching firestore.rules
+  const canReadAllClients =
+    role === 'owner' || isOfficeWideLegal || isOfficeWideSecretary || isOfficeWideAccountant;
+  const clientsPromise = canReadAllClients
+    ? fetchCollection<Client>('clients', [])
+    : fetchCollection<Client>('clients', [where('assignedLawyerIds', 'array-contains', uid)]);
 
+  const canReadAllOpponentsOrPoas = role === 'owner' || isOfficeWideLegal || isOfficeWideSecretary;
   const opponentsPromise =
-    role !== 'accountant'
-      ? fetchCollection<Opponent>('opponents', [])
-      : Promise.resolve([]);
+    role === 'accountant'
+      ? Promise.resolve([])
+      : canReadAllOpponentsOrPoas
+        ? fetchCollection<Opponent>('opponents', [])
+        : fetchCollection<Opponent>('opponents', [where('assignedLawyerIds', 'array-contains', uid)]);
 
   const casesConstraints: QueryConstraint[] =
     role === 'owner'
       ? []
-      : role === 'associate_lawyer'
+      : isScopedToAssigned
         ? [where('confidentialityLevel', 'in', ['normal', 'restricted']), where('assignedLawyerId', '==', uid)]
         : [where('confidentialityLevel', 'in', ['normal', 'restricted'])];
   const casesPromise = fetchCollection<LegalCase>('cases', casesConstraints);
@@ -291,7 +304,7 @@ export async function loadOfficeData(user: UserProfile): Promise<OfficeDataBundl
       ? Promise.resolve([])
       : fetchCollection<Hearing>(
           'hearings',
-          role === 'associate_lawyer' ? [where('assignedLawyerId', '==', uid)] : []
+          isScopedToAssigned ? [where('assignedLawyerId', '==', uid)] : []
         );
 
   const proceduresPromise =
@@ -299,37 +312,42 @@ export async function loadOfficeData(user: UserProfile): Promise<OfficeDataBundl
       ? Promise.resolve([])
       : fetchCollection<LegalProcedure>(
           'procedures',
-          role === 'associate_lawyer' ? [where('assignedLawyerId', '==', uid)] : []
+          isScopedToAssigned ? [where('assignedLawyerId', '==', uid)] : []
         );
 
   const documentsConstraints: QueryConstraint[] =
     role === 'owner'
       ? []
-      : role === 'senior_lawyer'
+      : isOfficeWideLegal
         ? [where('confidentialityLevel', 'in', ['normal', 'restricted'])]
-        : role === 'secretary'
+        : isOfficeWideSecretary
           ? [where('confidentialityLevel', '==', 'normal')]
-          : role === 'accountant'
+          : isOfficeWideAccountant
             ? [where('category', '==', 'receipt'), where('confidentialityLevel', '==', 'normal')]
             : [where('confidentialityLevel', '==', 'normal'), where('assignedLawyerId', '==', uid)];
-  const documentsPromise = fetchCollection<LegalDocument>('documents', documentsConstraints);
+  const documentsPromise =
+    role === 'accountant' && !isOfficeWideAccountant
+      ? Promise.resolve([])
+      : fetchCollection<LegalDocument>('documents', documentsConstraints);
 
   const judgmentsPromise =
     role === 'accountant'
       ? Promise.resolve([])
       : fetchCollection<Judgment>(
           'judgments',
-          role === 'associate_lawyer' ? [where('assignedLawyerId', '==', uid)] : []
+          isScopedToAssigned ? [where('assignedLawyerId', '==', uid)] : []
         );
 
   const notesConstraints: QueryConstraint[] =
     role === 'owner'
       ? []
-      : role === 'senior_lawyer'
+      : isOfficeWideLegal
         ? [where('visibility', 'in', ['case_team', 'lawyers_only'])]
-        : role === 'secretary'
+        : isOfficeWideSecretary
           ? [where('visibility', '==', 'case_team')]
-          : [where('visibility', 'in', ['case_team', 'lawyers_only']), where('assignedLawyerId', '==', uid)];
+          : role === 'secretary'
+            ? [where('visibility', '==', 'case_team'), where('assignedLawyerId', '==', uid)]
+            : [where('visibility', 'in', ['case_team', 'lawyers_only']), where('assignedLawyerId', '==', uid)];
   const caseNotesPromise =
     role === 'accountant' ? Promise.resolve([]) : fetchCollection<CaseNote>('case_notes', notesConstraints);
 
@@ -338,27 +356,29 @@ export async function loadOfficeData(user: UserProfile): Promise<OfficeDataBundl
       ? Promise.resolve([])
       : fetchCollection<CaseTimelineEvent>(
           'case_timeline',
-          role === 'associate_lawyer' ? [where('assignedLawyerId', '==', uid)] : []
+          isScopedToAssigned ? [where('assignedLawyerId', '==', uid)] : []
         );
 
   const poasPromise =
     role === 'accountant'
       ? Promise.resolve([])
-      : fetchCollection<PowerOfAttorney>('power_of_attorneys', []);
+      : canReadAllOpponentsOrPoas
+        ? fetchCollection<PowerOfAttorney>('power_of_attorneys', [])
+        : fetchCollection<PowerOfAttorney>('power_of_attorneys', [where('assignedLawyerIds', 'array-contains', uid)]);
 
   const tasksPromise = fetchCollection<OfficeTask>(
     'tasks',
-    role === 'owner' || role === 'senior_lawyer' || role === 'secretary'
+    isOfficeWideLegal || isOfficeWideSecretary
       ? []
       : [where('assignedToUserId', '==', uid)]
   );
 
   const financialEntriesPromise =
-    role === 'associate_lawyer'
+    role === 'associate_lawyer' || !hasOfficeWideScope
       ? Promise.resolve([])
       : fetchCollection<FinancialEntry>(
           'financial_entries',
-          role === 'secretary' ? [where('entryType', '==', 'court_expense')] : []
+          isOfficeWideSecretary ? [where('entryType', '==', 'court_expense')] : []
         );
 
   const aiInteractionsPromise =
@@ -580,6 +600,52 @@ export async function syncCaseNextHearingDate(caseId: string, nextDate: string):
   } catch (err) {
     console.warn('Could not sync case nextHearingDate:', err);
   }
+}
+
+/**
+ * SEC-02: Synchronizes assignedLawyerIds on the case's linked client, opponents, and POA
+ * so scoped lawyers (associate_lawyer / assigned_only) can read only their authorized parties
+ * while Firestore Rules block all unassigned client/opponent/POA reads.
+ */
+export async function syncCasePartyAssignments(
+  actor: UserProfile,
+  assignedLawyerId: string,
+  clientId?: string,
+  opponentIds?: string[],
+  poaId?: string
+): Promise<void> {
+  if (!assignedLawyerId) return;
+  const canSyncParties =
+    actor.role === 'owner' ||
+    ((actor.role === 'senior_lawyer' || actor.role === 'secretary') && actor.scope === 'all_office');
+  if (!canSyncParties) return;
+
+  const updates: Array<Promise<unknown>> = [];
+  if (clientId) {
+    updates.push(
+      updateDoc(doc(db, 'clients', clientId), {
+        assignedLawyerIds: arrayUnion(assignedLawyerId),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {})
+    );
+  }
+  for (const oppId of (opponentIds ?? []).slice(0, 15)) {
+    updates.push(
+      updateDoc(doc(db, 'opponents', oppId), {
+        assignedLawyerIds: arrayUnion(assignedLawyerId),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {})
+    );
+  }
+  if (poaId) {
+    updates.push(
+      updateDoc(doc(db, 'power_of_attorneys', poaId), {
+        assignedLawyerIds: arrayUnion(assignedLawyerId),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {})
+    );
+  }
+  await Promise.all(updates);
 }
 
 export async function purgeEntityPermanently(
