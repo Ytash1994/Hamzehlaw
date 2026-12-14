@@ -70,10 +70,11 @@ import {
   addTimelineEvent,
   cleanText,
   makeSafeId,
+  saveCaseWithPartySync,
   saveEntity,
+  softDeleteCaseWithPartySync,
   softDeleteEntity,
   syncCaseNextHearingDate,
-  syncCasePartyAssignments,
 } from '../lib/firestoreService';
 import {
   formatFileSize,
@@ -365,14 +366,31 @@ export const CasesView: React.FC<CasesViewProps> = ({
         createdBy: editingCase?.createdBy ?? user.uid,
       };
 
-      await saveEntity(
-        user,
-        'cases',
+      // SEC-02: Atomically save the case TOGETHER with coordination ledgers and linked
+      // client/opponent/POA `assignedLawyerIds` inside ONE Firestore `runTransaction`.
+      const savedCaseSnapshot: LegalCase = {
         id,
+        ...casePayload,
+      };
+      const syncResult = await saveCaseWithPartySync({
+        actor: user,
+        caseId: id,
         casePayload,
         isNew,
-        isNew ? `فتح ملف قضية جديد رقم ${caseNumber}: ${title}` : `تحديث ملف القضية رقم ${caseNumber}`
-      );
+        previousCaseHint: previousCaseForSync ?? null,
+        nextCaseSnapshot: savedCaseSnapshot,
+        auditSummaryAr: isNew ? `فتح ملف قضية جديد رقم ${caseNumber}: ${title}` : `تحديث ملف القضية رقم ${caseNumber}`,
+      });
+
+      if (!syncResult.ok) {
+        setSyncBaseCase(previousCaseForSync ?? null);
+        setCaseSyncError(
+          syncResult.errorMessageAr ||
+            'تعذّر حفظ بيانات القضية ومزامنة صلاحيات الوصول على السجلات المرتبطة. لم تكتمل العملية.'
+        );
+        await onRefresh();
+        return;
+      }
 
       // Automatically record matching fee_agreement ledger entry when opening a case with agreed fees
       if (isNew && parsedAgreedFees > 0 && canManageFinances(user)) {
@@ -412,30 +430,6 @@ export const CasesView: React.FC<CasesViewProps> = ({
             : `تحديث بيانات القضية — الحالة الحالية: ${CASE_STATUS_LABELS[status]}`,
           id
         );
-      }
-
-      // SEC-02: Synchronize assignedLawyerIds (grant + revoke) on linked client, opponents, and POA.
-      // Never ignore errors silently; keep modal open if synchronization did not complete.
-      const savedCaseSnapshot: LegalCase = {
-        id,
-        ...casePayload,
-      };
-      const syncResult = await syncCasePartyAssignments({
-        actor: user,
-        previousCase: previousCaseForSync,
-        nextCase: savedCaseSnapshot,
-        allCases: data.cases,
-      });
-
-      if (!syncResult.ok) {
-        setSyncBaseCase(previousCaseForSync ?? null);
-        setEditingCase(savedCaseSnapshot);
-        setCaseSyncError(
-          syncResult.errorMessageAr ||
-            'تم حفظ القضية، لكن تعذّر تحديث صلاحيات الوصول على السجلات المرتبطة. لم تكتمل العملية.'
-        );
-        await onRefresh();
-        return;
       }
 
       setSyncBaseCase(undefined);
@@ -1873,19 +1867,16 @@ export const CasesView: React.FC<CasesViewProps> = ({
           setSaving(true);
           setPageSyncError(null);
           try {
-            await softDeleteEntity(user, 'cases', deleteTarget.id, `القضية ${deleteTarget.caseNumber}`);
-            const syncResult = await syncCasePartyAssignments({
+            const syncResult = await softDeleteCaseWithPartySync({
               actor: user,
-              previousCase: deleteTarget,
-              nextCase: { ...deleteTarget, isDeleted: true },
-              allCases: data.cases,
+              targetCase: deleteTarget,
+              label: `القضية ${deleteTarget.caseNumber}`,
             });
             setDeleteTarget(null);
             if (!syncResult.ok) {
               setPageSyncError(
-                syncResult.errorMessageAr
-                  ? syncResult.errorMessageAr.replace('تم حفظ بيانات القضية', 'تم نقل القضية إلى سلة المحذوفات')
-                  : 'تم نقل القضية إلى سلة المحذوفات، لكن فشل تحديث صلاحيات الوصول على السجلات المرتبطة.'
+                syncResult.errorMessageAr ||
+                  'تعذّر نقل القضية إلى سلة المحذوفات وتحديث صلاحيات الوصول على السجلات المرتبطة.'
               );
             }
             await onRefresh();

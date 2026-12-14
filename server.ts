@@ -120,14 +120,16 @@ export async function runPaginatedFirestoreQueryWithToken(
     pageSize?: number;
     maxPages?: number;
     fetchImpl?: typeof fetch;
+    firestoreApiBaseUrl?: string;
   } = {}
 ): Promise<FirestoreDocResponse[]> {
   const pageSize = options.pageSize ?? FIRESTORE_QUERY_PAGE_SIZE;
   const maxPages = options.maxPages ?? FIRESTORE_MAX_PAGINATION_PAGES;
   const fetchFn = options.fetchImpl ?? fetch;
+  const apiBase = (options.firestoreApiBaseUrl ?? 'https://firestore.googleapis.com/v1').replace(/\/+$/, '');
 
   const dbId = fbConfig.firestoreDatabaseId || '(default)';
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents:runQuery`;
+  const url = `${apiBase}/projects/${encodeURIComponent(fbConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents:runQuery`;
 
   const allDocs: FirestoreDocResponse[] = [];
   const seenNames = new Set<string>();
@@ -208,10 +210,52 @@ export async function runPaginatedFirestoreQueryWithToken(
   throw new PartyLookupError(503, 'PAGINATION_INCOMPLETE');
 }
 
+function mergeDeduplicatedFirestoreDocs(
+  docLists: FirestoreDocResponse[][]
+): FirestoreDocResponse[] {
+  const merged: FirestoreDocResponse[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const list of docLists) {
+    for (const docItem of list) {
+      const dedupeKey =
+        docItem.name && docItem.name.trim().length > 0
+          ? `name:${docItem.name.trim()}`
+          : `fields:${JSON.stringify(docItem.fields ?? {})}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+      merged.push(docItem);
+    }
+  }
+  return merged;
+}
+
+function normalizeSnapshotKey(value: string | undefined): string {
+  return (value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+const VALID_OFFICE_ROLES = new Set([
+  'owner',
+  'senior_lawyer',
+  'associate_lawyer',
+  'secretary',
+  'accountant',
+]);
+
 /**
- * SEC-02 & SEC-03-B: Fetches ALL authorized client/opponent/case entities from Firestore
- * across all pages using the caller's own ID token (so Firestore Security Rules strictly
- * enforce role & scope) to power authoritative server-side PII redaction before Gemini.
+ * SEC-02 & SEC-03: Fetches ALL authorized client, opponent, POA, and case entities
+ * from Firestore across all pages using the caller's own ID token (so Firestore
+ * Security Rules strictly enforce role & scope).
+ *
+ * Strictly aligned with `firestore.rules`:
+ * - Office-wide authorized roles query their permitted collections directly.
+ * - Scoped readers (`associate_lawyer`, or `senior_lawyer`/`secretary`/`accountant`
+ *   with `scope == 'assigned_only'`) execute BOTH `assignedLawyerIds ARRAY_CONTAINS uid`
+ *   AND `createdBy EQUAL uid` queries for `clients`, `opponents` (non-accountant), and
+ *   `power_of_attorneys` (non-accountant), merging and deduplicating all results.
+ * - `cases` follows `allow list` strictly (`confidentialityLevel IN ['normal','restricted']`
+ *   and `assignedLawyerId == uid` for scoped readers; unfiltered for `owner`).
+ * - Fail-Closed: ANY failure on ANY query or page throws `PartyLookupError`.
  */
 export async function fetchAuthorizedPartiesFromFirestore(
   fbConfig: FirebaseAppletConfig,
@@ -220,46 +264,77 @@ export async function fetchAuthorizedPartiesFromFirestore(
     pageSize?: number;
     maxPages?: number;
     fetchImpl?: typeof fetch;
+    firestoreApiBaseUrl?: string;
   } = {}
 ): Promise<ServerKnownParties> {
-  const isOwner = verifiedUser.role === 'owner';
+  if (!verifiedUser.isActive || !VALID_OFFICE_ROLES.has(verifiedUser.role)) {
+    throw new PartyLookupError(403, 'UNAUTHORIZED_ROLE');
+  }
+
+  const uid = verifiedUser.uid;
+  const role = verifiedUser.role;
+  const isOwner = role === 'owner';
   const hasOfficeWideScope = isOwner || verifiedUser.scope === 'all_office';
-  const isOfficeWideLegal = isOwner || (verifiedUser.role === 'senior_lawyer' && hasOfficeWideScope);
-  const isOfficeWideSecretary = verifiedUser.role === 'secretary' && hasOfficeWideScope;
-  const isOfficeWideAccountant = verifiedUser.role === 'accountant' && hasOfficeWideScope;
-  const canReadAllClients = isOwner || isOfficeWideLegal || isOfficeWideSecretary || isOfficeWideAccountant;
-  const canReadAllOpponents = isOwner || isOfficeWideLegal || isOfficeWideSecretary;
-  const isScoped = verifiedUser.role === 'associate_lawyer' || (!hasOfficeWideScope && !isOwner);
 
-  const clientQuery: Record<string, unknown> = {
-    from: [{ collectionId: 'clients' }],
-    ...(canReadAllClients
-      ? {}
-      : {
-          where: {
-            fieldFilter: {
-              field: { fieldPath: 'assignedLawyerIds' },
-              op: 'ARRAY_CONTAINS',
-              value: { stringValue: verifiedUser.uid },
-            },
-          },
-        }),
-  };
+  // Exact parity with `firestore.rules` helpers:
+  const canReadAllClients =
+    isOwner ||
+    (hasOfficeWideScope &&
+      (role === 'senior_lawyer' || role === 'secretary' || role === 'accountant'));
+  const isScopedClientReader =
+    role === 'associate_lawyer' ||
+    (!isOwner &&
+      !hasOfficeWideScope &&
+      (role === 'senior_lawyer' || role === 'secretary' || role === 'accountant'));
 
-  const opponentQuery: Record<string, unknown> = {
-    from: [{ collectionId: 'opponents' }],
-    ...(canReadAllOpponents
-      ? {}
-      : {
-          where: {
-            fieldFilter: {
-              field: { fieldPath: 'assignedLawyerIds' },
-              op: 'ARRAY_CONTAINS',
-              value: { stringValue: verifiedUser.uid },
-            },
-          },
-        }),
-  };
+  const canReadAllOpponentsOrPoas =
+    isOwner || (hasOfficeWideScope && (role === 'senior_lawyer' || role === 'secretary'));
+  const isScopedLegalReader =
+    role === 'associate_lawyer' ||
+    (!isOwner && !hasOfficeWideScope && (role === 'senior_lawyer' || role === 'secretary'));
+
+  const makeAssignedFilterQuery = (collectionId: string): Record<string, unknown> => ({
+    from: [{ collectionId }],
+    where: {
+      fieldFilter: {
+        field: { fieldPath: 'assignedLawyerIds' },
+        op: 'ARRAY_CONTAINS',
+        value: { stringValue: uid },
+      },
+    },
+  });
+
+  const makeCreatedByFilterQuery = (collectionId: string): Record<string, unknown> => ({
+    from: [{ collectionId }],
+    where: {
+      fieldFilter: {
+        field: { fieldPath: 'createdBy' },
+        op: 'EQUAL',
+        value: { stringValue: uid },
+      },
+    },
+  });
+
+  const clientQueries: Array<Record<string, unknown>> = canReadAllClients
+    ? [{ from: [{ collectionId: 'clients' }] }]
+    : isScopedClientReader
+      ? [makeAssignedFilterQuery('clients'), makeCreatedByFilterQuery('clients')]
+      : [];
+
+  const opponentQueries: Array<Record<string, unknown>> = canReadAllOpponentsOrPoas
+    ? [{ from: [{ collectionId: 'opponents' }] }]
+    : isScopedLegalReader
+      ? [makeAssignedFilterQuery('opponents'), makeCreatedByFilterQuery('opponents')]
+      : [];
+
+  const poaQueries: Array<Record<string, unknown>> = canReadAllOpponentsOrPoas
+    ? [{ from: [{ collectionId: 'power_of_attorneys' }] }]
+    : isScopedLegalReader
+      ? [
+          makeAssignedFilterQuery('power_of_attorneys'),
+          makeCreatedByFilterQuery('power_of_attorneys'),
+        ]
+      : [];
 
   const caseFilters: Array<Record<string, unknown>> = [];
   if (!isOwner) {
@@ -275,12 +350,12 @@ export async function fetchAuthorizedPartiesFromFirestore(
       },
     });
   }
-  if (isScoped) {
+  if (isScopedClientReader) {
     caseFilters.push({
       fieldFilter: {
         field: { fieldPath: 'assignedLawyerId' },
         op: 'EQUAL',
-        value: { stringValue: verifiedUser.uid },
+        value: { stringValue: uid },
       },
     });
   }
@@ -301,21 +376,40 @@ export async function fetchAuthorizedPartiesFromFirestore(
         : {}),
   };
 
-  // SEC-03-B: Complete pagination + Fail-Closed — NEVER drop records or fall back to empty lists
-  const [clientDocs, opponentDocs, caseDocs] = await Promise.all([
-    runPaginatedFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, clientQuery, options),
-    verifiedUser.role === 'accountant'
-      ? Promise.resolve([])
-      : runPaginatedFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, opponentQuery, options),
+  // SEC-03: Execute all authorized paginated queries fail-closed; ANY query or page error aborts.
+  const [clientDocLists, opponentDocLists, poaDocLists, caseDocs] = await Promise.all([
+    Promise.all(
+      clientQueries.map((q) =>
+        runPaginatedFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, q, options)
+      )
+    ),
+    Promise.all(
+      opponentQueries.map((q) =>
+        runPaginatedFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, q, options)
+      )
+    ),
+    Promise.all(
+      poaQueries.map((q) =>
+        runPaginatedFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, q, options)
+      )
+    ),
     runPaginatedFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, caseQuery, options),
   ]);
 
+  const clientDocs = mergeDeduplicatedFirestoreDocs(clientDocLists);
+  const opponentDocs = mergeDeduplicatedFirestoreDocs(opponentDocLists);
+  const poaDocs = mergeDeduplicatedFirestoreDocs(poaDocLists);
+
   const clients: KnownClientParty[] = [];
+  const seenClientNames = new Set<string>();
   for (const d of clientDocs) {
     const f = d.fields;
-    if (!f || f.isDeleted?.booleanValue) continue;
+    if (!f) continue;
+    const fullName = f.fullName?.stringValue;
+    const norm = normalizeSnapshotKey(fullName);
+    if (norm) seenClientNames.add(norm);
     clients.push({
-      fullName: f.fullName?.stringValue,
+      fullName,
       representativeName: f.representativeName?.stringValue,
       nationalOrCommercialId: f.nationalOrCommercialId?.stringValue,
       phone: f.phone?.stringValue,
@@ -326,11 +420,15 @@ export async function fetchAuthorizedPartiesFromFirestore(
   }
 
   const opponents: KnownOpponentParty[] = [];
+  const seenOpponentNames = new Set<string>();
   for (const d of opponentDocs) {
     const f = d.fields;
-    if (!f || f.isDeleted?.booleanValue) continue;
+    if (!f) continue;
+    const fullName = f.fullName?.stringValue;
+    const norm = normalizeSnapshotKey(fullName);
+    if (norm) seenOpponentNames.add(norm);
     opponents.push({
-      fullName: f.fullName?.stringValue,
+      fullName,
       nationalOrCommercialId: f.nationalOrCommercialId?.stringValue,
       phone: f.phone?.stringValue,
       address: f.address?.stringValue,
@@ -339,19 +437,37 @@ export async function fetchAuthorizedPartiesFromFirestore(
     });
   }
 
-  // Also include client/opponent snapshots from authorized cases (ensures scoped lawyers'
-  // legacy case parties are still redacted server-side even before client backfill).
+  // Include client name snapshots from authorized POAs (covers POAs created by user
+  // or assigned to user whose client name might differ or not yet be in `clients`).
+  for (const d of poaDocs) {
+    const f = d.fields;
+    if (!f) continue;
+    const poaClientSnap = f.clientNameSnapshot?.stringValue;
+    const norm = normalizeSnapshotKey(poaClientSnap);
+    if (poaClientSnap && norm.length >= 3 && !seenClientNames.has(norm)) {
+      seenClientNames.add(norm);
+      clients.push({ fullName: poaClientSnap });
+    }
+  }
+
+  // Include client/opponent snapshots from authorized cases (deduplicated against
+  // already-loaded clients/opponents/POAs).
   for (const d of caseDocs) {
     const f = d.fields;
-    if (!f || f.isDeleted?.booleanValue) continue;
+    if (!f) continue;
     const clientSnap = f.clientNameSnapshot?.stringValue;
-    if (clientSnap && clientSnap.trim().length >= 3) {
+    const clientNorm = normalizeSnapshotKey(clientSnap);
+    if (clientSnap && clientNorm.length >= 3 && !seenClientNames.has(clientNorm)) {
+      seenClientNames.add(clientNorm);
       clients.push({ fullName: clientSnap });
     }
     const oppSnaps = f.opponentNamesSnapshot?.arrayValue?.values ?? [];
     for (const v of oppSnaps) {
-      if (v.stringValue && v.stringValue.trim().length >= 3) {
-        opponents.push({ fullName: v.stringValue });
+      const oppSnap = v.stringValue;
+      const oppNorm = normalizeSnapshotKey(oppSnap);
+      if (oppSnap && oppNorm.length >= 3 && !seenOpponentNames.has(oppNorm)) {
+        seenOpponentNames.add(oppNorm);
+        opponents.push({ fullName: oppSnap });
       }
     }
   }

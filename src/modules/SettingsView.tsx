@@ -18,10 +18,11 @@ import {
   cleanText,
   logAudit,
   parseAndVerifyBackup,
+  purgeCaseWithPartySync,
   purgeEntityPermanently,
   restoreBackupPayload,
+  restoreCaseWithPartySync,
   restoreEntity,
-  syncCasePartyAssignments,
   type BackupPayload,
 } from '../lib/firestoreService';
 import { formatTimestamp, JORDAN_CITIES } from '../lib/jordanCatalog';
@@ -197,26 +198,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
     setStatusBanner(null);
     setErrorBanner(null);
     try {
-      await restoreEntity(user, item.collectionName, item.id, item.label);
       if (item.collectionName === 'cases') {
         const restoredCase = data.cases.find((c) => c.id === item.id);
         if (restoredCase) {
-          const syncResult = await syncCasePartyAssignments({
+          const syncResult = await restoreCaseWithPartySync({
             actor: user,
-            previousCase: { ...restoredCase, isDeleted: true },
-            nextCase: { ...restoredCase, isDeleted: false },
-            allCases: data.cases,
+            targetCase: restoredCase,
+            label: item.label,
           });
           if (!syncResult.ok) {
             setErrorBanner(
-              syncResult.errorMessageAr
-                ? syncResult.errorMessageAr.replace('تم حفظ بيانات القضية', `تمت استعادة (${item.collectionLabel}): ${item.label}`)
-                : `تمت استعادة (${item.collectionLabel}): ${item.label}، لكن فشل تحديث صلاحيات الوصول على السجلات المرتبطة.`
+              syncResult.errorMessageAr ||
+                `تعذّرت استعادة (${item.collectionLabel}): ${item.label} وتحديث صلاحيات الوصول على السجلات المرتبطة.`
             );
             await onRefresh();
             return;
           }
+        } else {
+          await restoreEntity(user, item.collectionName, item.id, item.label);
         }
+      } else {
+        await restoreEntity(user, item.collectionName, item.id, item.label);
       }
       setStatusBanner(`تمت استعادة (${item.collectionLabel}): ${item.label}`);
       await onRefresh();
@@ -230,14 +232,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
   const handleConfirmPurge = async () => {
     if (!purgeTarget) return;
     setTrashBusy(true);
+    setErrorBanner(null);
     try {
-      await purgeEntityPermanently(
-        user,
-        purgeTarget.collectionName,
-        purgeTarget.id,
-        purgeTarget.label,
-        purgeTarget.attachmentsJson
-      );
+      if (purgeTarget.collectionName === 'cases') {
+        const targetCase = data.cases.find((c) => c.id === purgeTarget.id);
+        if (targetCase) {
+          const syncResult = await purgeCaseWithPartySync({
+            actor: user,
+            targetCase,
+            label: purgeTarget.label,
+          });
+          if (!syncResult.ok) {
+            setErrorBanner(
+              syncResult.errorMessageAr ||
+                `تعذّر الحذف النهائي للسجل: ${purgeTarget.label} وتحديث سجلات التنسيق المرتبطة.`
+            );
+            setPurgeTarget(null);
+            await onRefresh();
+            return;
+          }
+        } else {
+          await purgeEntityPermanently(
+            user,
+            purgeTarget.collectionName,
+            purgeTarget.id,
+            purgeTarget.label,
+            purgeTarget.attachmentsJson
+          );
+        }
+      } else {
+        await purgeEntityPermanently(
+          user,
+          purgeTarget.collectionName,
+          purgeTarget.id,
+          purgeTarget.label,
+          purgeTarget.attachmentsJson
+        );
+      }
       setStatusBanner(`تم الحذف النهائي للسجل: ${purgeTarget.label}`);
       setPurgeTarget(null);
       await onRefresh();

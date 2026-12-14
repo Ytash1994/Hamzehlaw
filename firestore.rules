@@ -18,7 +18,10 @@ service cloud.firestore {
     }
 
     function isSignedIn() {
-      return request.auth != null && (request.auth.token.email_verified == true || isTrialAdmin());
+      return request.auth != null && (
+        request.auth.token.email_verified == true ||
+        (request.auth.token.email == 'admin@hamza-law.jo' && request.auth.token.firebase.sign_in_provider == 'password')
+      );
     }
 
     function isValidId(id) {
@@ -34,125 +37,202 @@ service cloud.firestore {
     }
 
     function isBootstrappedOwner() {
-      return (request.auth != null && request.auth.token.email_verified == true && request.auth.token.email == 'xtashtoush@gmail.com') ||
-        isTrialAdmin();
-    }
-
-    function userDocExists() {
-      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
-    }
-
-    function currentUserDoc() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
-    }
-
-    function hasActiveUserDoc() {
-      return userDocExists() && currentUserDoc().isActive == true;
-    }
-
-    function isActiveMember() {
-      return isBootstrappedOwner() || hasActiveUserDoc();
-    }
-
-    function userRole() {
-      return isBootstrappedOwner()
-        ? 'owner'
-        : (hasActiveUserDoc() ? currentUserDoc().role : 'none');
-    }
-
-    function isOwner() {
-      return isBootstrappedOwner() || (hasActiveUserDoc() && currentUserDoc().role == 'owner');
-    }
-
-    function isSeniorLawyer() {
-      return !isBootstrappedOwner() && hasActiveUserDoc() && currentUserDoc().role == 'senior_lawyer';
-    }
-
-    function isAssociateLawyer() {
-      return !isBootstrappedOwner() && hasActiveUserDoc() && currentUserDoc().role == 'associate_lawyer';
-    }
-
-    function isSecretary() {
-      return !isBootstrappedOwner() && hasActiveUserDoc() && currentUserDoc().role == 'secretary';
-    }
-
-    function isAccountant() {
-      return !isBootstrappedOwner() && hasActiveUserDoc() && currentUserDoc().role == 'accountant';
-    }
-
-    function userScope() {
-      return isBootstrappedOwner()
-        ? 'all_office'
-        : (hasActiveUserDoc() ? currentUserDoc().scope : 'assigned_only');
-    }
-
-    function hasAllOfficeScope() {
-      return isBootstrappedOwner() || (
-        hasActiveUserDoc() && (currentUserDoc().role == 'owner' || currentUserDoc().scope == 'all_office')
+      return request.auth != null && (
+        (request.auth.token.email_verified == true && request.auth.token.email == 'xtashtoush@gmail.com') ||
+        (request.auth.token.email == 'admin@hamza-law.jo' && request.auth.token.firebase.sign_in_provider == 'password')
       );
     }
 
+    function activeUser() {
+      let path = /databases/$(database)/documents/users/$(request.auth.uid);
+      let d = isSignedIn() && exists(path) ? get(path).data : null;
+      return d != null && d.isActive == true ? d : null;
+    }
+
+    function isActiveMember() {
+      return isBootstrappedOwner() || activeUser() != null;
+    }
+
+    function userRole() {
+      let u = activeUser();
+      return isBootstrappedOwner() ? 'owner' : (u != null ? u.role : 'none');
+    }
+
+    function isOwner() {
+      let u = activeUser();
+      return isBootstrappedOwner() || (u != null && u.role == 'owner');
+    }
+
+    function isSeniorLawyer() {
+      let u = activeUser();
+      return !isBootstrappedOwner() && u != null && u.role == 'senior_lawyer';
+    }
+
+    function isAssociateLawyer() {
+      let u = activeUser();
+      return !isBootstrappedOwner() && u != null && u.role == 'associate_lawyer';
+    }
+
+    function isSecretary() {
+      let u = activeUser();
+      return !isBootstrappedOwner() && u != null && u.role == 'secretary';
+    }
+
+    function isAccountant() {
+      let u = activeUser();
+      return !isBootstrappedOwner() && u != null && u.role == 'accountant';
+    }
+
+    function userScope() {
+      let u = activeUser();
+      return isBootstrappedOwner() ? 'all_office' : (u != null ? u.scope : 'assigned_only');
+    }
+
+    function hasAllOfficeScope() {
+      let u = activeUser();
+      return isBootstrappedOwner() || (u != null && (u.role == 'owner' || u.scope == 'all_office'));
+    }
+
     function isOfficeWideLegal() {
+      let u = activeUser();
       return isBootstrappedOwner() || (
-        hasActiveUserDoc() && (
-          currentUserDoc().role == 'owner' ||
-          (currentUserDoc().role == 'senior_lawyer' && currentUserDoc().scope == 'all_office')
-        )
+        u != null && (u.role == 'owner' || (u.role == 'senior_lawyer' && u.scope == 'all_office'))
       );
     }
 
     function isOfficeWideSecretary() {
-      return !isBootstrappedOwner() &&
-        hasActiveUserDoc() &&
-        currentUserDoc().role == 'secretary' &&
-        currentUserDoc().scope == 'all_office';
+      let u = activeUser();
+      return !isBootstrappedOwner() && u != null && u.role == 'secretary' && u.scope == 'all_office';
     }
 
     function isOfficeWideAccountant() {
-      return !isBootstrappedOwner() &&
-        hasActiveUserDoc() &&
-        currentUserDoc().role == 'accountant' &&
-        currentUserDoc().scope == 'all_office';
+      let u = activeUser();
+      return !isBootstrappedOwner() && u != null && u.role == 'accountant' && u.scope == 'all_office';
     }
 
     // SEC-02: Office-wide client access requires both an authorized office-wide role AND scope == 'all_office'.
     // associate_lawyer is ALWAYS restricted to assigned records regardless of scope.
     function canReadAllClients() {
+      let u = activeUser();
       return isBootstrappedOwner() || (
-        hasActiveUserDoc() && (
-          currentUserDoc().role == 'owner' ||
-          (currentUserDoc().scope == 'all_office' && currentUserDoc().role in ['senior_lawyer', 'secretary', 'accountant'])
+        u != null && (
+          u.role == 'owner' ||
+          (u.scope == 'all_office' && u.role in ['senior_lawyer', 'secretary', 'accountant'])
         )
       );
     }
 
     function canReadAllOpponentsOrPoas() {
+      let u = activeUser();
       return isBootstrappedOwner() || (
-        hasActiveUserDoc() && (
-          currentUserDoc().role == 'owner' ||
-          (currentUserDoc().scope == 'all_office' && currentUserDoc().role in ['senior_lawyer', 'secretary'])
+        u != null && (
+          u.role == 'owner' ||
+          (u.scope == 'all_office' && u.role in ['senior_lawyer', 'secretary'])
         )
       );
     }
 
     function isScopedClientReader() {
-      return !isBootstrappedOwner() && hasActiveUserDoc() && (
-        currentUserDoc().role == 'associate_lawyer' ||
-        (currentUserDoc().scope == 'assigned_only' && currentUserDoc().role in ['senior_lawyer', 'secretary', 'accountant'])
+      let u = activeUser();
+      return !isBootstrappedOwner() && u != null && (
+        u.role == 'associate_lawyer' ||
+        (u.scope == 'assigned_only' && u.role in ['senior_lawyer', 'secretary', 'accountant'])
       );
     }
 
     function isScopedLegalReader() {
-      return !isBootstrappedOwner() && hasActiveUserDoc() && (
-        currentUserDoc().role == 'associate_lawyer' ||
-        (currentUserDoc().scope == 'assigned_only' && currentUserDoc().role in ['senior_lawyer', 'secretary'])
+      let u = activeUser();
+      return !isBootstrappedOwner() && u != null && (
+        u.role == 'associate_lawyer' ||
+        (u.scope == 'assigned_only' && u.role in ['senior_lawyer', 'secretary'])
       );
     }
 
     function isLawyer() {
-      return isBootstrappedOwner() || (
-        hasActiveUserDoc() && currentUserDoc().role in ['owner', 'senior_lawyer', 'associate_lawyer']
-      );
+      let u = activeUser();
+      return isBootstrappedOwner() || (u != null && u.role in ['owner', 'senior_lawyer', 'associate_lawyer']);
+    }
+
+    function canUpdateClient() {
+      let inc = incoming();
+      let old = existing();
+      let boot = isBootstrappedOwner();
+      let u = boot ? null : activeUser();
+      let canSync = boot || (u != null && (u.role == 'owner' || (u.scope == 'all_office' && u.role in ['senior_lawyer', 'secretary'])));
+      let syncOnly = canSync &&
+        inc.diff(old).affectedKeys().hasOnly(['assignedLawyerIds', 'updatedAt']) &&
+        isBoundedStringArray(inc, 'assignedLawyerIds', 20);
+      let roleAllowed = boot || (u != null && (
+        u.role == 'owner' ||
+        (inc.createdBy == old.createdBy && u.role == 'senior_lawyer' && u.scope == 'all_office' && inc.diff(old).affectedKeys().hasOnly(['clientType', 'fullName', 'nationalOrCommercialId', 'phone', 'secondaryPhone', 'email', 'address', 'city', 'representativeName', 'notes', 'status', 'assignedLawyerIds', 'isDeleted', 'deletedAt', 'deletedBy', 'updatedAt'])) ||
+        (inc.createdBy == old.createdBy && u.role == 'secretary' && u.scope == 'all_office' && inc.isDeleted == old.isDeleted && inc.diff(old).affectedKeys().hasOnly(['clientType', 'fullName', 'nationalOrCommercialId', 'phone', 'secondaryPhone', 'email', 'address', 'city', 'representativeName', 'notes', 'status', 'assignedLawyerIds', 'updatedAt']))
+      ));
+      return syncOnly || (roleAllowed && isValidClient(inc));
+    }
+
+    function canUpdateOpponent() {
+      let inc = incoming();
+      let old = existing();
+      let boot = isBootstrappedOwner();
+      let u = boot ? null : activeUser();
+      let canSync = boot || (u != null && (u.role == 'owner' || (u.scope == 'all_office' && u.role in ['senior_lawyer', 'secretary'])));
+      let syncOnly = canSync &&
+        inc.diff(old).affectedKeys().hasOnly(['assignedLawyerIds', 'updatedAt']) &&
+        isBoundedStringArray(inc, 'assignedLawyerIds', 20);
+      let roleAllowed = boot || (u != null && (
+        u.role == 'owner' ||
+        (inc.createdBy == old.createdBy && u.role == 'senior_lawyer' && u.scope == 'all_office' && inc.diff(old).affectedKeys().hasOnly(['fullName', 'opponentType', 'nationalOrCommercialId', 'phone', 'address', 'opposingLawyerName', 'opposingLawyerPhone', 'assignedLawyerIds', 'isDeleted', 'updatedAt'])) ||
+        (inc.createdBy == old.createdBy && u.role == 'secretary' && u.scope == 'all_office' && inc.isDeleted == old.isDeleted && inc.diff(old).affectedKeys().hasOnly(['fullName', 'opponentType', 'nationalOrCommercialId', 'phone', 'address', 'opposingLawyerName', 'opposingLawyerPhone', 'assignedLawyerIds', 'updatedAt']))
+      ));
+      return syncOnly || (roleAllowed && isValidOpponent(inc));
+    }
+
+    function canUpdatePoa() {
+      let inc = incoming();
+      let old = existing();
+      let boot = isBootstrappedOwner();
+      let u = boot ? null : activeUser();
+      let canSync = boot || (u != null && (u.role == 'owner' || (u.scope == 'all_office' && u.role in ['senior_lawyer', 'secretary'])));
+      let syncOnly = canSync &&
+        inc.diff(old).affectedKeys().hasOnly(['assignedLawyerIds', 'updatedAt']) &&
+        isBoundedStringArray(inc, 'assignedLawyerIds', 20);
+      let roleAllowed = boot || (u != null && (
+        u.role == 'owner' ||
+        (inc.createdBy == old.createdBy && u.role == 'senior_lawyer' && u.scope == 'all_office') ||
+        (inc.createdBy == old.createdBy && u.role == 'secretary' && u.scope == 'all_office' && inc.isDeleted == old.isDeleted)
+      ));
+      return syncOnly || (roleAllowed && isValidPoa(inc));
+    }
+
+    function canGetCase() {
+      let boot = isBootstrappedOwner();
+      let u = boot ? null : activeUser();
+      return boot || (u != null && (
+        u.role == 'owner' ||
+        (u.scope == 'all_office' && u.role in ['senior_lawyer', 'secretary'] && (resource == null || existing().confidentialityLevel != 'owner_only')) ||
+        (u.scope == 'all_office' && u.role == 'accountant' && resource != null && existing().confidentialityLevel != 'owner_only') ||
+        ((u.role == 'associate_lawyer' || (u.scope == 'assigned_only' && u.role in ['senior_lawyer', 'secretary', 'accountant'])) && resource != null && existing().confidentialityLevel != 'owner_only' && existing().assignedLawyerId == request.auth.uid)
+      ));
+    }
+
+    function canUpdateCase() {
+      let inc = incoming();
+      let old = existing();
+      let boot = isBootstrappedOwner();
+      let u = boot ? null : activeUser();
+      let roleAllowed = boot || (u != null && (
+        u.role == 'owner' ||
+        (inc.createdBy == old.createdBy && u.role == 'senior_lawyer' && u.scope == 'all_office' && old.confidentialityLevel != 'owner_only' && inc.confidentialityLevel != 'owner_only') ||
+        (inc.createdBy == old.createdBy && u.role == 'associate_lawyer' && old.assignedLawyerId == request.auth.uid && old.confidentialityLevel != 'owner_only' && inc.confidentialityLevel == old.confidentialityLevel && inc.isDeleted == old.isDeleted && inc.diff(old).affectedKeys().hasOnly(['status', 'factsSummary', 'nextHearingDate', 'chamberName', 'updatedAt'])) ||
+        (inc.createdBy == old.createdBy && u.role == 'secretary' && u.scope == 'all_office' && old.confidentialityLevel != 'owner_only' && inc.confidentialityLevel == old.confidentialityLevel && inc.isDeleted == old.isDeleted && inc.diff(old).affectedKeys().hasOnly(['courtName', 'chamberName', 'nextHearingDate', 'poaId', 'status', 'updatedAt']))
+      ));
+      let quickLifecycleValid = inc.diff(old).affectedKeys().hasOnly(['assignedLawyerId', 'assignedLawyerName', 'isDeleted', 'deletedAt', 'deletedBy', 'updatedAt']) &&
+        isRequiredString(inc, 'assignedLawyerId', 128) &&
+        isRequiredString(inc, 'assignedLawyerName', 120) &&
+        inc.isDeleted is bool &&
+        isOptionalString(inc, 'deletedAt', 64) &&
+        isOptionalString(inc, 'deletedBy', 128);
+      return roleAllowed && (quickLifecycleValid || isValidCase(inc));
     }
 
     function isOptionalString(data, field, maxLen) {
@@ -553,6 +633,25 @@ service cloud.firestore {
         isRequiredString(data, 'summaryAr', 400);
     }
 
+    function isValidLedgerId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 160 && id.matches('^(c|o|p)__[a-zA-Z0-9_\\-]+$');
+    }
+
+    function expectedLedgerId(partyCollection, partyId) {
+      return (partyCollection == 'clients' ? 'c__' : (partyCollection == 'opponents' ? 'o__' : 'p__')) + partyId;
+    }
+
+    function isValidPartyAssignmentLedger(data, ledgerId) {
+      return data.keys().hasAll(['partyCollection', 'partyId', 'version', 'activeCaseLawyers', 'updatedBy']) &&
+        data.keys().hasOnly(['partyCollection', 'partyId', 'version', 'activeCaseLawyers', 'updatedBy', 'updatedAt']) &&
+        data.partyCollection in ['clients', 'opponents', 'power_of_attorneys'] &&
+        data.partyId is string && data.partyId.size() >= 1 && data.partyId.size() <= 128 &&
+        ledgerId == expectedLedgerId(data.partyCollection, data.partyId) &&
+        data.version is int && data.version >= 1 &&
+        data.activeCaseLawyers is map && data.activeCaseLawyers.size() <= 500 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -621,11 +720,7 @@ service cloud.firestore {
         isOwner() ||
         ((isOfficeWideLegal() || isOfficeWideSecretary()) && incoming().createdBy == request.auth.uid)
       );
-      allow update: if isValidId(clientId) && isValidClient(incoming()) && (
-        isOwner() ||
-        (incoming().createdBy == existing().createdBy && isOfficeWideLegal() && incoming().diff(existing()).affectedKeys().hasOnly(['clientType', 'fullName', 'nationalOrCommercialId', 'phone', 'secondaryPhone', 'email', 'address', 'city', 'representativeName', 'notes', 'status', 'assignedLawyerIds', 'isDeleted', 'deletedAt', 'deletedBy', 'updatedAt'])) ||
-        (incoming().createdBy == existing().createdBy && isOfficeWideSecretary() && incoming().isDeleted == existing().isDeleted && incoming().diff(existing()).affectedKeys().hasOnly(['clientType', 'fullName', 'nationalOrCommercialId', 'phone', 'secondaryPhone', 'email', 'address', 'city', 'representativeName', 'notes', 'status', 'assignedLawyerIds', 'updatedAt']))
-      );
+      allow update: if isValidId(clientId) && canUpdateClient();
       allow delete: if isValidId(clientId) && isOwner() && existing().isDeleted == true;
     }
 
@@ -647,35 +742,22 @@ service cloud.firestore {
         isOwner() ||
         ((isLawyer() || isSecretary()) && incoming().createdBy == request.auth.uid)
       );
-      allow update: if isValidId(opponentId) && isValidOpponent(incoming()) && (
-        isOwner() ||
-        (incoming().createdBy == existing().createdBy && isOfficeWideLegal() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'opponentType', 'nationalOrCommercialId', 'phone', 'address', 'opposingLawyerName', 'opposingLawyerPhone', 'assignedLawyerIds', 'isDeleted', 'updatedAt'])) ||
-        (incoming().createdBy == existing().createdBy && isOfficeWideSecretary() && incoming().isDeleted == existing().isDeleted && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'opponentType', 'nationalOrCommercialId', 'phone', 'address', 'opposingLawyerName', 'opposingLawyerPhone', 'assignedLawyerIds', 'updatedAt']))
-      );
+      allow update: if isValidId(opponentId) && canUpdateOpponent();
       allow delete: if isValidId(opponentId) && isOwner() && existing().isDeleted == true;
     }
 
     match /cases/{caseId} {
-      allow get: if isValidId(caseId) && (
-        isOwner() ||
-        ((isOfficeWideLegal() || isOfficeWideSecretary() || isOfficeWideAccountant()) && existing().confidentialityLevel != 'owner_only') ||
-        (isScopedClientReader() && existing().confidentialityLevel != 'owner_only' && existing().assignedLawyerId == request.auth.uid)
-      );
+      allow get: if isValidId(caseId) && canGetCase();
       allow list: if (
         isOwner() ||
         ((isOfficeWideLegal() || isOfficeWideSecretary() || isOfficeWideAccountant()) && resource.data.confidentialityLevel in ['normal', 'restricted']) ||
         (isScopedClientReader() && resource.data.confidentialityLevel in ['normal', 'restricted'] && resource.data.assignedLawyerId == request.auth.uid)
       );
-      allow create: if isValidId(caseId) && isValidCase(incoming()) && (
+      allow create: if isValidId(caseId) && (
         isOwner() ||
         ((isOfficeWideLegal() || isOfficeWideSecretary()) && incoming().createdBy == request.auth.uid && incoming().confidentialityLevel != 'owner_only')
-      );
-      allow update: if isValidId(caseId) && isValidCase(incoming()) && (
-        isOwner() ||
-        (incoming().createdBy == existing().createdBy && isOfficeWideLegal() && existing().confidentialityLevel != 'owner_only' && incoming().confidentialityLevel != 'owner_only') ||
-        (incoming().createdBy == existing().createdBy && isAssociateLawyer() && existing().assignedLawyerId == request.auth.uid && existing().confidentialityLevel != 'owner_only' && incoming().confidentialityLevel == existing().confidentialityLevel && incoming().isDeleted == existing().isDeleted && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'factsSummary', 'nextHearingDate', 'chamberName', 'updatedAt'])) ||
-        (incoming().createdBy == existing().createdBy && isOfficeWideSecretary() && existing().confidentialityLevel != 'owner_only' && incoming().confidentialityLevel == existing().confidentialityLevel && incoming().isDeleted == existing().isDeleted && incoming().diff(existing()).affectedKeys().hasOnly(['courtName', 'chamberName', 'nextHearingDate', 'poaId', 'status', 'updatedAt']))
-      );
+      ) && isValidCase(incoming());
+      allow update: if isValidId(caseId) && canUpdateCase();
       allow delete: if isValidId(caseId) && isOwner() && existing().isDeleted == true;
     }
 
@@ -834,11 +916,7 @@ service cloud.firestore {
         isOwner() ||
         ((isOfficeWideLegal() || isOfficeWideSecretary()) && incoming().createdBy == request.auth.uid)
       );
-      allow update: if isValidId(poaId) && isValidPoa(incoming()) && (
-        isOwner() ||
-        (incoming().createdBy == existing().createdBy && isOfficeWideLegal()) ||
-        (incoming().createdBy == existing().createdBy && isOfficeWideSecretary() && incoming().isDeleted == existing().isDeleted)
-      );
+      allow update: if isValidId(poaId) && canUpdatePoa();
       allow delete: if isValidId(poaId) && isOwner() && existing().isDeleted == true;
     }
 
@@ -895,6 +973,27 @@ service cloud.firestore {
       allow list: if isOwner();
       allow create: if isValidId(auditId) && isActiveMember() && isValidAuditLog(incoming());
       allow update, delete: if false;
+    }
+
+    // SEC-02: Atomic coordination epoch & active-case ledger per party document.
+    // Enforces strict monotonic version increments to eliminate TOCTOU race conditions
+    // between active-case verification and lawyer access revocation.
+    match /party_assignment_ledgers/{ledgerId} {
+      allow get: if isValidLedgerId(ledgerId) && canReadAllOpponentsOrPoas();
+      allow list: if false;
+      allow create: if isValidLedgerId(ledgerId) &&
+        canReadAllOpponentsOrPoas() &&
+        isValidPartyAssignmentLedger(incoming(), ledgerId) &&
+        incoming().version == 1 &&
+        incoming().updatedBy == request.auth.uid;
+      allow update: if isValidLedgerId(ledgerId) &&
+        canReadAllOpponentsOrPoas() &&
+        isValidPartyAssignmentLedger(incoming(), ledgerId) &&
+        incoming().partyCollection == existing().partyCollection &&
+        incoming().partyId == existing().partyId &&
+        incoming().version == existing().version + 1 &&
+        incoming().updatedBy == request.auth.uid;
+      allow delete: if false;
     }
   }
 }

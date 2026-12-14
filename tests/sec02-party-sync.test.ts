@@ -2,13 +2,19 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeNextAssignedLawyerIds,
+  executeCoordinatedCasePartyMutation,
   executePartyAssignmentSync,
   hasAssignmentStructureChanged,
+  makePartyLedgerId,
   MAX_ASSIGNED_LAWYERS_PER_PARTY,
   planCasePartyAssignmentDiffs,
   type CasePartySnapshot,
+  type CoordinatedCaseWrite,
+  type CoordinatedPartyStore,
+  type PartyAssignmentLedger,
   type PartyAssignmentStore,
   type PartyCollection,
+  type PartyRef,
 } from '../src/lib/partyAssignmentSync';
 
 class InMemoryPartyStore implements PartyAssignmentStore {
@@ -594,4 +600,525 @@ describe('SEC-02: Concurrency, Race Conditions & Transactional Recovery', () => 
     assert.equal(idempotentRun.skippedCount, 2);
   });
 });
+
+/**
+ * Multi-document MVCC transactional store mirroring Firestore `runTransaction` across
+ * `cases`, `clients`/`opponents`/`power_of_attorneys`, and `party_assignment_ledgers`.
+ * Supports deterministic hooks after Phase 0 `findOtherActiveCaseIdsForLawyer` so tests
+ * can force the EXACT TOCTOU race window where a concurrent create/edit/delete/close
+ * commits between Phase 0 discovery and Phase 1 transaction commit!
+ */
+class CoordinatedMvccStore implements CoordinatedPartyStore {
+  cases = new Map<string, { version: number; data: CasePartySnapshot }>();
+  parties = new Map<string, { version: number; assignedLawyerIds: string[] }>();
+  ledgers = new Map<string, { version: number; data: PartyAssignmentLedger }>();
+  failVerifyCases = false;
+  failLedgerRead = false;
+  conflictAbortCount = 0;
+  epochRetryHook?: (callIndex: number) => Promise<void>;
+  findCalls = 0;
+
+  seedCase(c: CasePartySnapshot) {
+    this.cases.set(c.id, { version: 1, data: { ...c, opponentIds: [...(c.opponentIds ?? [])] } });
+  }
+
+  seedParty(collection: PartyCollection, id: string, assignedLawyerIds: string[]) {
+    this.parties.set(`${collection}:${id}`, { version: 1, assignedLawyerIds: [...assignedLawyerIds] });
+  }
+
+  seedLedger(party: PartyRef, version: number, activeCaseLawyers: Record<string, string>) {
+    const ledgerId = makePartyLedgerId(party);
+    this.ledgers.set(ledgerId, {
+      version,
+      data: {
+        exists: true,
+        partyCollection: party.collection,
+        partyId: party.id,
+        version,
+        activeCaseLawyers: { ...activeCaseLawyers },
+      },
+    });
+  }
+
+  readParty(collection: PartyCollection, id: string): string[] | undefined {
+    return this.parties.get(`${collection}:${id}`)?.assignedLawyerIds;
+  }
+
+  readCase(id: string): CasePartySnapshot | undefined {
+    return this.cases.get(id)?.data;
+  }
+
+  readLedger(party: PartyRef): PartyAssignmentLedger | undefined {
+    return this.ledgers.get(makePartyLedgerId(party))?.data;
+  }
+
+  async getPartyLedgerVersion(party: PartyRef): Promise<number> {
+    if (this.failLedgerRead) {
+      throw new Error('Simulated ledger version read failure');
+    }
+    return this.ledgers.get(makePartyLedgerId(party))?.data.version ?? 0;
+  }
+
+  async findOtherActiveCaseIdsForLawyer({
+    lawyerId,
+    party,
+    excludedCaseId,
+  }: {
+    lawyerId: string;
+    party: PartyRef;
+    excludedCaseId: string;
+  }): Promise<string[]> {
+    if (this.failVerifyCases) {
+      throw new Error('Simulated Firestore paginated cases query failure');
+    }
+    this.findCalls += 1;
+    const callIdx = this.findCalls;
+    const matched: string[] = [];
+    for (const entry of this.cases.values()) {
+      const c = entry.data;
+      if (c.isDeleted || c.id === excludedCaseId) continue;
+      if (c.assignedLawyerId !== lawyerId) continue;
+      if (party.collection === 'clients' && c.clientId === party.id) matched.push(c.id);
+      if (party.collection === 'opponents' && (c.opponentIds ?? []).includes(party.id)) matched.push(c.id);
+      if (party.collection === 'power_of_attorneys' && c.poaId === party.id) matched.push(c.id);
+    }
+    // Inject deterministic concurrent mutation RIGHT AFTER Phase 0 query returns
+    if (this.epochRetryHook) {
+      await this.epochRetryHook(callIdx);
+    }
+    return matched;
+  }
+
+  async runCoordinatedTransaction<T>(
+    updateFn: Parameters<CoordinatedPartyStore['runCoordinatedTransaction']>[0]
+  ): Promise<T> {
+    const readCaseVersions = new Map<string, number>();
+    const readPartyVersions = new Map<string, number>();
+    const readLedgerVersions = new Map<string, number>();
+
+    let stagedCaseWrite: CoordinatedCaseWrite | null = null;
+    const stagedPartyWrites = new Map<string, string[]>();
+    const stagedLedgerWrites = new Map<
+      string,
+      {
+        exists: boolean;
+        partyCollection: PartyCollection;
+        partyId: string;
+        version: number;
+        activeCaseLawyers: Record<string, string>;
+        updatedBy: string;
+      }
+    >();
+
+    const result = await updateFn({
+      getCase: async (caseId: string) => {
+        const entry = this.cases.get(caseId);
+        readCaseVersions.set(caseId, entry?.version ?? 0);
+        if (!entry) return { exists: false, caseSnapshot: null };
+        return {
+          exists: true,
+          caseSnapshot: { ...entry.data, opponentIds: [...(entry.data.opponentIds ?? [])] },
+        };
+      },
+      getPartyAssignedLawyerIds: async (collection: PartyCollection, id: string) => {
+        const key = `${collection}:${id}`;
+        const entry = this.parties.get(key);
+        readPartyVersions.set(key, entry?.version ?? 0);
+        if (!entry) return { exists: false, assignedLawyerIds: [] };
+        return { exists: true, assignedLawyerIds: [...entry.assignedLawyerIds] };
+      },
+      getPartyLedger: async (party: PartyRef) => {
+        const ledgerId = makePartyLedgerId(party);
+        const entry = this.ledgers.get(ledgerId);
+        readLedgerVersions.set(ledgerId, entry?.version ?? 0);
+        if (!entry) {
+          return {
+            exists: false,
+            partyCollection: party.collection,
+            partyId: party.id,
+            version: 0,
+            activeCaseLawyers: {},
+          };
+        }
+        return {
+          ...entry.data,
+          activeCaseLawyers: { ...entry.data.activeCaseLawyers },
+        };
+      },
+      writeCase: async (mutation: CoordinatedCaseWrite) => {
+        stagedCaseWrite = mutation;
+      },
+      setPartyAssignedLawyerIds: async (
+        collection: PartyCollection,
+        id: string,
+        nextIds: string[]
+      ) => {
+        stagedPartyWrites.set(`${collection}:${id}`, [...nextIds]);
+      },
+      setPartyLedger: async (party: PartyRef, nextLedger) => {
+        stagedLedgerWrites.set(makePartyLedgerId(party), {
+          ...nextLedger,
+          activeCaseLawyers: { ...nextLedger.activeCaseLawyers },
+        });
+      },
+    });
+
+    // Yield briefly to allow overlapping async transactions to collide realistically
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Validate ALL read-set versions atomically (Firestore Serializable Snapshot Isolation)
+    for (const [cid, expectedV] of readCaseVersions.entries()) {
+      const currV = this.cases.get(cid)?.version ?? 0;
+      if (currV !== expectedV) {
+        this.conflictAbortCount += 1;
+        const err = new Error(`MVCC conflict on cases/${cid}`) as Error & { code: string };
+        err.code = 'aborted';
+        throw err;
+      }
+    }
+    for (const [pKey, expectedV] of readPartyVersions.entries()) {
+      const currV = this.parties.get(pKey)?.version ?? 0;
+      if (currV !== expectedV) {
+        this.conflictAbortCount += 1;
+        const err = new Error(`MVCC conflict on party ${pKey}`) as Error & { code: string };
+        err.code = 'aborted';
+        throw err;
+      }
+    }
+    for (const [lId, expectedV] of readLedgerVersions.entries()) {
+      const currV = this.ledgers.get(lId)?.version ?? 0;
+      if (currV !== expectedV) {
+        this.conflictAbortCount += 1;
+        const err = new Error(`MVCC conflict on ledger ${lId}`) as Error & { code: string };
+        err.code = 'aborted';
+        throw err;
+      }
+    }
+
+    // Commit ALL staged writes atomically
+    if (stagedCaseWrite) {
+      const w = stagedCaseWrite as CoordinatedCaseWrite;
+      if (w.kind === 'delete') {
+        this.cases.delete(w.caseId);
+      } else {
+        const prev = this.cases.get(w.caseId);
+        const mergedData: CasePartySnapshot = {
+          ...(prev?.data ?? { id: w.caseId }),
+          ...(w.payload as Partial<CasePartySnapshot>),
+          id: w.caseId,
+        };
+        this.cases.set(w.caseId, { version: (prev?.version ?? 0) + 1, data: mergedData });
+      }
+    }
+
+    for (const [pKey, nextIds] of stagedPartyWrites.entries()) {
+      const prev = this.parties.get(pKey);
+      this.parties.set(pKey, {
+        version: (prev?.version ?? 0) + 1,
+        assignedLawyerIds: [...nextIds],
+      });
+    }
+
+    for (const [lId, nextLedger] of stagedLedgerWrites.entries()) {
+      const prev = this.ledgers.get(lId);
+      // Enforce firestore.rules monotonic epoch invariant in the mock store too!
+      const expectedVersion = (prev?.data.version ?? 0) + 1;
+      assert.equal(nextLedger.version, expectedVersion, 'Ledger version must increment by exactly +1');
+      this.ledgers.set(lId, {
+        version: nextLedger.version,
+        data: {
+          exists: true,
+          partyCollection: nextLedger.partyCollection,
+          partyId: nextLedger.partyId,
+          version: nextLedger.version,
+          activeCaseLawyers: { ...nextLedger.activeCaseLawyers },
+        },
+      });
+    }
+
+    return result as T;
+  }
+}
+
+describe('SEC-02: Atomic Coordinated Engine (Zero TOCTOU Race Window)', () => {
+  it('blocks stale revocation when a NEW case for the same lawyer is created concurrently right after Phase 0 query', async () => {
+    const store = new CoordinatedMvccStore();
+    const case1: CasePartySnapshot = {
+      id: 'case_1',
+      clientId: 'client_1',
+      assignedLawyerId: 'assoc_1',
+      isDeleted: false,
+    };
+    store.seedCase(case1);
+    store.seedParty('clients', 'client_1', ['assoc_1']);
+
+    // Force the exact TOCTOU interleaving: right after case_1's Phase 0 query returns [],
+    // another user atomically creates case_2 assigned to assoc_1 on client_1!
+    store.epochRetryHook = async (callIndex) => {
+      if (callIndex === 1) {
+        const case2: CasePartySnapshot = {
+          id: 'case_2_concurrent',
+          clientId: 'client_1',
+          assignedLawyerId: 'assoc_1',
+          isDeleted: false,
+        };
+        const createRes = await executeCoordinatedCasePartyMutation(
+          {
+            caseId: case2.id,
+            actorUid: 'owner_uid',
+            previousCaseHint: null,
+            nextCase: case2,
+            caseWrite: { kind: 'create', caseId: case2.id, payload: { ...case2 } },
+            retryBaseDelayMs: 2,
+          },
+          store
+        );
+        assert.equal(createRes.ok, true);
+      }
+    };
+
+    const nextCase1: CasePartySnapshot = { ...case1, assignedLawyerId: 'assoc_2' };
+    const revokeRes = await executeCoordinatedCasePartyMutation(
+      {
+        caseId: 'case_1',
+        actorUid: 'owner_uid',
+        previousCaseHint: case1,
+        nextCase: nextCase1,
+        caseWrite: { kind: 'update', caseId: 'case_1', payload: { assignedLawyerId: 'assoc_2' } },
+        retryBaseDelayMs: 2,
+      },
+      store
+    );
+
+    assert.equal(revokeRes.ok, true);
+    // assoc_1 MUST NOT be wrongly revoked because case_2_concurrent is now active!
+    assert.deepEqual(new Set(store.readParty('clients', 'client_1')), new Set(['assoc_1', 'assoc_2']));
+    assert.equal(store.readLedger({ collection: 'clients', id: 'client_1' })?.activeCaseLawyers.case_2_concurrent, 'assoc_1');
+  });
+
+  it('blocks stale revocation when ANOTHER case is edited concurrently to assign the same lawyer to the shared client', async () => {
+    const store = new CoordinatedMvccStore();
+    const case1: CasePartySnapshot = {
+      id: 'case_1',
+      clientId: 'client_1',
+      assignedLawyerId: 'assoc_1',
+      isDeleted: false,
+    };
+    const case2: CasePartySnapshot = {
+      id: 'case_2',
+      clientId: 'client_1',
+      assignedLawyerId: 'assoc_other',
+      isDeleted: false,
+    };
+    store.seedCase(case1);
+    store.seedCase(case2);
+    store.seedParty('clients', 'client_1', ['assoc_1', 'assoc_other']);
+
+    // Right after case_1's Phase 0 query sees NO other case for assoc_1,
+    // case_2 is edited to reassign assoc_1 onto client_1!
+    store.epochRetryHook = async (callIndex) => {
+      if (callIndex === 1) {
+        const editedCase2: CasePartySnapshot = { ...case2, assignedLawyerId: 'assoc_1' };
+        const editRes = await executeCoordinatedCasePartyMutation(
+          {
+            caseId: 'case_2',
+            actorUid: 'senior_uid',
+            previousCaseHint: case2,
+            nextCase: editedCase2,
+            caseWrite: { kind: 'update', caseId: 'case_2', payload: { assignedLawyerId: 'assoc_1' } },
+            retryBaseDelayMs: 2,
+          },
+          store
+        );
+        assert.equal(editRes.ok, true);
+      }
+    };
+
+    const revokeRes = await executeCoordinatedCasePartyMutation(
+      {
+        caseId: 'case_1',
+        actorUid: 'owner_uid',
+        previousCaseHint: case1,
+        nextCase: { ...case1, assignedLawyerId: 'assoc_2' },
+        caseWrite: { kind: 'update', caseId: 'case_1', payload: { assignedLawyerId: 'assoc_2' } },
+        retryBaseDelayMs: 2,
+      },
+      store
+    );
+
+    assert.equal(revokeRes.ok, true);
+    assert.deepEqual(new Set(store.readParty('clients', 'client_1')), new Set(['assoc_1', 'assoc_2']));
+  });
+
+  it('handles concurrent soft-delete of Case 2 alongside revocation of Case 1 (revokes lawyer cleanly) AND concurrent closing of Case 2 (preserves active lawyer)', async () => {
+    // Sub-case A: Soft-deleting Case 2 concurrently with reassigning Case 1 -> NEITHER case active for assoc_1 -> MUST revoke assoc_1!
+    const storeDelete = new CoordinatedMvccStore();
+    const c1: CasePartySnapshot = { id: 'case_1', clientId: 'client_1', assignedLawyerId: 'assoc_1', isDeleted: false };
+    const c2: CasePartySnapshot = { id: 'case_2', clientId: 'client_1', assignedLawyerId: 'assoc_1', isDeleted: false };
+    storeDelete.seedCase(c1);
+    storeDelete.seedCase(c2);
+    storeDelete.seedParty('clients', 'client_1', ['assoc_1']);
+
+    const [reassignRes, deleteRes] = await Promise.all([
+      executeCoordinatedCasePartyMutation(
+        {
+          caseId: 'case_1',
+          actorUid: 'owner_uid',
+          previousCaseHint: c1,
+          nextCase: { ...c1, assignedLawyerId: 'assoc_2' },
+          caseWrite: { kind: 'update', caseId: 'case_1', payload: { assignedLawyerId: 'assoc_2' } },
+          retryBaseDelayMs: 5,
+        },
+        storeDelete
+      ),
+      executeCoordinatedCasePartyMutation(
+        {
+          caseId: 'case_2',
+          actorUid: 'owner_uid',
+          previousCaseHint: c2,
+          nextCase: { ...c2, isDeleted: true },
+          caseWrite: { kind: 'update', caseId: 'case_2', payload: { isDeleted: true } },
+          retryBaseDelayMs: 5,
+        },
+        storeDelete
+      ),
+    ]);
+
+    assert.equal(reassignRes.ok, true);
+    assert.equal(deleteRes.ok, true);
+    // Both mutations serialized atomically: assoc_1 has ZERO remaining active cases -> MUST be revoked!
+    assert.deepEqual(storeDelete.readParty('clients', 'client_1'), ['assoc_2']);
+
+    // Sub-case B: Closing Case 2 (status: 'closed', still non-deleted & assigned to assoc_1) concurrently with revoking Case 1 -> assoc_1 MUST stay!
+    const storeClose = new CoordinatedMvccStore();
+    storeClose.seedCase(c1);
+    storeClose.seedCase(c2);
+    storeClose.seedParty('clients', 'client_1', ['assoc_1']);
+
+    const [reassignResB, closeResB] = await Promise.all([
+      executeCoordinatedCasePartyMutation(
+        {
+          caseId: 'case_1',
+          actorUid: 'owner_uid',
+          previousCaseHint: c1,
+          nextCase: { ...c1, assignedLawyerId: 'assoc_2' },
+          caseWrite: { kind: 'update', caseId: 'case_1', payload: { assignedLawyerId: 'assoc_2' } },
+          retryBaseDelayMs: 5,
+        },
+        storeClose
+      ),
+      executeCoordinatedCasePartyMutation(
+        {
+          caseId: 'case_2',
+          actorUid: 'owner_uid',
+          previousCaseHint: c2,
+          nextCase: { ...c2, status: 'closed' },
+          caseWrite: { kind: 'update', caseId: 'case_2', payload: { status: 'closed' } },
+          retryBaseDelayMs: 5,
+        },
+        storeClose
+      ),
+    ]);
+
+    assert.equal(reassignResB.ok, true);
+    assert.equal(closeResB.ok, true);
+    assert.deepEqual(new Set(storeClose.readParty('clients', 'client_1')), new Set(['assoc_1', 'assoc_2']));
+  });
+
+  it('prevents Lost Updates between two different lawyers mutating cases on the same client concurrently, enforces 20-lawyer bound, guarantees idempotency, and fails closed on verify error', async () => {
+    // 1. Concurrent updates by two different lawyers -> zero lost updates
+    const store = new CoordinatedMvccStore();
+    store.seedParty('clients', 'c_shared', ['lawyer_0']);
+
+    const caseA: CasePartySnapshot = { id: 'case_a', clientId: 'c_shared', assignedLawyerId: 'lawyer_A', isDeleted: false };
+    const caseB: CasePartySnapshot = { id: 'case_b', clientId: 'c_shared', assignedLawyerId: 'lawyer_B', isDeleted: false };
+
+    const [resA, resB] = await Promise.all([
+      executeCoordinatedCasePartyMutation(
+        {
+          caseId: 'case_a',
+          actorUid: 'owner_uid',
+          previousCaseHint: null,
+          nextCase: caseA,
+          caseWrite: { kind: 'create', caseId: 'case_a', payload: { ...caseA } },
+          retryBaseDelayMs: 5,
+        },
+        store
+      ),
+      executeCoordinatedCasePartyMutation(
+        {
+          caseId: 'case_b',
+          actorUid: 'owner_uid',
+          previousCaseHint: null,
+          nextCase: caseB,
+          caseWrite: { kind: 'create', caseId: 'case_b', payload: { ...caseB } },
+          retryBaseDelayMs: 5,
+        },
+        store
+      ),
+    ]);
+
+    assert.equal(resA.ok, true);
+    assert.equal(resB.ok, true);
+    assert.ok(store.conflictAbortCount >= 1, 'Expected real MVCC collision & retry');
+    assert.deepEqual(new Set(store.readParty('clients', 'c_shared')), new Set(['lawyer_0', 'lawyer_A', 'lawyer_B']));
+
+    // 2. Idempotency: re-running identical update produces zero duplicates & zero party changes
+    const repeatRes = await executeCoordinatedCasePartyMutation(
+      {
+        caseId: 'case_a',
+        actorUid: 'owner_uid',
+        previousCaseHint: caseA,
+        nextCase: caseA,
+        caseWrite: { kind: 'update', caseId: 'case_a', payload: { ...caseA } },
+      },
+      store
+    );
+    assert.equal(repeatRes.ok, true);
+    assert.equal(repeatRes.updatedCount, 0);
+    assert.equal(store.readParty('clients', 'c_shared')?.length, 3);
+
+    // 3. 20-lawyer bound enforced atomically inside coordinated TX (aborts BOTH case write and party write!)
+    const full20 = Array.from({ length: MAX_ASSIGNED_LAWYERS_PER_PARTY }, (_, i) => `l_${i}`);
+    store.seedParty('clients', 'c_full', full20);
+    const overflowCase: CasePartySnapshot = {
+      id: 'case_overflow',
+      clientId: 'c_full',
+      assignedLawyerId: 'lawyer_21',
+      isDeleted: false,
+    };
+    const overflowRes = await executeCoordinatedCasePartyMutation(
+      {
+        caseId: 'case_overflow',
+        actorUid: 'owner_uid',
+        previousCaseHint: null,
+        nextCase: overflowCase,
+        caseWrite: { kind: 'create', caseId: 'case_overflow', payload: { ...overflowCase } },
+      },
+      store
+    );
+    assert.equal(overflowRes.ok, false);
+    assert.equal(overflowRes.failures[0]?.reasonCode, 'LIMIT_EXCEEDED');
+    assert.equal(store.readCase('case_overflow'), undefined, 'Overflow case write must be rolled back atomically');
+    assert.equal(store.readParty('clients', 'c_full')?.length, 20);
+
+    // 4. Fail-closed when active-case verification fails (ZERO case writes, ZERO revocations!)
+    store.failVerifyCases = true;
+    const failVerifyRes = await executeCoordinatedCasePartyMutation(
+      {
+        caseId: 'case_a',
+        actorUid: 'owner_uid',
+        previousCaseHint: caseA,
+        nextCase: { ...caseA, assignedLawyerId: 'lawyer_Z' },
+        caseWrite: { kind: 'update', caseId: 'case_a', payload: { assignedLawyerId: 'lawyer_Z' } },
+      },
+      store
+    );
+    assert.equal(failVerifyRes.ok, false);
+    assert.equal(failVerifyRes.failures[0]?.reasonCode, 'VERIFY_CASES_FAILED');
+    assert.equal(store.readCase('case_a')?.assignedLawyerId, 'lawyer_A', 'Case must NOT be mutated when verification fails');
+    assert.equal(store.readParty('clients', 'c_shared')?.includes('lawyer_A'), true, 'lawyer_A must NOT be revoked');
+  });
+});
+
 

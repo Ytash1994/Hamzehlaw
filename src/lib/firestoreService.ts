@@ -5,6 +5,7 @@ import {
   documentId,
   getDoc,
   getDocs,
+  increment,
   limit,
   orderBy,
   query,
@@ -17,6 +18,7 @@ import {
   where,
   writeBatch,
   type DocumentData,
+  type Firestore,
   type QueryConstraint,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
@@ -25,16 +27,16 @@ import { db, handleFirestoreError, OperationType } from './firebase';
 import { normalizeArabic, timestampToMillis } from './jordanCatalog';
 import { deleteLocalAttachment, parseAttachmentsJson } from './localAttachmentsDb';
 import {
-  buildPartySyncErrorMessageAr,
   caseReferencesParty,
-  executePartyAssignmentSync,
-  hasAssignmentStructureChanged,
-  planCasePartyAssignmentDiffs,
+  executeCoordinatedCasePartyMutation,
+  makePartyLedgerId,
+  PARTY_ASSIGNMENT_LEDGERS_COLLECTION,
   type CasePartySnapshot,
-  type PartyAssignmentStore,
+  type CoordinatedCaseWrite,
+  type CoordinatedPartyStore,
+  type CoordinatedTransactionContext,
   type PartyCollection,
   type PartyRef,
-  type PartySyncFailure,
   type PartySyncResult,
 } from './partyAssignmentSync';
 import type {
@@ -259,33 +261,41 @@ const CLIENT_QUERY_MAX_PAGES = 100;
  * Complete cursor-paginated collection fetch ordered deterministically by `documentId()`
  * so no records are silently dropped when a collection exceeds a single page.
  */
+async function fetchCollectionFromDb<T>(
+  firestoreInstance: Firestore,
+  collectionName: string,
+  constraints: QueryConstraint[]
+): Promise<T[]> {
+  const items: T[] = [];
+  let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+
+  for (let page = 0; page < CLIENT_QUERY_MAX_PAGES; page += 1) {
+    const pageConstraints: QueryConstraint[] = [
+      ...constraints,
+      orderBy(documentId()),
+      ...(lastDoc ? [startAfter(lastDoc)] : []),
+      limit(CLIENT_QUERY_PAGE_SIZE),
+    ];
+    const q = query(collection(firestoreInstance, collectionName), ...pageConstraints);
+    const snap = await getDocs(q);
+    for (const d of snap.docs) {
+      items.push({ id: d.id, ...d.data() } as T);
+    }
+    if (snap.docs.length < CLIENT_QUERY_PAGE_SIZE) {
+      return items;
+    }
+    lastDoc = snap.docs[snap.docs.length - 1];
+  }
+
+  throw new Error(`Pagination incomplete for collection ${collectionName}`);
+}
+
 async function fetchCollection<T>(
   collectionName: string,
   constraints: QueryConstraint[]
 ): Promise<T[]> {
   try {
-    const items: T[] = [];
-    let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
-
-    for (let page = 0; page < CLIENT_QUERY_MAX_PAGES; page += 1) {
-      const pageConstraints: QueryConstraint[] = [
-        ...constraints,
-        orderBy(documentId()),
-        ...(lastDoc ? [startAfter(lastDoc)] : []),
-        limit(CLIENT_QUERY_PAGE_SIZE),
-      ];
-      const q = query(collection(db, collectionName), ...pageConstraints);
-      const snap = await getDocs(q);
-      for (const d of snap.docs) {
-        items.push({ id: d.id, ...d.data() } as T);
-      }
-      if (snap.docs.length < CLIENT_QUERY_PAGE_SIZE) {
-        return items;
-      }
-      lastDoc = snap.docs[snap.docs.length - 1];
-    }
-
-    throw new Error(`Pagination incomplete for collection ${collectionName}`);
+    return await fetchCollectionFromDb<T>(db, collectionName, constraints);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, collectionName);
   }
@@ -648,59 +658,49 @@ export async function syncCaseNextHearingDate(caseId: string, nextDate: string):
 
 export type { CasePartySnapshot, PartySyncResult } from './partyAssignmentSync';
 
-/**
- * SEC-02: Synchronizes `assignedLawyerIds` on linked clients, opponents, and POAs
- * across case creation, editing, lawyer reassignment, party changes, soft-delete,
- * and restore using atomic Firestore `runTransaction` calls and fresh paginated
- * verification of active cases before any revocation.
- *
- * - Prevents Lost Updates under concurrent modifications via `runTransaction`.
- * - Re-verifies active (non-deleted) cases directly from Firestore before revoking.
- * - Never ignores Firestore errors silently.
- * - Preserves all other existing lawyer UIDs on the party document.
- */
-export async function syncCasePartyAssignments(params: {
-  actor: UserProfile;
-  previousCase: CasePartySnapshot | null;
-  nextCase: CasePartySnapshot | null;
-  allCases: CasePartySnapshot[];
-}): Promise<PartySyncResult> {
-  const { actor, previousCase, nextCase, allCases } = params;
-  // Defer active-case revocation decision to the live paginated Firestore query inside
-  // `firestoreStore.hasOtherActiveCaseForLawyer` so stale UI state never causes wrong revocations.
-  const diffs = planCasePartyAssignmentDiffs(previousCase, nextCase, allCases, {
-    deferActiveCaseCheck: true,
-  });
-  if (diffs.length === 0) {
-    return { ok: true, updatedCount: 0, skippedCount: 0, failures: [] };
-  }
-
-  const canSyncParties =
+function actorCanSyncParties(actor: Pick<UserProfile, 'role' | 'scope'>): boolean {
+  return (
     actor.role === 'owner' ||
-    ((actor.role === 'senior_lawyer' || actor.role === 'secretary') && actor.scope === 'all_office');
+    ((actor.role === 'senior_lawyer' || actor.role === 'secretary') && actor.scope === 'all_office')
+  );
+}
 
-  if (!canSyncParties) {
-    if (!hasAssignmentStructureChanged(previousCase, nextCase)) {
-      return { ok: true, updatedCount: 0, skippedCount: diffs.length, failures: [] };
-    }
-    const failures: PartySyncFailure[] = diffs.map((diff) => ({
-      collection: diff.party.collection,
-      id: diff.party.id,
-      stage: 'authorization',
-      reasonCode: 'UNAUTHORIZED_ACTOR',
-      message: 'Actor lacks office-wide permission to update party assignments',
-    }));
-    return {
-      ok: false,
-      updatedCount: 0,
-      skippedCount: 0,
-      failures,
-      errorMessageAr: buildPartySyncErrorMessageAr(failures),
-    };
-  }
+function docDataToCaseSnapshot(id: string, data: DocumentData | undefined): CasePartySnapshot | null {
+  if (!data) return null;
+  const rawOpps = Array.isArray(data.opponentIds)
+    ? data.opponentIds.filter((item): item is string => typeof item === 'string')
+    : [];
+  return {
+    id,
+    clientId: typeof data.clientId === 'string' ? data.clientId : undefined,
+    opponentIds: rawOpps,
+    poaId: typeof data.poaId === 'string' ? data.poaId : undefined,
+    assignedLawyerId: typeof data.assignedLawyerId === 'string' ? data.assignedLawyerId : undefined,
+    status: typeof data.status === 'string' ? data.status : undefined,
+    isDeleted: Boolean(data.isDeleted),
+  };
+}
 
-  const firestoreStore: PartyAssignmentStore = {
-    async hasOtherActiveCaseForLawyer({
+/**
+ * SEC-02: Builds the authoritative Firestore-backed `CoordinatedPartyStore`
+ * used by ALL case create/edit/soft-delete/restore/purge/sync flows AND live
+ * Firestore Emulator tests.
+ */
+export function buildFirestoreCoordinatedPartyStore(
+  firestoreInstance: Firestore,
+  actor: Pick<UserProfile, 'uid' | 'role'>
+): CoordinatedPartyStore {
+  return {
+    async getPartyLedgerVersion(party: PartyRef): Promise<number> {
+      const snap = await getDoc(
+        doc(firestoreInstance, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, makePartyLedgerId(party))
+      );
+      if (!snap.exists()) return 0;
+      const v = snap.data()?.version;
+      return typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0;
+    },
+
+    async findOtherActiveCaseIdsForLawyer({
       lawyerId,
       party,
       excludedCaseId,
@@ -708,32 +708,39 @@ export async function syncCasePartyAssignments(params: {
       lawyerId: string;
       party: PartyRef;
       excludedCaseId: string;
-    }) {
+    }): Promise<string[]> {
       const constraints: QueryConstraint[] = [where('assignedLawyerId', '==', lawyerId)];
       if (actor.role !== 'owner') {
         constraints.push(where('confidentialityLevel', 'in', ['normal', 'restricted']));
       }
-      const lawyerCases = await fetchCollection<LegalCase>('cases', constraints);
-      return lawyerCases.some(
-        (c) => !c.isDeleted && c.id !== excludedCaseId && caseReferencesParty(c, party)
+      const lawyerCases = await fetchCollectionFromDb<LegalCase>(
+        firestoreInstance,
+        'cases',
+        constraints
       );
+      return lawyerCases
+        .filter((c) => !c.isDeleted && c.id !== excludedCaseId && caseReferencesParty(c, party))
+        .map((c) => c.id);
     },
 
-    async runPartyTransaction<T>(_party: PartyRef, updateFn: (tx: {
-      getAssignedLawyerIds: (
-        collection: PartyCollection,
-        id: string
-      ) => Promise<{ exists: boolean; assignedLawyerIds: string[] }>;
-      setAssignedLawyerIds: (
-        collection: PartyCollection,
-        id: string,
-        nextAssignedLawyerIds: string[]
-      ) => Promise<void>;
-    }) => Promise<T>): Promise<T> {
-      return runTransaction(db, async (tx) => {
+    async runCoordinatedTransaction<T>(
+      updateFn: (tx: CoordinatedTransactionContext) => Promise<T>
+    ): Promise<T> {
+      return runTransaction(firestoreInstance, async (tx) => {
         return updateFn({
-          async getAssignedLawyerIds(collectionName: PartyCollection, id: string) {
-            const snap = await tx.get(doc(db, collectionName, id));
+          async getCase(caseId: string) {
+            const snap = await tx.get(doc(firestoreInstance, 'cases', caseId));
+            if (!snap.exists()) {
+              return { exists: false, caseSnapshot: null };
+            }
+            return {
+              exists: true,
+              caseSnapshot: docDataToCaseSnapshot(snap.id, snap.data()),
+            };
+          },
+
+          async getPartyAssignedLawyerIds(collectionName: PartyCollection, id: string) {
+            const snap = await tx.get(doc(firestoreInstance, collectionName, id));
             if (!snap.exists()) {
               return { exists: false, assignedLawyerIds: [] };
             }
@@ -743,24 +750,282 @@ export async function syncCasePartyAssignments(params: {
               : [];
             return { exists: true, assignedLawyerIds };
           },
-          async setAssignedLawyerIds(
+
+          async getPartyLedger(party: PartyRef) {
+            const snap = await tx.get(
+              doc(firestoreInstance, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, makePartyLedgerId(party))
+            );
+            if (!snap.exists()) {
+              return {
+                exists: false,
+                partyCollection: party.collection,
+                partyId: party.id,
+                version: 0,
+                activeCaseLawyers: {},
+              };
+            }
+            const data = snap.data();
+            const rawMap = data?.activeCaseLawyers;
+            const activeCaseLawyers: Record<string, string> = {};
+            if (rawMap && typeof rawMap === 'object' && !Array.isArray(rawMap)) {
+              for (const [k, v] of Object.entries(rawMap as Record<string, unknown>)) {
+                if (typeof v === 'string' && v.trim()) {
+                  activeCaseLawyers[k] = v.trim();
+                }
+              }
+            }
+            return {
+              exists: true,
+              partyCollection: party.collection,
+              partyId: party.id,
+              version: typeof data?.version === 'number' ? data.version : 0,
+              activeCaseLawyers,
+            };
+          },
+
+          async writeCase(mutation: CoordinatedCaseWrite) {
+            const caseRef = doc(firestoreInstance, 'cases', mutation.caseId);
+            if (mutation.kind === 'create') {
+              tx.set(caseRef, mutation.payload);
+            } else if (mutation.kind === 'update') {
+              tx.update(caseRef, mutation.payload);
+            } else {
+              tx.delete(caseRef);
+            }
+          },
+
+          async setPartyAssignedLawyerIds(
             collectionName: PartyCollection,
             id: string,
             nextAssignedLawyerIds: string[]
           ) {
-            tx.update(doc(db, collectionName, id), {
+            tx.update(doc(firestoreInstance, collectionName, id), {
               assignedLawyerIds: nextAssignedLawyerIds,
               updatedAt: serverTimestamp(),
             });
+          },
+
+          async setPartyLedger(
+            party: PartyRef,
+            nextLedger: Parameters<CoordinatedTransactionContext['setPartyLedger']>[1]
+          ) {
+            const ledgerRef = doc(
+              firestoreInstance,
+              PARTY_ASSIGNMENT_LEDGERS_COLLECTION,
+              makePartyLedgerId(party)
+            );
+            if (nextLedger.exists) {
+              tx.update(ledgerRef, {
+                partyCollection: nextLedger.partyCollection,
+                partyId: nextLedger.partyId,
+                version: increment(1),
+                activeCaseLawyers: nextLedger.activeCaseLawyers,
+                updatedBy: nextLedger.updatedBy,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              tx.set(ledgerRef, {
+                partyCollection: nextLedger.partyCollection,
+                partyId: nextLedger.partyId,
+                version: 1,
+                activeCaseLawyers: nextLedger.activeCaseLawyers,
+                updatedBy: nextLedger.updatedBy,
+                updatedAt: serverTimestamp(),
+              });
+            }
           },
         });
       });
     },
   };
+}
 
-  return executePartyAssignmentSync(diffs, firestoreStore, {
-    excludedCaseId: nextCase?.id ?? previousCase?.id ?? '',
+/**
+ * SEC-02: Atomically creates or updates a case TOGETHER with its coordination ledgers
+ * and linked client/opponent/POA `assignedLawyerIds` inside ONE Firestore `runTransaction`.
+ */
+export async function saveCaseWithPartySync(params: {
+  actor: UserProfile;
+  caseId: string;
+  casePayload: Record<string, unknown>;
+  isNew: boolean;
+  previousCaseHint: CasePartySnapshot | null;
+  nextCaseSnapshot: CasePartySnapshot;
+  auditSummaryAr: string;
+}): Promise<PartySyncResult> {
+  const { actor, caseId, casePayload, isNew, previousCaseHint, nextCaseSnapshot, auditSummaryAr } = params;
+  const sanitized = stripUndefined({
+    ...casePayload,
+    ...(isNew ? { createdAt: serverTimestamp() } : {}),
+    updatedAt: serverTimestamp(),
   });
+
+  const canSync = actorCanSyncParties(actor);
+  const store = buildFirestoreCoordinatedPartyStore(db, actor);
+  const result = await executeCoordinatedCasePartyMutation(
+    {
+      caseId,
+      actorUid: actor.uid,
+      previousCaseHint,
+      nextCase: nextCaseSnapshot,
+      caseWrite: {
+        kind: isNew ? 'create' : 'update',
+        caseId,
+        payload: sanitized,
+      },
+      canSyncParties: canSync,
+      allowCaseOnlyWhenUnchanged: !canSync,
+    },
+    store
+  );
+
+  if (result.ok) {
+    await logAudit(actor, isNew ? 'create' : 'update', 'cases', caseId, auditSummaryAr);
+  }
+  return result;
+}
+
+/**
+ * SEC-02: Atomically soft-deletes a case AND revokes party assignments (only if no
+ * other live active case exists) inside ONE Firestore `runTransaction`.
+ */
+export async function softDeleteCaseWithPartySync(params: {
+  actor: UserProfile;
+  targetCase: CasePartySnapshot;
+  label: string;
+}): Promise<PartySyncResult> {
+  const { actor, targetCase, label } = params;
+  const patch: Record<string, unknown> = {
+    isDeleted: true,
+    deletedAt: new Date().toISOString(),
+    deletedBy: actor.uid,
+    updatedAt: serverTimestamp(),
+  };
+
+  const store = buildFirestoreCoordinatedPartyStore(db, actor);
+  const result = await executeCoordinatedCasePartyMutation(
+    {
+      caseId: targetCase.id,
+      actorUid: actor.uid,
+      previousCaseHint: targetCase,
+      nextCase: { ...targetCase, isDeleted: true },
+      caseWrite: {
+        kind: 'update',
+        caseId: targetCase.id,
+        payload: patch,
+      },
+      canSyncParties: actorCanSyncParties(actor),
+    },
+    store
+  );
+
+  if (result.ok) {
+    await logAudit(actor, 'soft_delete', 'cases', targetCase.id, `نقل إلى سلة المحذوفات: ${label}`);
+  }
+  return result;
+}
+
+/**
+ * SEC-02: Atomically restores a case from Trash AND re-grants party assignments
+ * inside ONE Firestore `runTransaction`.
+ */
+export async function restoreCaseWithPartySync(params: {
+  actor: UserProfile;
+  targetCase: CasePartySnapshot;
+  label: string;
+}): Promise<PartySyncResult> {
+  const { actor, targetCase, label } = params;
+  const patch: Record<string, unknown> = {
+    isDeleted: false,
+    deletedAt: '',
+    deletedBy: '',
+    updatedAt: serverTimestamp(),
+  };
+
+  const store = buildFirestoreCoordinatedPartyStore(db, actor);
+  const result = await executeCoordinatedCasePartyMutation(
+    {
+      caseId: targetCase.id,
+      actorUid: actor.uid,
+      previousCaseHint: { ...targetCase, isDeleted: true },
+      nextCase: { ...targetCase, isDeleted: false },
+      caseWrite: {
+        kind: 'update',
+        caseId: targetCase.id,
+        payload: patch,
+      },
+      canSyncParties: actorCanSyncParties(actor),
+    },
+    store
+  );
+
+  if (result.ok) {
+    await logAudit(actor, 'restore', 'cases', targetCase.id, `استعادة من سلة المحذوفات: ${label}`);
+  }
+  return result;
+}
+
+/**
+ * SEC-02: Atomically purges a soft-deleted case permanently AND cleans any residual
+ * ledger/party references inside ONE Firestore `runTransaction`.
+ */
+export async function purgeCaseWithPartySync(params: {
+  actor: UserProfile;
+  targetCase: CasePartySnapshot;
+  label: string;
+}): Promise<PartySyncResult> {
+  const { actor, targetCase, label } = params;
+  const store = buildFirestoreCoordinatedPartyStore(db, actor);
+  const result = await executeCoordinatedCasePartyMutation(
+    {
+      caseId: targetCase.id,
+      actorUid: actor.uid,
+      previousCaseHint: targetCase,
+      nextCase: null,
+      caseWrite: {
+        kind: 'delete',
+        caseId: targetCase.id,
+      },
+      canSyncParties: actorCanSyncParties(actor),
+    },
+    store
+  );
+
+  if (result.ok) {
+    await logAudit(actor, 'permanent_purge', 'cases', targetCase.id, `حذف نهائي بصلاحية المالك: ${label}`);
+  }
+  return result;
+}
+
+/**
+ * SEC-02: Synchronizes `assignedLawyerIds` on linked clients, opponents, and POAs
+ * using the atomic epoch-guarded coordination ledger transaction engine.
+ */
+export async function syncCasePartyAssignments(params: {
+  actor: UserProfile;
+  previousCase: CasePartySnapshot | null;
+  nextCase: CasePartySnapshot | null;
+  allCases: CasePartySnapshot[];
+}): Promise<PartySyncResult> {
+  const { actor, previousCase, nextCase } = params;
+  const caseId = nextCase?.id ?? previousCase?.id ?? '';
+  if (!caseId) {
+    return { ok: true, updatedCount: 0, skippedCount: 0, failures: [] };
+  }
+
+  const canSync = actorCanSyncParties(actor);
+  const store = buildFirestoreCoordinatedPartyStore(db, actor);
+  return executeCoordinatedCasePartyMutation(
+    {
+      caseId,
+      actorUid: actor.uid,
+      previousCaseHint: previousCase,
+      nextCase,
+      canSyncParties: canSync,
+      allowCaseOnlyWhenUnchanged: !canSync,
+    },
+    store
+  );
 }
 
 export async function purgeEntityPermanently(
