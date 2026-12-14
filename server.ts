@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
+  assessAttachmentFilenameSafety,
   assessRedactionSafety,
   inspectAndSanitizeAttachments,
   redactPiiServerSide,
@@ -63,13 +64,17 @@ interface FirestoreFieldVal {
   };
 }
 
-interface FirestoreDocResponse {
+export interface FirestoreDocResponse {
+  name?: string;
   fields?: Record<string, FirestoreFieldVal>;
 }
 
 interface FirestoreRunQueryRow {
   document?: FirestoreDocResponse;
 }
+
+export const FIRESTORE_QUERY_PAGE_SIZE = 300;
+export const FIRESTORE_MAX_PAGINATION_PAGES = 100;
 
 async function fetchFirestoreDocWithToken(
   fbConfig: FirebaseAppletConfig,
@@ -87,45 +92,135 @@ async function fetchFirestoreDocWithToken(
   return (await res.json()) as FirestoreDocResponse;
 }
 
-class PartyLookupError extends Error {
+export class PartyLookupError extends Error {
   status: number;
-  constructor(status = 503) {
-    super('PARTY_LOOKUP_FAILED');
+  reason: string;
+  constructor(status = 503, reason = 'PARTY_LOOKUP_FAILED') {
+    super(reason);
     this.name = 'PartyLookupError';
     this.status = status;
+    this.reason = reason;
   }
-}
-
-async function runFirestoreQueryWithToken(
-  fbConfig: FirebaseAppletConfig,
-  idToken: string,
-  structuredQuery: Record<string, unknown>
-): Promise<FirestoreDocResponse[]> {
-  const dbId = fbConfig.firestoreDatabaseId || '(default)';
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents:runQuery`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ structuredQuery }),
-  });
-  if (!res.ok) {
-    throw new PartyLookupError(res.status);
-  }
-  const rows = (await res.json()) as FirestoreRunQueryRow[];
-  return rows.map((r) => r.document).filter((d): d is FirestoreDocResponse => Boolean(d?.fields));
 }
 
 /**
- * SEC-02 & SEC-03: Fetches authorized client/opponent entities from Firestore using the
- * caller's own ID token (so Firestore Security Rules strictly enforce role & scope) to power
- * authoritative server-side PII redaction before sending any prompt to Gemini.
+ * SEC-03-B: Executes a Firestore REST `runQuery` with complete `__name__` cursor
+ * pagination so NO records are dropped due to fixed page limits.
+ *
+ * Fail-closed guarantees:
+ * - Throws `PartyLookupError` if ANY page returns a non-2xx response or invalid payload.
+ * - Throws `PartyLookupError` if a full page lacks a valid cursor (`document.name`) or stalls.
+ * - Throws `PartyLookupError` if `maxPages` is exceeded without reaching the true end of data.
  */
-async function fetchAuthorizedPartiesFromFirestore(
+export async function runPaginatedFirestoreQueryWithToken(
   fbConfig: FirebaseAppletConfig,
-  verifiedUser: VerifiedUser
+  idToken: string,
+  baseStructuredQuery: Record<string, unknown>,
+  options: {
+    pageSize?: number;
+    maxPages?: number;
+    fetchImpl?: typeof fetch;
+  } = {}
+): Promise<FirestoreDocResponse[]> {
+  const pageSize = options.pageSize ?? FIRESTORE_QUERY_PAGE_SIZE;
+  const maxPages = options.maxPages ?? FIRESTORE_MAX_PAGINATION_PAGES;
+  const fetchFn = options.fetchImpl ?? fetch;
+
+  const dbId = fbConfig.firestoreDatabaseId || '(default)';
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents:runQuery`;
+
+  const allDocs: FirestoreDocResponse[] = [];
+  const seenNames = new Set<string>();
+  let cursorDocName: string | undefined;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const pagedQuery: Record<string, unknown> = {
+      ...baseStructuredQuery,
+      orderBy: [{ field: { fieldPath: '__name__' }, direction: 'ASCENDING' }],
+      limit: pageSize,
+      ...(cursorDocName
+        ? {
+            startAt: {
+              values: [{ referenceValue: cursorDocName }],
+              before: false,
+            },
+          }
+        : {}),
+    };
+
+    let res: globalThis.Response;
+    try {
+      res = await fetchFn(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ structuredQuery: pagedQuery }),
+      });
+    } catch {
+      throw new PartyLookupError(503, 'PAGINATION_NETWORK_ERROR');
+    }
+
+    if (!res.ok) {
+      throw new PartyLookupError(res.status, 'PAGINATION_HTTP_ERROR');
+    }
+
+    let rows: unknown;
+    try {
+      rows = await res.json();
+    } catch {
+      throw new PartyLookupError(502, 'PAGINATION_INVALID_JSON');
+    }
+
+    if (!Array.isArray(rows)) {
+      throw new PartyLookupError(502, 'PAGINATION_INVALID_RESPONSE');
+    }
+
+    const pageDocs = (rows as FirestoreRunQueryRow[])
+      .map((r) => r.document)
+      .filter((d): d is FirestoreDocResponse => Boolean(d?.fields));
+
+    for (const d of pageDocs) {
+      if (d.name) {
+        if (seenNames.has(d.name)) continue;
+        seenNames.add(d.name);
+      }
+      allDocs.push(d);
+    }
+
+    // Reached the true end of the collection/query
+    if (pageDocs.length < pageSize) {
+      return allDocs;
+    }
+
+    const lastDoc = pageDocs[pageDocs.length - 1];
+    if (!lastDoc?.name || typeof lastDoc.name !== 'string') {
+      throw new PartyLookupError(502, 'PAGINATION_CURSOR_MISSING');
+    }
+    if (lastDoc.name === cursorDocName) {
+      throw new PartyLookupError(502, 'PAGINATION_CURSOR_STALLED');
+    }
+    cursorDocName = lastDoc.name;
+  }
+
+  // Could not confirm all pages were exhausted within maxPages -> fail closed
+  throw new PartyLookupError(503, 'PAGINATION_INCOMPLETE');
+}
+
+/**
+ * SEC-02 & SEC-03-B: Fetches ALL authorized client/opponent/case entities from Firestore
+ * across all pages using the caller's own ID token (so Firestore Security Rules strictly
+ * enforce role & scope) to power authoritative server-side PII redaction before Gemini.
+ */
+export async function fetchAuthorizedPartiesFromFirestore(
+  fbConfig: FirebaseAppletConfig,
+  verifiedUser: VerifiedUser,
+  options: {
+    pageSize?: number;
+    maxPages?: number;
+    fetchImpl?: typeof fetch;
+  } = {}
 ): Promise<ServerKnownParties> {
   const isOwner = verifiedUser.role === 'owner';
   const hasOfficeWideScope = isOwner || verifiedUser.scope === 'all_office';
@@ -138,7 +233,6 @@ async function fetchAuthorizedPartiesFromFirestore(
 
   const clientQuery: Record<string, unknown> = {
     from: [{ collectionId: 'clients' }],
-    limit: 300,
     ...(canReadAllClients
       ? {}
       : {
@@ -154,7 +248,6 @@ async function fetchAuthorizedPartiesFromFirestore(
 
   const opponentQuery: Record<string, unknown> = {
     from: [{ collectionId: 'opponents' }],
-    limit: 300,
     ...(canReadAllOpponents
       ? {}
       : {
@@ -194,7 +287,6 @@ async function fetchAuthorizedPartiesFromFirestore(
 
   const caseQuery: Record<string, unknown> = {
     from: [{ collectionId: 'cases' }],
-    limit: 300,
     ...(caseFilters.length === 1
       ? { where: caseFilters[0] }
       : caseFilters.length > 1
@@ -209,13 +301,13 @@ async function fetchAuthorizedPartiesFromFirestore(
         : {}),
   };
 
-  // SEC-03: Fail-closed — NEVER fall back to empty lists if Firestore lookup fails
+  // SEC-03-B: Complete pagination + Fail-Closed — NEVER drop records or fall back to empty lists
   const [clientDocs, opponentDocs, caseDocs] = await Promise.all([
-    runFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, clientQuery),
+    runPaginatedFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, clientQuery, options),
     verifiedUser.role === 'accountant'
       ? Promise.resolve([])
-      : runFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, opponentQuery),
-    runFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, caseQuery),
+      : runPaginatedFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, opponentQuery, options),
+    runPaginatedFirestoreQueryWithToken(fbConfig, verifiedUser.idToken, caseQuery, options),
   ]);
 
   const clients: KnownClientParty[] = [];
@@ -704,13 +796,17 @@ export function createApiApp(deps: ApiAppDependencies = {}): Express {
         totalServerRedactions += promptRedaction.redactionCount + contextRedaction.redactionCount;
 
         // Post-redaction safety gate: Regex alone cannot guarantee removing all arbitrary names.
-        // If residual PII or uncertain personal-name indicators remain, reject before Gemini.
+        // If residual PII or uncertain personal-name indicators remain in prompt, context, OR any
+        // attachment filename, reject before Gemini.
         const promptSafety = assessRedactionSafety(finalPrompt, knownParties);
         const contextSafety = assessRedactionSafety(finalContext, knownParties);
-        if (!promptSafety.safe || !contextSafety.safe) {
+        const unsafeAttachmentName = attachmentGuard.attachments.some(
+          (att) => !assessAttachmentFilenameSafety(att.safeName, knownParties).safe
+        );
+        if (!promptSafety.safe || !contextSafety.safe || unsafeAttachmentName) {
           res.status(422).json({
             error:
-              'تعذّر التحقق بدرجة موثوقة من خلوّ النص من جميع الأسماء أو البيانات الشخصية. يُرجى مراجعة النص يدوياً واستبدال أي أسماء أو بيانات شخصية برموز مستعارة مثل [موكل-1] أو [خصم-1] ثم إعادة المحاولة.',
+              'تعذّر التحقق بدرجة موثوقة من خلوّ النص أو أسماء المرفقات من جميع الأسماء أو البيانات الشخصية. يُرجى مراجعة النص وأسماء الملفات يدوياً واستبدال أي أسماء أو بيانات شخصية برموز مستعارة مثل [موكل-1] أو [خصم-1] ثم إعادة المحاولة.',
             reasonCode: 'PII_VERIFICATION_UNCERTAIN',
           });
           return;

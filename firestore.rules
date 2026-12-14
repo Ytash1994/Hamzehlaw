@@ -46,84 +46,113 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
+    function hasActiveUserDoc() {
+      return userDocExists() && currentUserDoc().isActive == true;
+    }
+
     function isActiveMember() {
-      return isBootstrappedOwner() || (userDocExists() && currentUserDoc().isActive == true);
+      return isBootstrappedOwner() || hasActiveUserDoc();
     }
 
     function userRole() {
       return isBootstrappedOwner()
         ? 'owner'
-        : (userDocExists() && currentUserDoc().isActive == true ? currentUserDoc().role : 'none');
+        : (hasActiveUserDoc() ? currentUserDoc().role : 'none');
     }
 
     function isOwner() {
-      return isActiveMember() && userRole() == 'owner';
+      return isBootstrappedOwner() || (hasActiveUserDoc() && currentUserDoc().role == 'owner');
     }
 
     function isSeniorLawyer() {
-      return isActiveMember() && userRole() == 'senior_lawyer';
+      return !isBootstrappedOwner() && hasActiveUserDoc() && currentUserDoc().role == 'senior_lawyer';
     }
 
     function isAssociateLawyer() {
-      return isActiveMember() && userRole() == 'associate_lawyer';
+      return !isBootstrappedOwner() && hasActiveUserDoc() && currentUserDoc().role == 'associate_lawyer';
     }
 
     function isSecretary() {
-      return isActiveMember() && userRole() == 'secretary';
+      return !isBootstrappedOwner() && hasActiveUserDoc() && currentUserDoc().role == 'secretary';
     }
 
     function isAccountant() {
-      return isActiveMember() && userRole() == 'accountant';
+      return !isBootstrappedOwner() && hasActiveUserDoc() && currentUserDoc().role == 'accountant';
     }
 
     function userScope() {
       return isBootstrappedOwner()
         ? 'all_office'
-        : (userDocExists() && currentUserDoc().isActive == true ? currentUserDoc().scope : 'assigned_only');
+        : (hasActiveUserDoc() ? currentUserDoc().scope : 'assigned_only');
     }
 
     function hasAllOfficeScope() {
-      return isOwner() || (isActiveMember() && userScope() == 'all_office');
+      return isBootstrappedOwner() || (
+        hasActiveUserDoc() && (currentUserDoc().role == 'owner' || currentUserDoc().scope == 'all_office')
+      );
     }
 
     function isOfficeWideLegal() {
-      return isOwner() || (isSeniorLawyer() && hasAllOfficeScope());
+      return isBootstrappedOwner() || (
+        hasActiveUserDoc() && (
+          currentUserDoc().role == 'owner' ||
+          (currentUserDoc().role == 'senior_lawyer' && currentUserDoc().scope == 'all_office')
+        )
+      );
     }
 
     function isOfficeWideSecretary() {
-      return isSecretary() && hasAllOfficeScope();
+      return !isBootstrappedOwner() &&
+        hasActiveUserDoc() &&
+        currentUserDoc().role == 'secretary' &&
+        currentUserDoc().scope == 'all_office';
     }
 
     function isOfficeWideAccountant() {
-      return isAccountant() && hasAllOfficeScope();
+      return !isBootstrappedOwner() &&
+        hasActiveUserDoc() &&
+        currentUserDoc().role == 'accountant' &&
+        currentUserDoc().scope == 'all_office';
     }
 
     // SEC-02: Office-wide client access requires both an authorized office-wide role AND scope == 'all_office'.
     // associate_lawyer is ALWAYS restricted to assigned records regardless of scope.
     function canReadAllClients() {
-      return isOwner() || isOfficeWideLegal() || isOfficeWideSecretary() || isOfficeWideAccountant();
+      return isBootstrappedOwner() || (
+        hasActiveUserDoc() && (
+          currentUserDoc().role == 'owner' ||
+          (currentUserDoc().scope == 'all_office' && currentUserDoc().role in ['senior_lawyer', 'secretary', 'accountant'])
+        )
+      );
     }
 
     function canReadAllOpponentsOrPoas() {
-      return isOwner() || isOfficeWideLegal() || isOfficeWideSecretary();
+      return isBootstrappedOwner() || (
+        hasActiveUserDoc() && (
+          currentUserDoc().role == 'owner' ||
+          (currentUserDoc().scope == 'all_office' && currentUserDoc().role in ['senior_lawyer', 'secretary'])
+        )
+      );
     }
 
     function isScopedClientReader() {
-      return isAssociateLawyer() || (
-        isActiveMember() && !isOwner() && userScope() == 'assigned_only' &&
-        (isSeniorLawyer() || isSecretary() || isAccountant())
+      return !isBootstrappedOwner() && hasActiveUserDoc() && (
+        currentUserDoc().role == 'associate_lawyer' ||
+        (currentUserDoc().scope == 'assigned_only' && currentUserDoc().role in ['senior_lawyer', 'secretary', 'accountant'])
       );
     }
 
     function isScopedLegalReader() {
-      return isAssociateLawyer() || (
-        isActiveMember() && !isOwner() && userScope() == 'assigned_only' &&
-        (isSeniorLawyer() || isSecretary())
+      return !isBootstrappedOwner() && hasActiveUserDoc() && (
+        currentUserDoc().role == 'associate_lawyer' ||
+        (currentUserDoc().scope == 'assigned_only' && currentUserDoc().role in ['senior_lawyer', 'secretary'])
       );
     }
 
     function isLawyer() {
-      return isOwner() || isSeniorLawyer() || isAssociateLawyer();
+      return isBootstrappedOwner() || (
+        hasActiveUserDoc() && currentUserDoc().role in ['owner', 'senior_lawyer', 'associate_lawyer']
+      );
     }
 
     function isOptionalString(data, field, maxLen) {

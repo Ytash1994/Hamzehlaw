@@ -326,6 +326,34 @@ describe('SEC-03: /api/ai/assist Server-Side Enforcement & Bypass Prevention', (
     assert.equal(capturedGeminiCalls.length, 0);
     assert.ok(String(json.error ?? '').includes('مراجعة النص'));
   });
+
+  it('SEC-03-A: REJECTS TXT/PDF/PNG attachments with unregistered Arabic or English names in filename (HTTP 422 PII_VERIFICATION_UNCERTAIN, 0 Gemini calls)', async () => {
+    const cleanTextBase64 = Buffer.from('وقائع عقد تجاري عام دون أسماء.', 'utf-8').toString('base64');
+    const pdfBase64 = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF', 'utf-8').toString('base64');
+    const pngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01]).toString('base64');
+
+    const badAttachments = [
+      { name: 'عقد_فادي_ناصر_الزعبي.txt', mimeType: 'text/plain', dataBase64: cleanTextBase64 },
+      { name: 'John_Smith_contract.txt', mimeType: 'text/plain', dataBase64: cleanTextBase64 },
+      { name: 'ملف_عبد_الله_السالم.pdf', mimeType: 'application/pdf', dataBase64: pdfBase64 },
+      { name: 'Sarah_Connor_scan.png', mimeType: 'image/png', dataBase64: pngBase64 },
+    ];
+
+    for (const att of badAttachments) {
+      capturedGeminiCalls = [];
+      const { status, json } = await postAssist({
+        taskType: 'extract_info',
+        prompt: 'استخرج التواريخ فقط.',
+        attachments: [att],
+        explicitConsentConfirmed: true,
+        piiRedacted: true,
+      });
+
+      assert.equal(status, 422, `Expected 422 for attachment filename "${att.name}"`);
+      assert.equal(json.reasonCode, 'PII_VERIFICATION_UNCERTAIN');
+      assert.equal(capturedGeminiCalls.length, 0, `Gemini must NOT be called for "${att.name}"`);
+    }
+  });
 });
 
 describe('Regression Tests: Existing API Functionality & Role Guards Unaffected', () => {

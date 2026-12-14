@@ -1,20 +1,25 @@
 /**
- * SEC-02: Pure, deterministic planner and strict executor for synchronizing
+ * SEC-02: Pure, deterministic planner and atomic transactional executor for synchronizing
  * `assignedLawyerIds` across `clients`, `opponents`, and `power_of_attorneys`
  * whenever a case is created, edited, reassigned, unassigned, soft-deleted,
  * or restored from Trash.
  *
  * Guarantees:
- * - Never swallows read/write errors silently.
- * - Revokes a previously assigned lawyer when removed from a case ONLY if
- *   that lawyer has no other active (non-deleted) case referencing the same party.
+ * - Uses atomic transactions (`runPartyTransaction` -> Firestore `runTransaction`) to
+ *   prevent Lost Updates under concurrent modifications.
+ * - Re-verifies live active (non-deleted) cases via `hasOtherActiveCaseForLawyer` before
+ *   revoking any lawyer's access, failing closed if verification fails.
+ * - Never swallows read/verify/write/transaction errors silently.
  * - Preserves all other existing lawyer UIDs on the party document.
  * - Enforces the Firestore Rules 20-element bound on `assignedLawyerIds`.
+ * - Idempotent: repeated runs or retries after partial failures produce identical
+ *   deduplicated arrays with zero duplicate permissions.
  */
 
 export type PartyCollection = 'clients' | 'opponents' | 'power_of_attorneys';
 
 export const MAX_ASSIGNED_LAWYERS_PER_PARTY = 20;
+export const DEFAULT_TRANSACTION_CONFLICT_RETRIES = 5;
 
 export interface PartyRef {
   collection: PartyCollection;
@@ -39,11 +44,13 @@ export interface PartyAssignmentDiff {
 export interface PartySyncFailure {
   collection: PartyCollection;
   id: string;
-  stage: 'read' | 'validate' | 'write' | 'authorization';
+  stage: 'read' | 'verify_cases' | 'validate' | 'write' | 'transaction' | 'authorization';
   reasonCode:
     | 'NOT_FOUND'
     | 'READ_FAILED'
+    | 'VERIFY_CASES_FAILED'
     | 'WRITE_FAILED'
+    | 'TRANSACTION_CONFLICT'
     | 'LIMIT_EXCEEDED'
     | 'UNAUTHORIZED_ACTOR';
   message: string;
@@ -57,7 +64,7 @@ export interface PartySyncResult {
   errorMessageAr?: string;
 }
 
-export interface PartyAssignmentStore {
+export interface PartyTransactionContext {
   getAssignedLawyerIds(
     collection: PartyCollection,
     id: string
@@ -69,11 +76,71 @@ export interface PartyAssignmentStore {
   ): Promise<void>;
 }
 
+export interface PartyAssignmentStore {
+  /**
+   * Executes an atomic read-modify-write transaction for a single party document
+   * (backed by Firestore `runTransaction` in production).
+   */
+  runPartyTransaction?<T>(
+    party: PartyRef,
+    updateFn: (tx: PartyTransactionContext) => Promise<T>
+  ): Promise<T>;
+
+  /**
+   * Live authoritative check against Firestore for other active (non-deleted) cases
+   * referencing `party` and assigned to `lawyerId` (excluding `excludedCaseId`).
+   */
+  hasOtherActiveCaseForLawyer?(params: {
+    lawyerId: string;
+    party: PartyRef;
+    excludedCaseId: string;
+  }): Promise<boolean>;
+
+  /**
+   * Direct read/write hooks used only when `runPartyTransaction` is not provided
+   * (e.g., simple unit test fixtures).
+   */
+  getAssignedLawyerIds?(
+    collection: PartyCollection,
+    id: string
+  ): Promise<{ exists: boolean; assignedLawyerIds: string[] }>;
+  setAssignedLawyerIds?(
+    collection: PartyCollection,
+    id: string,
+    nextAssignedLawyerIds: string[]
+  ): Promise<void>;
+}
+
+export interface ExecutePartySyncOptions {
+  excludedCaseId?: string;
+  maxConflictRetries?: number;
+  retryBaseDelayMs?: number;
+}
+
 const COLLECTION_LABELS_AR: Record<PartyCollection, string> = {
   clients: 'الموكل',
   opponents: 'الخصم',
   power_of_attorneys: 'الوكالة',
 };
+
+class SyncStageError extends Error {
+  stage: PartySyncFailure['stage'];
+  reasonCode: PartySyncFailure['reasonCode'];
+  retryable: boolean;
+
+  constructor(
+    stage: PartySyncFailure['stage'],
+    reasonCode: PartySyncFailure['reasonCode'],
+    message: string,
+    retryable = false
+  ) {
+    super(message);
+    this.name = 'SyncStageError';
+    this.stage = stage;
+    this.reasonCode = reasonCode;
+    this.retryable = retryable;
+  }
+}
 
 function cleanId(value?: string | null): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -81,6 +148,32 @@ function cleanId(value?: string | null): string {
 
 function partyKey(party: PartyRef): string {
   return `${party.collection}:${party.id}`;
+}
+
+export function isRetryableTransactionError(err: unknown): boolean {
+  if (err instanceof SyncStageError) return err.retryable;
+  if (!err || typeof err !== 'object') return false;
+  const record = err as { code?: unknown; name?: unknown; message?: unknown };
+  const code = typeof record.code === 'string' ? record.code.toLowerCase() : '';
+  const name = typeof record.name === 'string' ? record.name.toLowerCase() : '';
+  const message = typeof record.message === 'string' ? record.message.toLowerCase() : '';
+
+  if (
+    code === 'aborted' ||
+    code === 'failed-precondition' ||
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'conflict' ||
+    name === 'transactionconflicterror'
+  ) {
+    return true;
+  }
+  return (
+    message.includes('aborted') ||
+    message.includes('contention') ||
+    message.includes('transaction conflict') ||
+    message.includes('concurrent modification')
+  );
 }
 
 export function extractCaseParties(
@@ -177,11 +270,16 @@ export function hasAssignmentStructureChanged(
 /**
  * Computes the exact per-party additions and revocations of `assignedLawyerIds`
  * for a case create / update / reassign / unassign / soft-delete / restore event.
+ *
+ * When `options.deferActiveCaseCheck` is true, every removed/reassigned previous lawyer
+ * is emitted as a candidate in `removeLawyerIds` so `executePartyAssignmentSync` can
+ * make the authoritative revocation decision using a fresh paginated Firestore query.
  */
 export function planCasePartyAssignmentDiffs(
   previousCase: CasePartySnapshot | null | undefined,
   nextCase: CasePartySnapshot | null | undefined,
-  allCases: CasePartySnapshot[]
+  allCases: CasePartySnapshot[],
+  options: { deferActiveCaseCheck?: boolean } = {}
 ): PartyAssignmentDiff[] {
   const caseId = cleanId(nextCase?.id ?? previousCase?.id);
   const prevActive = Boolean(previousCase && !previousCase.isDeleted);
@@ -215,14 +313,18 @@ export function planCasePartyAssignmentDiffs(
       wasLinked && prevLawyer && (!isLinked || prevLawyer !== nextLawyer);
 
     if (shouldConsiderRevokingPrev) {
-      const stillAssignedElsewhere = isLawyerAssignedViaOtherActiveCase(
-        prevLawyer,
-        party,
-        caseId,
-        allCases
-      );
-      if (!stillAssignedElsewhere) {
+      if (options.deferActiveCaseCheck) {
         removeLawyerIds.push(prevLawyer);
+      } else {
+        const stillAssignedElsewhere = isLawyerAssignedViaOtherActiveCase(
+          prevLawyer,
+          party,
+          caseId,
+          allCases
+        );
+        if (!stillAssignedElsewhere) {
+          removeLawyerIds.push(prevLawyer);
+        }
       }
     }
 
@@ -296,24 +398,81 @@ export function buildPartySyncErrorMessageAr(failures: PartySyncFailure[]): stri
   const labels = Array.from(
     new Set(failures.map((f) => COLLECTION_LABELS_AR[f.collection]))
   ).join(' / ');
-  const hasLimit = failures.some((f) => f.reasonCode === 'LIMIT_EXCEEDED');
-  if (hasLimit) {
+  if (failures.some((f) => f.reasonCode === 'LIMIT_EXCEEDED')) {
     return `تم حفظ بيانات القضية، لكن تعذّر مزامنة صلاحيات الوصول على (${labels}) لتجاوز الحد الأقصى للمحامين المعيّنين (${MAX_ASSIGNED_LAWYERS_PER_PARTY}). يُرجى مراجعة المالك.`;
+  }
+  if (failures.some((f) => f.reasonCode === 'VERIFY_CASES_FAILED')) {
+    return `تم حفظ بيانات القضية، لكن تعذّر التحقق الكامل من القضايا النشطة قبل تحديث صلاحيات (${labels}). لم تُسحب أي صلاحية حفاظاً على سلامة الوصول — يُرجى إعادة المحاولة.`;
+  }
+  if (failures.some((f) => f.reasonCode === 'TRANSACTION_CONFLICT')) {
+    return `تم حفظ بيانات القضية، لكن تعارضت عملية تحديث صلاحيات (${labels}) مع تعديل متزامن آخر. يُرجى إعادة المحاولة لإكمال المزامنة.`;
   }
   return `تم حفظ بيانات القضية، لكن فشل تحديث صلاحيات الوصول على (${labels}) (${failures.length} سجل). لم تكتمل المزامنة — يُرجى إعادة المحاولة أو مراجعة صلاحيات الحساب.`;
 }
 
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function resolveVerifiedRemovals(
+  diff: PartyAssignmentDiff,
+  store: PartyAssignmentStore,
+  excludedCaseId: string
+): Promise<string[]> {
+  if (diff.removeLawyerIds.length === 0 || !store.hasOtherActiveCaseForLawyer) {
+    return diff.removeLawyerIds;
+  }
+
+  const verifiedRemovals: string[] = [];
+  for (const lawyerId of diff.removeLawyerIds) {
+    let stillAssignedElsewhere: boolean;
+    try {
+      stillAssignedElsewhere = await store.hasOtherActiveCaseForLawyer({
+        lawyerId,
+        party: diff.party,
+        excludedCaseId,
+      });
+    } catch (err) {
+      throw new SyncStageError(
+        'verify_cases',
+        'VERIFY_CASES_FAILED',
+        err instanceof Error ? err.message : 'Failed to verify active cases',
+        false
+      );
+    }
+
+    if (!stillAssignedElsewhere) {
+      verifiedRemovals.push(lawyerId);
+    }
+  }
+
+  return verifiedRemovals;
+}
+
 /**
- * Executes all planned party assignment diffs against `store` without swallowing
- * any error. Every read, validation, or write failure is captured and surfaced.
+ * Executes all planned party assignment diffs against `store` atomically and without
+ * swallowing any error.
+ *
+ * - Runs each party update inside `store.runPartyTransaction` when available (preventing
+ *   Lost Updates under concurrent updates).
+ * - Re-verifies active cases via `store.hasOtherActiveCaseForLawyer` before each
+ *   revocation attempt (including on contention retries).
+ * - Retries bounded transient transaction conflicts safely; fails fast on non-retryable
+ *   errors (`NOT_FOUND`, `LIMIT_EXCEEDED`, `VERIFY_CASES_FAILED`, permission denials).
  */
 export async function executePartyAssignmentSync(
   diffs: PartyAssignmentDiff[],
-  store: PartyAssignmentStore
+  store: PartyAssignmentStore,
+  options: ExecutePartySyncOptions = {}
 ): Promise<PartySyncResult> {
   if (diffs.length === 0) {
     return { ok: true, updatedCount: 0, skippedCount: 0, failures: [] };
   }
+
+  const excludedCaseId = cleanId(options.excludedCaseId);
+  const maxConflictRetries = options.maxConflictRetries ?? DEFAULT_TRANSACTION_CONFLICT_RETRIES;
+  const retryBaseDelayMs = options.retryBaseDelayMs ?? 25;
 
   let updatedCount = 0;
   let skippedCount = 0;
@@ -322,65 +481,124 @@ export async function executePartyAssignmentSync(
   await Promise.all(
     diffs.map(async (diff) => {
       const { collection, id } = diff.party;
-      let existingRecord: { exists: boolean; assignedLawyerIds: string[] };
 
-      try {
-        existingRecord = await store.getAssignedLawyerIds(collection, id);
-      } catch (err) {
-        failures.push({
-          collection,
-          id,
-          stage: 'read',
-          reasonCode: 'READ_FAILED',
-          message: err instanceof Error ? err.message : 'Read failed',
-        });
-        return;
-      }
+      for (let attempt = 0; attempt <= maxConflictRetries; attempt += 1) {
+        try {
+          // 1. Live active-case verification before revoking any lawyer
+          const verifiedRemoveLawyerIds = await resolveVerifiedRemovals(
+            diff,
+            store,
+            excludedCaseId
+          );
 
-      if (!existingRecord.exists) {
-        failures.push({
-          collection,
-          id,
-          stage: 'read',
-          reasonCode: 'NOT_FOUND',
-          message: `Document ${collection}/${id} does not exist`,
-        });
-        return;
-      }
+          if (diff.addLawyerIds.length === 0 && verifiedRemoveLawyerIds.length === 0) {
+            skippedCount += 1;
+            return;
+          }
 
-      const computed = computeNextAssignedLawyerIds(
-        existingRecord.assignedLawyerIds,
-        diff.addLawyerIds,
-        diff.removeLawyerIds
-      );
+          // 2. Atomic transactional read-modify-write
+          const runBody = async (tx: PartyTransactionContext): Promise<'updated' | 'skipped'> => {
+            let existingRecord: { exists: boolean; assignedLawyerIds: string[] };
+            try {
+              existingRecord = await tx.getAssignedLawyerIds(collection, id);
+            } catch (err) {
+              if (isRetryableTransactionError(err)) throw err;
+              throw new SyncStageError(
+                'read',
+                'READ_FAILED',
+                err instanceof Error ? err.message : 'Read failed',
+                false
+              );
+            }
 
-      if (!computed.ok) {
-        failures.push({
-          collection,
-          id,
-          stage: 'validate',
-          reasonCode: computed.reasonCode,
-          message: computed.message,
-        });
-        return;
-      }
+            if (!existingRecord.exists) {
+              throw new SyncStageError(
+                'read',
+                'NOT_FOUND',
+                `Document ${collection}/${id} does not exist`,
+                false
+              );
+            }
 
-      if (!computed.changed) {
-        skippedCount += 1;
-        return;
-      }
+            const computed = computeNextAssignedLawyerIds(
+              existingRecord.assignedLawyerIds,
+              diff.addLawyerIds,
+              verifiedRemoveLawyerIds
+            );
 
-      try {
-        await store.setAssignedLawyerIds(collection, id, computed.nextIds);
-        updatedCount += 1;
-      } catch (err) {
-        failures.push({
-          collection,
-          id,
-          stage: 'write',
-          reasonCode: 'WRITE_FAILED',
-          message: err instanceof Error ? err.message : 'Write failed',
-        });
+            if (!computed.ok) {
+              throw new SyncStageError('validate', computed.reasonCode, computed.message, false);
+            }
+
+            if (!computed.changed) {
+              return 'skipped';
+            }
+
+            try {
+              await tx.setAssignedLawyerIds(collection, id, computed.nextIds);
+              return 'updated';
+            } catch (err) {
+              if (isRetryableTransactionError(err)) throw err;
+              throw new SyncStageError(
+                'write',
+                'WRITE_FAILED',
+                err instanceof Error ? err.message : 'Write failed',
+                false
+              );
+            }
+          };
+
+          let outcome: 'updated' | 'skipped';
+          if (store.runPartyTransaction) {
+            outcome = await store.runPartyTransaction(diff.party, runBody);
+          } else if (store.getAssignedLawyerIds && store.setAssignedLawyerIds) {
+            outcome = await runBody({
+              getAssignedLawyerIds: store.getAssignedLawyerIds.bind(store),
+              setAssignedLawyerIds: store.setAssignedLawyerIds.bind(store),
+            });
+          } else {
+            throw new SyncStageError(
+              'transaction',
+              'WRITE_FAILED',
+              'PartyAssignmentStore is missing transaction or read/write handlers',
+              false
+            );
+          }
+
+          if (outcome === 'updated') {
+            updatedCount += 1;
+          } else {
+            skippedCount += 1;
+          }
+          return;
+        } catch (err) {
+          if (err instanceof SyncStageError && !err.retryable) {
+            failures.push({
+              collection,
+              id,
+              stage: err.stage,
+              reasonCode: err.reasonCode,
+              message: err.message,
+            });
+            return;
+          }
+
+          const retryable = isRetryableTransactionError(err);
+          if (retryable && attempt < maxConflictRetries) {
+            const jitter = Math.floor(Math.random() * 15);
+            await sleep(retryBaseDelayMs * Math.pow(2, attempt) + jitter);
+            continue;
+          }
+
+          failures.push({
+            collection,
+            id,
+            stage: retryable ? 'transaction' : 'write',
+            reasonCode: retryable ? 'TRANSACTION_CONFLICT' : 'WRITE_FAILED',
+            message: err instanceof Error ? err.message : 'Transaction failed',
+          });
+          return;
+        }
       }
     })
   );

@@ -242,6 +242,41 @@ const ENGLISH_SAFE_PROPER_PHRASES = new Set([
   'thursday', 'friday', 'saturday', 'sunday', 'jod', 'iban', 'cliq', 'pdf', 'txt',
 ]);
 
+const SAFE_ARABIC_FILENAME_TERMS = new Set([
+  'عقد', 'مذكرة', 'مذكره', 'لائحة', 'لائحه', 'دعوى', 'دعوي', 'حكم', 'قرار', 'وكالة', 'وكاله',
+  'إيجار', 'ايجار', 'بيع', 'شراء', 'توريد', 'عمل', 'تمييز', 'استئناف', 'بداية', 'بدايه', 'صلح',
+  'تنفيذ', 'محكمة', 'محكمه', 'جلسة', 'جلسه', 'شهادة', 'شهاده', 'إفادة', 'افاده', 'مرفق', 'مرفقات',
+  'ملف', 'سند', 'شيك', 'كمبيالة', 'كمبياله', 'فاتورة', 'فاتوره', 'إيصال', 'ايصال', 'إنذار', 'انذار',
+  'تبليغ', 'تقرير', 'ملخص', 'مسودة', 'مسوده', 'جوابية', 'جوابيه', 'دفاع', 'طلب', 'مستعجل', 'مستند',
+  'وثيقة', 'وثيقه', 'صورة', 'صوره', 'نسخة', 'نسخه', 'رسمية', 'رسميه', 'خاصة', 'خاصه', 'عامة', 'عامه',
+  'قانوني', 'قانونية', 'قانونيه', 'مالي', 'مالية', 'ماليه', 'تجاري', 'تجارية', 'تجاريه', 'مدني',
+  'مدنية', 'مدنيه', 'جزائي', 'جزائية', 'جزائيه', 'عمالي', 'عمالية', 'عماليه', 'إداري', 'اداري',
+  'إدارية', 'اداريه', 'شرعي', 'شرعية', 'شرعيه', 'عقاري', 'عقارية', 'عقاريه', 'الاردني', 'الأردني',
+  'الاردنية', 'الأردنية', 'مكتب', 'محامي', 'موكل', 'خصم', 'مدعي', 'مدعى', 'عليه', 'شاهد',
+  'جديد', 'جديدة', 'نهائي', 'نهائية', 'أولي', 'اولي', 'أولية', 'اوليه', 'معدل', 'معدلة', 'معدله',
+  'اتفاقية', 'اتفاقيه', 'بينة', 'بينه', 'بينات', 'حافظة', 'حافظه', 'مرافعة', 'مرافعه', 'طعن',
+  'اعتراض', 'كفالة', 'كفاله', 'رهن', 'تسوية', 'تسويه', 'مخالصة', 'مخالصه', 'أتعاب', 'اتعاب',
+  'مصاريف', 'رسوم', 'هوية', 'هويه', 'جواز', 'سفر', 'سجل', 'ضريبة', 'ضريبه', 'بيان', 'كشف', 'حساب',
+  'بنكي', 'شخصية', 'شخصيه', 'محضر', 'ضبط', 'شكوى', 'شكوي', 'قضية', 'قضيه', 'رقم', 'تاريخ',
+  'الجزء', 'جزء', 'صفحة', 'صفحه', 'ملحق', 'مستندات', 'أوراق', 'اوراق', 'كتاب', 'مراسلة', 'مراسله',
+  'دليل', 'أدلة', 'ادله', 'شركة', 'شركه', 'مؤسسة', 'مؤسسه',
+]);
+
+const SAFE_ENGLISH_FILENAME_TERMS = new Set([
+  'contract', 'document', 'doc', 'docs', 'file', 'attachment', 'memo', 'memorandum', 'brief',
+  'case', 'claim', 'court', 'judgment', 'judgement', 'ruling', 'hearing', 'poa', 'power',
+  'attorney', 'invoice', 'receipt', 'notice', 'warning', 'report', 'summary', 'draft',
+  'witness', 'note', 'notes', 'scan', 'scanned', 'copy', 'page', 'pages', 'part', 'final',
+  'new', 'old', 'updated', 'revised', 'signed', 'unsigned', 'official', 'original', 'id',
+  'national', 'passport', 'commercial', 'registration', 'registry', 'tax', 'bank', 'statement',
+  'lease', 'rent', 'rental', 'sale', 'purchase', 'supply', 'employment', 'labor', 'agreement',
+  'deed', 'evidence', 'exhibit', 'annex', 'appendix', 'letter', 'email', 'legal', 'law',
+  'civil', 'criminal', 'admin', 'administrative', 'execution', 'appeal', 'cassation', 'office',
+  'client', 'opponent', 'plaintiff', 'defendant', 'jordan', 'amman', 'fake', 'test', 'sample',
+  'data', 'info', 'information', 'text', 'image', 'photo', 'picture', 'disguised', 'malicious',
+  'pdf', 'txt', 'png', 'jpg', 'jpeg', 'webp', 'ver', 'version', 'rev', 'backup', 'export',
+]);
+
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -885,6 +920,114 @@ export function hasResidualPii(text: string, knownParties: ServerKnownParties): 
   return !assessRedactionSafety(text, knownParties).safe;
 }
 
+const KNOWN_ATTACHMENT_EXT_REGEX = /(\.(?:txt|pdf|png|jpe?g|webp))$/i;
+
+function splitFilenameExtension(filename: string): { stem: string; ext: string } {
+  const trimmed = filename.trim();
+  const match = KNOWN_ATTACHMENT_EXT_REGEX.exec(trimmed);
+  if (!match) return { stem: trimmed, ext: '' };
+  return {
+    stem: trimmed.slice(0, trimmed.length - match[1].length),
+    ext: match[1].toLowerCase(),
+  };
+}
+
+/**
+ * Redacts PII inside an attachment filename while normalizing common filename word
+ * separators (`_`, `-`, `.`) so registered/natural names and grouped IDs in filenames
+ * are detected accurately.
+ */
+export function redactAttachmentFilename(
+  rawName: string,
+  knownParties: ServerKnownParties
+): ServerRedactionResult {
+  const { stem, ext } = splitFilenameExtension(rawName);
+  const normalizedStem = stem.replace(/[_\-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const res = redactPiiServerSide(normalizedStem, knownParties);
+  const finalStem = res.redactedText.trim() || 'attachment';
+  return {
+    redactedText: `${finalStem}${ext}`,
+    redactionCount: res.redactionCount,
+    categories: res.categories,
+  };
+}
+
+/**
+ * SEC-03-A: Strictly verifies that a post-redaction attachment filename is free of
+ * residual PII and unregistered Arabic or English personal names.
+ *
+ * Applies both `assessRedactionSafety` (after normalizing `_`/`-`/`.` separators) AND
+ * filename-specific detection for unprefixed unregistered Arabic/Latin personal names.
+ */
+export function assessAttachmentFilenameSafety(
+  safeName: string,
+  knownParties: ServerKnownParties
+): RedactionSafetyAssessment {
+  if (!safeName || !safeName.trim()) return { safe: true, reasons: [] };
+
+  const { stem } = splitFilenameExtension(safeName);
+  const normalizedStem = stem.replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!normalizedStem) return { safe: true, reasons: [] };
+
+  const baseAssessment = assessRedactionSafety(normalizedStem, knownParties);
+  const reasons = [...baseAssessment.reasons];
+
+  // Strip already-redacted placeholders `[...]` before inspecting remaining filename tokens
+  const withoutPlaceholders = normalizedStem.replace(/\[[^\]]{2,40}\]/g, ' | ');
+
+  // Check for 2+ consecutive Arabic words that are NOT safe legal-document terms or stop words
+  // (e.g. "فادي ناصر الزعبي" or "خالد السالم" in a filename without a role prefix)
+  const segments = withoutPlaceholders.split('|');
+  for (const segment of segments) {
+    const tokens = segment.trim().split(/\s+/).filter(Boolean);
+    let consecutiveUnknownArabic = 0;
+    let consecutiveUnknownLatin = 0;
+
+    for (const token of tokens) {
+      if (/^[\u0621-\u064A\u064B-\u065F\u0670\u0640]+$/.test(token)) {
+        consecutiveUnknownLatin = 0;
+        const stripped = token.replace(/[\u064B-\u065F\u0670\u0640]/g, '');
+        const norm = normalizeArabicToken(stripped);
+        const isSafeArabicTerm =
+          SAFE_ARABIC_FILENAME_TERMS.has(stripped) ||
+          SAFE_ARABIC_FILENAME_TERMS.has(norm) ||
+          isArabicNameStopWord(stripped);
+        if (isSafeArabicTerm) {
+          consecutiveUnknownArabic = 0;
+        } else {
+          consecutiveUnknownArabic += 1;
+          if (consecutiveUnknownArabic >= 2) {
+            reasons.push('uncertain_filename_arabic_name');
+            break;
+          }
+        }
+      } else if (/^[A-Za-z]{2,}$/.test(token)) {
+        consecutiveUnknownArabic = 0;
+        const lower = token.toLowerCase();
+        const isSafeLatinTerm =
+          SAFE_ENGLISH_FILENAME_TERMS.has(lower) || ENGLISH_SAFE_PROPER_PHRASES.has(lower);
+        if (isSafeLatinTerm) {
+          consecutiveUnknownLatin = 0;
+        } else {
+          consecutiveUnknownLatin += 1;
+          if (consecutiveUnknownLatin >= 2) {
+            reasons.push('uncertain_filename_latin_name');
+            break;
+          }
+        }
+      } else {
+        consecutiveUnknownArabic = 0;
+        consecutiveUnknownLatin = 0;
+      }
+    }
+  }
+
+  return {
+    safe: reasons.length === 0,
+    reasons: Array.from(new Set(reasons)),
+  };
+}
+
 function detectBinaryMagic(buf: Buffer): 'pdf' | 'png' | 'jpeg' | 'webp' | 'binary_unknown' | 'text' {
   if (buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-') return 'pdf';
   if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'png';
@@ -975,12 +1118,7 @@ export function inspectAndSanitizeAttachments(
     const buf = Buffer.from(rawData, 'base64');
     const detected = detectBinaryMagic(buf);
 
-    const nameRedaction = options.enforceRedaction
-      ? redactPiiServerSide(rawName, options.knownParties)
-      : { redactedText: rawName, redactionCount: 0, categories: [] };
-    const safeName = nameRedaction.redactedText || 'attachment';
-    totalAttachmentRedactions += nameRedaction.redactionCount;
-
+    // Validate magic bytes against declared MIME BEFORE content/filename redaction
     if (rawMime === 'text/plain') {
       if (detected !== 'text') {
         return {
@@ -991,6 +1129,47 @@ export function inspectAndSanitizeAttachments(
             'تم رفض المرفق لأن محتواه الفعلي ثنائي (مثل PDF أو صورة) ولا يطابق ملفاً نصياً عادياً (text/plain).',
         };
       }
+    } else {
+      const expectedMagic =
+        rawMime === 'application/pdf'
+          ? 'pdf'
+          : rawMime === 'image/png'
+            ? 'png'
+            : rawMime === 'image/jpeg'
+              ? 'jpeg'
+              : 'webp';
+
+      if (detected !== expectedMagic) {
+        return {
+          ok: false,
+          status: 400,
+          reasonCode: 'MIME_SPOOFING_OR_BINARY_TEXT',
+          error: 'محتوى المرفق الثنائي لا يطابق نوع الملف المعلن (PDF أو صورة).',
+        };
+      }
+    }
+
+    // SEC-03-A: Redact AND verify filename safety for ALL attachment types (TXT, PDF, images)
+    const nameRedaction = options.enforceRedaction
+      ? redactAttachmentFilename(rawName, options.knownParties)
+      : { redactedText: rawName, redactionCount: 0, categories: [] };
+    const safeName = nameRedaction.redactedText || 'attachment';
+    totalAttachmentRedactions += nameRedaction.redactionCount;
+
+    if (options.enforceRedaction) {
+      const nameSafety = assessAttachmentFilenameSafety(safeName, options.knownParties);
+      if (!nameSafety.safe) {
+        return {
+          ok: false,
+          status: 422,
+          reasonCode: 'PII_VERIFICATION_UNCERTAIN',
+          error:
+            'تعذّر التحقق بدرجة موثوقة من خلوّ اسم المرفق من الأسماء أو البيانات الشخصية. يُرجى إعادة تسمية الملف باسم عام (مثل: عقد_إيجار.txt أو مستند_1.pdf) دون أسماء شخصية قبل إعادة الإرسال.',
+        };
+      }
+    }
+
+    if (rawMime === 'text/plain') {
       const decodedText = buf.toString('utf-8').slice(0, MAX_TEXT_ATTACHMENT_CHARS);
       if (options.enforceRedaction) {
         const redacted = redactPiiServerSide(decodedText, options.knownParties);
@@ -1026,24 +1205,6 @@ export function inspectAndSanitizeAttachments(
         });
       }
       continue;
-    }
-
-    const expectedMagic =
-      rawMime === 'application/pdf'
-        ? 'pdf'
-        : rawMime === 'image/png'
-          ? 'png'
-          : rawMime === 'image/jpeg'
-            ? 'jpeg'
-            : 'webp';
-
-    if (detected !== expectedMagic) {
-      return {
-        ok: false,
-        status: 400,
-        reasonCode: 'MIME_SPOOFING_OR_BINARY_TEXT',
-        error: 'محتوى المرفق الثنائي لا يطابق نوع الملف المعلن (PDF أو صورة).',
-      };
     }
 
     if (options.enforceRedaction) {

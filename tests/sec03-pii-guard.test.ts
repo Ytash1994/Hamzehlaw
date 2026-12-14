@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  assessAttachmentFilenameSafety,
   assessRedactionSafety,
   hasResidualPii,
   inspectAndSanitizeAttachments,
@@ -290,6 +291,50 @@ describe('SEC-03: Attachment Inspection & Blocking Guard', () => {
     if (!res.ok) {
       assert.equal(res.status, 422);
       assert.equal(res.reasonCode, 'PII_VERIFICATION_UNCERTAIN');
+    }
+  });
+
+  it('SEC-03-A: BLOCKS TXT, PDF, and image attachments whose filenames contain unregistered Arabic or English names (HTTP 422 PII_VERIFICATION_UNCERTAIN)', () => {
+    const safeTxtBase64 = Buffer.from('ملخص عقد توريد تجاري عام بدون أسماء.', 'utf-8').toString('base64');
+
+    const unsafeFilenameCases: Array<{ name: string; mimeType: string; dataBase64: string }> = [
+      // Unregistered Arabic names in TXT, PDF, PNG
+      { name: 'ملف_فادي_ناصر_الزعبي.txt', mimeType: 'text/plain', dataBase64: safeTxtBase64 },
+      { name: 'عقد_عبد_الله_السالم.pdf', mimeType: 'application/pdf', dataBase64: samplePdfBase64 },
+      { name: 'صورة_سليم_الخطيب.png', mimeType: 'image/png', dataBase64: samplePngBase64 },
+      { name: 'شهادة_محمد_بن_علي.jpeg', mimeType: 'image/jpeg', dataBase64: sampleJpegBase64 },
+      // Unregistered English names (TitleCase AND lowercase) in TXT, PDF, PNG
+      { name: 'John_Smith_contract.txt', mimeType: 'text/plain', dataBase64: safeTxtBase64 },
+      { name: 'john_smith_agreement.txt', mimeType: 'text/plain', dataBase64: safeTxtBase64 },
+      { name: 'Sarah-Connor-claim.pdf', mimeType: 'application/pdf', dataBase64: samplePdfBase64 },
+      { name: 'David_Brown_id.png', mimeType: 'image/png', dataBase64: samplePngBase64 },
+    ];
+
+    for (const testCase of unsafeFilenameCases) {
+      const res = inspectAndSanitizeAttachments([testCase], {
+        enforceRedaction: true,
+        knownParties: { clients: [], opponents: [] },
+      });
+      assert.equal(res.ok, false, `Expected filename "${testCase.name}" to be rejected`);
+      if (!res.ok) {
+        assert.equal(res.status, 422, `Expected HTTP 422 for "${testCase.name}"`);
+        assert.equal(
+          res.reasonCode,
+          'PII_VERIFICATION_UNCERTAIN',
+          `Expected PII_VERIFICATION_UNCERTAIN for "${testCase.name}", got ${res.reasonCode}`
+        );
+      }
+    }
+
+    // Safe generic legal filenames MUST still pass assessAttachmentFilenameSafety
+    for (const safeName of [
+      'عقد_إيجار_تجاري.txt',
+      'لائحة_دعوى_2026.txt',
+      'legal_contract_2026.txt',
+      'مذكرة_[موكل-1]_[هوية-موكل-2].txt',
+    ]) {
+      const check = assessAttachmentFilenameSafety(safeName, SAMPLE_PARTIES);
+      assert.equal(check.safe, true, `Expected safe filename "${safeName}" to pass, got: ${check.reasons.join(',')}`);
     }
   });
 
