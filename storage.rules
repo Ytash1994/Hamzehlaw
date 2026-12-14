@@ -1,0 +1,30 @@
+rules_version = '2';
+
+// Firebase Storage Security Rules (Default Deny)
+// ملاحظة: هذه القواعد جاهزة للتفعيل فقط في حال موافقة المالك مستقبلاً على ترقية خطة Firebase Blaze وتفعيل Cloud Storage.
+service firebase.storage {
+  match /b/{bucket}/o {
+    // 1. Default Deny لجميع المسارات
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isVerifiedMember() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isAllowedLegalFile() {
+      return request.resource.size <= 15 * 1024 * 1024 && (
+        request.resource.contentType == 'application/pdf' ||
+        request.resource.contentType == 'image/jpeg' ||
+        request.resource.contentType == 'image/png' ||
+        request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      );
+    }
+
+    match /offices/primary/cases/{caseId}/documents/{docFile} {
+      allow read: if isVerifiedMember();
+      allow write: if isVerifiedMember() && isAllowedLegalFile();
+    }
+  }
+}

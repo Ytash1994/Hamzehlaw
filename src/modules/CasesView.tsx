@@ -1,0 +1,1347 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Plus,
+  Search,
+  ArrowRight,
+  Calendar,
+  Scale,
+  FileText,
+  Gavel,
+  MessageSquare,
+  Banknote,
+  Clock,
+  Sparkles,
+  Edit2,
+  Trash2,
+} from 'lucide-react';
+import type {
+  CaseStatus,
+  CaseType,
+  ClientRoleInCase,
+  ConfidentialityLevel,
+  CourtLevel,
+  DocumentCategory,
+  FinancialEntryType,
+  HearingStatus,
+  LegalCase,
+  NoteVisibility,
+  OfficeDataBundle,
+  PaymentMethod,
+  ProcedureType,
+  RulingOutcome,
+  RulingType,
+  UserProfile,
+} from '../types/legal';
+import {
+  CASE_STATUS_LABELS,
+  CASE_TYPE_LABELS,
+  CLIENT_ROLE_LABELS,
+  CONFIDENTIALITY_LABELS,
+  COURT_LEVEL_LABELS,
+  DOCUMENT_CATEGORY_LABELS,
+  FINANCIAL_TYPE_LABELS,
+  formatJod,
+  formatTimestamp,
+  HEARING_STATUS_LABELS,
+  JORDAN_COURTS,
+  normalizeArabic,
+  NOTE_VISIBILITY_LABELS,
+  PAYMENT_METHOD_LABELS,
+  PROCEDURE_STATUS_LABELS,
+  PROCEDURE_TYPE_LABELS,
+  RULING_OUTCOME_LABELS,
+  RULING_TYPE_LABELS,
+  todayIso,
+} from '../lib/jordanCatalog';
+import {
+  addTimelineEvent,
+  cleanText,
+  makeSafeId,
+  saveEntity,
+  softDeleteEntity,
+} from '../lib/firestoreService';
+import { canAddCourtExpense, canCreateCase, canManageFinances, canSoftDelete } from '../lib/permissions';
+import {
+  ConfirmActionModal,
+  EmptyState,
+  inputClass,
+  labelClass,
+  Modal,
+  StatusLabel,
+} from '../components/UiPrimitives';
+
+interface CasesViewProps {
+  user: UserProfile;
+  data: OfficeDataBundle;
+  selectedCaseId: string | null;
+  onSelectCase: (id: string | null) => void;
+  onRefresh: () => Promise<void>;
+  onOpenAiForCase: (caseId: string) => void;
+}
+
+type CaseTab =
+  | 'overview'
+  | 'hearings'
+  | 'procedures'
+  | 'documents'
+  | 'judgments'
+  | 'notes'
+  | 'finances'
+  | 'timeline';
+
+export const CasesView: React.FC<CasesViewProps> = ({
+  user,
+  data,
+  selectedCaseId,
+  onSelectCase,
+  onRefresh,
+  onOpenAiForCase,
+}) => {
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [typeFilter, setTypeFilter] = useState<string>('all');
+  const [activeTab, setActiveTab] = useState<CaseTab>('overview');
+
+  // Case Create / Edit Modal
+  const [caseModalOpen, setCaseModalOpen] = useState(false);
+  const [editingCase, setEditingCase] = useState<LegalCase | null>(null);
+  const [caseNumber, setCaseNumber] = useState('');
+  const [title, setTitle] = useState('');
+  const [caseType, setCaseType] = useState<CaseType>('civil');
+  const [courtLevel, setCourtLevel] = useState<CourtLevel>('first_instance');
+  const [courtName, setCourtName] = useState(JORDAN_COURTS[2]);
+  const [chamberName, setChamberName] = useState('');
+  const [clientId, setClientId] = useState('');
+  const [clientRole, setClientRole] = useState<ClientRoleInCase>('plaintiff');
+  const [opponentId, setOpponentId] = useState('');
+  const [assignedLawyerId, setAssignedLawyerId] = useState(user.uid);
+  const [poaId, setPoaId] = useState('');
+  const [registrationDate, setRegistrationDate] = useState(todayIso());
+  const [status, setStatus] = useState<CaseStatus>('active');
+  const [confidentialityLevel, setConfidentialityLevel] = useState<ConfidentialityLevel>('normal');
+  const [claimAmountJod, setClaimAmountJod] = useState('');
+  const [agreedFeesJod, setAgreedFeesJod] = useState('');
+  const [factsSummary, setFactsSummary] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<LegalCase | null>(null);
+
+  // Sub-item modals inside Case Detail
+  const [hearingModalOpen, setHearingModalOpen] = useState(false);
+  const [hDate, setHDate] = useState(todayIso());
+  const [hTime, setHTime] = useState('09:30');
+  const [hHall, setHHall] = useState('');
+  const [hPurpose, setHPurpose] = useState('');
+  const [hStatus, setHStatus] = useState<HearingStatus>('scheduled');
+  const [hMinutes, setHMinutes] = useState('');
+
+  const [procModalOpen, setProcModalOpen] = useState(false);
+  const [pType, setPType] = useState<ProcedureType>('memorandum');
+  const [pTitle, setPTitle] = useState('');
+  const [pDesc, setPDesc] = useState('');
+  const [pDue, setPDue] = useState(todayIso());
+  const [pStatutory, setPStatutory] = useState(false);
+
+  const [docModalOpen, setDocModalOpen] = useState(false);
+  const [dTitle, setDTitle] = useState('');
+  const [dCategory, setDCategory] = useState<DocumentCategory>('pleading');
+  const [dStorageRef, setDStorageRef] = useState('');
+  const [dSummary, setDSummary] = useState('');
+
+  const [judgModalOpen, setJudgModalOpen] = useState(false);
+  const [jNum, setJNum] = useState('');
+  const [jDate, setJDate] = useState(todayIso());
+  const [jType, setJType] = useState<RulingType>('contested');
+  const [jOutcome, setJOutcome] = useState<RulingOutcome>('favorable');
+  const [jSummary, setJSummary] = useState('');
+  const [jAppealable, setJAppealable] = useState(true);
+  const [jDeadline, setJDeadline] = useState('');
+
+  const [noteText, setNoteText] = useState('');
+  const [noteVisibility, setNoteVisibility] = useState<NoteVisibility>('lawyers_only');
+
+  const [finModalOpen, setFinModalOpen] = useState(false);
+  const [fType, setFType] = useState<FinancialEntryType>('fee_payment');
+  const [fAmount, setFAmount] = useState('');
+  const [fMethod, setFMethod] = useState<PaymentMethod>('cash');
+  const [fReceipt, setFReceipt] = useState('');
+  const [fDesc, setFDesc] = useState('');
+
+  const activeClients = useMemo(() => data.clients.filter((c) => !c.isDeleted), [data.clients]);
+  const activeOpponents = useMemo(() => data.opponents.filter((o) => !o.isDeleted), [data.opponents]);
+  const lawyers = useMemo(
+    () => data.users.filter((u) => u.isActive && ['owner', 'senior_lawyer', 'associate_lawyer'].includes(u.role)),
+    [data.users]
+  );
+
+  const filteredCases = useMemo(
+    () =>
+      data.cases
+        .filter((c) => !c.isDeleted)
+        .filter((c) => (statusFilter === 'all' ? true : c.status === statusFilter))
+        .filter((c) => (typeFilter === 'all' ? true : c.caseType === typeFilter))
+        .filter((c) => {
+          if (!search.trim()) return true;
+          const q = normalizeArabic(search);
+          return (
+            normalizeArabic(c.title).includes(q) ||
+            normalizeArabic(c.clientNameSnapshot).includes(q) ||
+            normalizeArabic(c.courtName).includes(q) ||
+            c.caseNumber.toLowerCase().includes(search.trim().toLowerCase()) ||
+            c.internalFileNumber.toLowerCase().includes(search.trim().toLowerCase())
+          );
+        }),
+    [data.cases, search, statusFilter, typeFilter]
+  );
+
+  const currentCase = useMemo(
+    () => data.cases.find((c) => c.id === selectedCaseId && !c.isDeleted) ?? null,
+    [data.cases, selectedCaseId]
+  );
+
+  const caseRelated = useMemo(() => {
+    if (!currentCase) return null;
+    const hearings = data.hearings
+      .filter((h) => !h.isDeleted && h.caseId === currentCase.id)
+      .sort((a, b) => b.hearingDate.localeCompare(a.hearingDate));
+    const procedures = data.procedures
+      .filter((p) => !p.isDeleted && p.caseId === currentCase.id)
+      .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    const documents = data.documents.filter((d) => !d.isDeleted && d.caseId === currentCase.id);
+    const judgments = data.judgments.filter((j) => !j.isDeleted && j.caseId === currentCase.id);
+    const notes = data.caseNotes.filter((n) => !n.isDeleted && n.caseId === currentCase.id);
+    const finances = data.financialEntries.filter((f) => !f.isDeleted && f.caseId === currentCase.id);
+    const timeline = data.timeline.filter((t) => t.caseId === currentCase.id);
+    const linkedPoa = currentCase.poaId ? data.poas.find((p) => p.id === currentCase.poaId) : null;
+
+    const agreed = finances.filter((f) => f.entryType === 'fee_agreement').reduce((s, f) => s + f.amountJod, 0) || (currentCase.agreedFeesJod ?? 0);
+    const paid = finances.filter((f) => f.entryType === 'fee_payment').reduce((s, f) => s + f.amountJod, 0);
+    const expenses = finances.filter((f) => f.entryType === 'court_expense').reduce((s, f) => s + f.amountJod, 0);
+
+    return { hearings, procedures, documents, judgments, notes, finances, timeline, linkedPoa, agreed, paid, expenses };
+  }, [currentCase, data]);
+
+  const openNewCase = () => {
+    setEditingCase(null);
+    setCaseNumber('');
+    setTitle('');
+    setCaseType('civil');
+    setCourtLevel('first_instance');
+    setCourtName(JORDAN_COURTS[2]);
+    setChamberName('');
+    setClientId(activeClients[0]?.id ?? '');
+    setClientRole('plaintiff');
+    setOpponentId('');
+    setAssignedLawyerId(lawyers[0]?.uid ?? user.uid);
+    setPoaId('');
+    setRegistrationDate(todayIso());
+    setStatus('active');
+    setConfidentialityLevel('normal');
+    setClaimAmountJod('');
+    setAgreedFeesJod('');
+    setFactsSummary('');
+    setCaseModalOpen(true);
+  };
+
+  const openEditCase = (c: LegalCase) => {
+    setEditingCase(c);
+    setCaseNumber(c.caseNumber);
+    setTitle(c.title);
+    setCaseType(c.caseType);
+    setCourtLevel(c.courtLevel);
+    setCourtName(c.courtName);
+    setChamberName(c.chamberName ?? '');
+    setClientId(c.clientId);
+    setClientRole(c.clientRole);
+    setOpponentId(c.opponentIds?.[0] ?? '');
+    setAssignedLawyerId(c.assignedLawyerId);
+    setPoaId(c.poaId ?? '');
+    setRegistrationDate(c.registrationDate);
+    setStatus(c.status);
+    setConfidentialityLevel(c.confidentialityLevel);
+    setClaimAmountJod(c.claimAmountJod != null ? String(c.claimAmountJod) : '');
+    setAgreedFeesJod(c.agreedFeesJod != null ? String(c.agreedFeesJod) : '');
+    setFactsSummary(c.factsSummary ?? '');
+    setCaseModalOpen(true);
+  };
+
+  const handleSaveCase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const client = activeClients.find((c) => c.id === clientId);
+    if (!caseNumber.trim() || !title.trim() || !client) return;
+    setSaving(true);
+    try {
+      const isNew = !editingCase;
+      const id = editingCase?.id ?? makeSafeId('case');
+      const internalFileNumber =
+        editingCase?.internalFileNumber ??
+        `HS-${new Date().getFullYear()}-${String(data.cases.length + 1).padStart(4, '0')}`;
+      const assigned = lawyers.find((l) => l.uid === assignedLawyerId) ?? user;
+      const opponent = activeOpponents.find((o) => o.id === opponentId);
+
+      await saveEntity(
+        user,
+        'cases',
+        id,
+        {
+          caseNumber: cleanText(caseNumber, 60),
+          internalFileNumber,
+          title: cleanText(title, 200),
+          caseType,
+          courtLevel,
+          courtName: cleanText(courtName, 160),
+          chamberName: cleanText(chamberName, 120),
+          clientId: client.id,
+          clientNameSnapshot: cleanText(client.fullName, 160),
+          clientRole,
+          opponentIds: opponent ? [opponent.id] : [],
+          opponentNamesSnapshot: opponent ? [cleanText(opponent.fullName, 160)] : [],
+          assignedLawyerId: assigned.uid,
+          assignedLawyerName: cleanText(assigned.fullName, 120),
+          collaboratorUserIds: [],
+          poaId: poaId || undefined,
+          registrationDate,
+          status,
+          confidentialityLevel: user.role === 'owner' ? confidentialityLevel : confidentialityLevel === 'owner_only' ? 'restricted' : confidentialityLevel,
+          claimAmountJod: claimAmountJod ? Number(claimAmountJod) : 0,
+          agreedFeesJod: agreedFeesJod ? Number(agreedFeesJod) : 0,
+          factsSummary: cleanText(factsSummary, 4000),
+          isDeleted: editingCase?.isDeleted ?? false,
+          createdBy: editingCase?.createdBy ?? user.uid,
+        },
+        isNew,
+        isNew ? `فتح ملف قضية جديد رقم ${caseNumber}: ${title}` : `تحديث ملف القضية رقم ${caseNumber}`
+      );
+
+      await addTimelineEvent(
+        user,
+        id,
+        assigned.uid,
+        isNew ? 'case_created' : 'status_changed',
+        isNew
+          ? `فتح ملف القضية (${caseNumber}) أمام ${courtName} للموكل ${client.fullName}`
+          : `تحديث بيانات القضية — الحالة الحالية: ${CASE_STATUS_LABELS[status]}`,
+        id
+      );
+
+      setCaseModalOpen(false);
+      await onRefresh();
+      if (isNew) {
+        onSelectCase(id);
+        setActiveTab('overview');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Case Detail Sub-handlers
+  const handleAddHearing = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentCase || !hPurpose.trim()) return;
+    setSaving(true);
+    try {
+      const id = makeSafeId('hrg');
+      await saveEntity(
+        user,
+        'hearings',
+        id,
+        {
+          caseId: currentCase.id,
+          caseNumberSnapshot: currentCase.caseNumber,
+          caseTitleSnapshot: currentCase.title,
+          clientNameSnapshot: currentCase.clientNameSnapshot,
+          courtNameSnapshot: currentCase.courtName,
+          assignedLawyerId: currentCase.assignedLawyerId,
+          hearingDate: hDate,
+          hearingTime: hTime,
+          hallOrJudge: cleanText(hHall, 120),
+          purpose: cleanText(hPurpose, 300),
+          status: hStatus,
+          minutesSummary: cleanText(hMinutes, 4000),
+          isDeleted: false,
+          createdBy: user.uid,
+        },
+        true,
+        `إضافة جلسة بتاريخ ${hDate} للقضية ${currentCase.caseNumber}`
+      );
+      await addTimelineEvent(
+        user,
+        currentCase.id,
+        currentCase.assignedLawyerId,
+        'hearing_added',
+        `جدولة جلسة بتاريخ ${hDate} الساعة ${hTime} — الغرض: ${hPurpose}`,
+        id
+      );
+      setHearingModalOpen(false);
+      setHPurpose('');
+      setHMinutes('');
+      await onRefresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddProcedure = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentCase || !pTitle.trim()) return;
+    setSaving(true);
+    try {
+      const id = makeSafeId('prc');
+      await saveEntity(
+        user,
+        'procedures',
+        id,
+        {
+          caseId: currentCase.id,
+          caseNumberSnapshot: currentCase.caseNumber,
+          assignedLawyerId: currentCase.assignedLawyerId,
+          procedureType: pType,
+          title: cleanText(pTitle, 200),
+          description: cleanText(pDesc, 2000),
+          dueDate: pDue,
+          isStatutoryDeadline: pStatutory,
+          status: 'pending',
+          isDeleted: false,
+          createdBy: user.uid,
+        },
+        true,
+        `إضافة إجراء قانوني للقضية ${currentCase.caseNumber}: ${pTitle}`
+      );
+      await addTimelineEvent(
+        user,
+        currentCase.id,
+        currentCase.assignedLawyerId,
+        'procedure_added',
+        `تسجيل إجراء: ${pTitle} (الموعد النهائي: ${pDue})`,
+        id
+      );
+      setProcModalOpen(false);
+      setPTitle('');
+      setPDesc('');
+      await onRefresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddCaseDocument = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentCase || !dTitle.trim()) return;
+    setSaving(true);
+    try {
+      const id = makeSafeId('doc');
+      await saveEntity(
+        user,
+        'documents',
+        id,
+        {
+          caseId: currentCase.id,
+          caseNumberSnapshot: currentCase.caseNumber,
+          clientId: currentCase.clientId,
+          assignedLawyerId: currentCase.assignedLawyerId,
+          title: cleanText(dTitle, 200),
+          category: dCategory,
+          version: 1,
+          confidentialityLevel: 'normal',
+          storageMode: dStorageRef.startsWith('http') ? 'external_link' : 'physical_archive_ref',
+          storagePathOrUrl: cleanText(dStorageRef, 600),
+          extractedTextSummary: cleanText(dSummary, 12000),
+          aiStatus: 'never_sent',
+          isDeleted: false,
+          createdBy: user.uid,
+        },
+        true,
+        `فهرسة مستند في القضية ${currentCase.caseNumber}: ${dTitle}`
+      );
+      await addTimelineEvent(
+        user,
+        currentCase.id,
+        currentCase.assignedLawyerId,
+        'document_added',
+        `إرفاق/فهرسة مستند: ${dTitle} (${DOCUMENT_CATEGORY_LABELS[dCategory]})`,
+        id
+      );
+      setDocModalOpen(false);
+      setDTitle('');
+      setDStorageRef('');
+      setDSummary('');
+      await onRefresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddJudgment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentCase || !jNum.trim() || !jSummary.trim()) return;
+    setSaving(true);
+    try {
+      const id = makeSafeId('jdg');
+      await saveEntity(
+        user,
+        'judgments',
+        id,
+        {
+          caseId: currentCase.id,
+          assignedLawyerId: currentCase.assignedLawyerId,
+          judgmentNumber: cleanText(jNum, 60),
+          issueDate: jDate,
+          courtName: currentCase.courtName,
+          rulingType: jType,
+          outcome: jOutcome,
+          rulingSummary: cleanText(jSummary, 4000),
+          isAppealable: jAppealable,
+          appealDeadline: cleanText(jDeadline, 32),
+          isDeleted: false,
+          createdBy: user.uid,
+        },
+        true,
+        `تسجيل حكم رقم ${jNum} في القضية ${currentCase.caseNumber}`
+      );
+      await addTimelineEvent(
+        user,
+        currentCase.id,
+        currentCase.assignedLawyerId,
+        'judgment_issued',
+        `صدور حكم رقم ${jNum} (${RULING_OUTCOME_LABELS[jOutcome]})`,
+        id
+      );
+      setJudgModalOpen(false);
+      setJNum('');
+      setJSummary('');
+      setJDeadline('');
+      await onRefresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentCase || !noteText.trim()) return;
+    setSaving(true);
+    try {
+      const id = makeSafeId('note');
+      const allowedVis: NoteVisibility =
+        user.role === 'secretary' ? 'case_team' : user.role === 'owner' ? noteVisibility : noteVisibility === 'owner_only' ? 'lawyers_only' : noteVisibility;
+      await saveEntity(
+        user,
+        'case_notes',
+        id,
+        {
+          caseId: currentCase.id,
+          assignedLawyerId: currentCase.assignedLawyerId,
+          content: cleanText(noteText, 4000),
+          visibility: allowedVis,
+          isPinned: false,
+          isDeleted: false,
+          createdBy: user.uid,
+          createdByName: user.fullName,
+        },
+        true,
+        `إضافة ملاحظة على القضية ${currentCase.caseNumber}`
+      );
+      await addTimelineEvent(
+        user,
+        currentCase.id,
+        currentCase.assignedLawyerId,
+        'note_added',
+        `إضافة ملاحظة جديدة (${NOTE_VISIBILITY_LABELS[allowedVis]})`,
+        id
+      );
+      setNoteText('');
+      await onRefresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddCaseFinance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentCase || !fAmount || !fDesc.trim()) return;
+    setSaving(true);
+    try {
+      const id = makeSafeId('fin');
+      const finalType: FinancialEntryType = user.role === 'secretary' ? 'court_expense' : fType;
+      await saveEntity(
+        user,
+        'financial_entries',
+        id,
+        {
+          entryType: finalType,
+          caseId: currentCase.id,
+          caseNumberSnapshot: currentCase.caseNumber,
+          clientId: currentCase.clientId,
+          clientNameSnapshot: currentCase.clientNameSnapshot,
+          amountJod: Number(fAmount),
+          entryDate: todayIso(),
+          paymentMethod: fMethod,
+          receiptNumber: cleanText(fReceipt, 60),
+          description: cleanText(fDesc, 500),
+          isReimbursableByClient: finalType === 'court_expense',
+          isDeleted: false,
+          createdBy: user.uid,
+        },
+        true,
+        `قيد مالي (${FINANCIAL_TYPE_LABELS[finalType]}) بمبلغ ${formatJod(Number(fAmount))} للقضية ${currentCase.caseNumber}`
+      );
+      await addTimelineEvent(
+        user,
+        currentCase.id,
+        currentCase.assignedLawyerId,
+        'financial_entry',
+        `تسجيل ${FINANCIAL_TYPE_LABELS[finalType]} بمبلغ ${formatJod(Number(fAmount))}`,
+        id
+      );
+      setFinModalOpen(false);
+      setFAmount('');
+      setFReceipt('');
+      setFDesc('');
+      await onRefresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // -------------------------------------------------------------------------
+  // Case File Detail View (8 Interconnected Tabs)
+  // -------------------------------------------------------------------------
+  if (currentCase && caseRelated) {
+    const tabs: Array<{ id: CaseTab; label: string; icon: React.ComponentType<{ className?: string }>; count?: number }> = [
+      { id: 'overview', label: 'نظرة عامة', icon: Scale },
+      { id: 'hearings', label: 'الجلسات', icon: Calendar, count: caseRelated.hearings.length },
+      { id: 'procedures', label: 'الإجراءات', icon: Scale, count: caseRelated.procedures.length },
+      { id: 'documents', label: 'المستندات', icon: FileText, count: caseRelated.documents.length },
+      { id: 'judgments', label: 'الأحكام', icon: Gavel, count: caseRelated.judgments.length },
+      { id: 'notes', label: 'الملاحظات', icon: MessageSquare, count: caseRelated.notes.length },
+      ...(user.role !== 'associate_lawyer'
+        ? [{ id: 'finances' as CaseTab, label: 'الأتعاب والمصاريف', icon: Banknote, count: caseRelated.finances.length }]
+        : []),
+      { id: 'timeline', label: 'السجل الزمني', icon: Clock, count: caseRelated.timeline.length },
+    ];
+
+    return (
+      <div className="space-y-5">
+        {/* Back & Header */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+            <div className="space-y-1.5">
+              <button
+                onClick={() => onSelectCase(null)}
+                className="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+              >
+                <ArrowRight className="w-3.5 h-3.5" />
+                العودة إلى قائمة القضايا
+              </button>
+              <h1 className="text-lg font-bold text-slate-900 dark:text-white">{currentCase.title}</h1>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                <span>رقم الدعوى: <strong className="font-mono text-slate-800 dark:text-slate-200">{currentCase.caseNumber}</strong></span>
+                <span>·</span>
+                <span>ملف المكتب: <strong className="font-mono">{currentCase.internalFileNumber}</strong></span>
+                <span>·</span>
+                <span>{currentCase.courtName}{currentCase.chamberName ? ` — ${currentCase.chamberName}` : ''}</span>
+                <span>·</span>
+                <StatusLabel tone="info" text={CASE_STATUS_LABELS[currentCase.status]} />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {user.role !== 'accountant' && (
+                <button
+                  onClick={() => onOpenAiForCase(currentCase.id)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  تحليل بالمساعد الذكي
+                </button>
+              )}
+              {['owner', 'senior_lawyer'].includes(user.role) && (
+                <button
+                  onClick={() => openEditCase(currentCase)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <Edit2 className="w-3.5 h-3.5" />
+                  تعديل الملف
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Tabs */}
+          <div className="flex items-center gap-1 overflow-x-auto pt-2 border-t border-slate-100 dark:border-slate-800">
+            {tabs.map((t) => {
+              const Icon = t.icon;
+              const active = activeTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => setActiveTab(t.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#1E3A5F] text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{t.label}</span>
+                  {t.count !== undefined && (
+                    <span className={`font-mono text-[11px] ${active ? 'text-amber-200' : 'text-slate-400'}`}>
+                      ({t.count})
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Tab 1: Overview */}
+        {activeTab === 'overview' && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">بيانات القضية الأساسية</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div><span className="text-slate-500">الموكل:</span> <strong className="text-slate-900 dark:text-white">{currentCase.clientNameSnapshot} ({CLIENT_ROLE_LABELS[currentCase.clientRole]})</strong></div>
+                <div><span className="text-slate-500">الخصوم:</span> <strong className="text-slate-900 dark:text-white">{currentCase.opponentNamesSnapshot?.join('، ') || 'غير محدد'}</strong></div>
+                <div><span className="text-slate-500">نوع القضية:</span> <strong>{CASE_TYPE_LABELS[currentCase.caseType]}</strong></div>
+                <div><span className="text-slate-500">درجة المحكمة:</span> <strong>{COURT_LEVEL_LABELS[currentCase.courtLevel]}</strong></div>
+                <div><span className="text-slate-500">المحامي المسؤول:</span> <strong>{currentCase.assignedLawyerName}</strong></div>
+                <div><span className="text-slate-500">تاريخ التسجيل:</span> <strong className="font-mono">{currentCase.registrationDate}</strong></div>
+                <div><span className="text-slate-500">مستوى السرية:</span> <strong>{CONFIDENTIALITY_LABELS[currentCase.confidentialityLevel]}</strong></div>
+                <div><span className="text-slate-500">الوكالة المرتبطة:</span> <strong className="font-mono">{caseRelated.linkedPoa ? `${caseRelated.linkedPoa.poaNumber} (${caseRelated.linkedPoa.notaryOffice})` : 'غير مرتبطة'}</strong></div>
+                <div><span className="text-slate-500">قيمة المطالبة:</span> <strong className="font-mono">{formatJod(currentCase.claimAmountJod)}</strong></div>
+                <div><span className="text-slate-500">الأتعاب المتفق عليها:</span> <strong className="font-mono">{formatJod(caseRelated.agreed)}</strong></div>
+              </div>
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+                <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">ملخص الوقائع والطلبات</div>
+                <p className="text-sm text-slate-700 dark:text-slate-300 whitespace-pre-wrap leading-relaxed">
+                  {currentCase.factsSummary || 'لم يُسجّل ملخص وقائع لهذه القضية بعد.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">ملخص الترابط</h3>
+              <div className="space-y-2.5 text-xs">
+                <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                  <span className="text-slate-500">الجلسات المسجلة</span>
+                  <span className="font-mono font-semibold">{caseRelated.hearings.length}</span>
+                </div>
+                <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                  <span className="text-slate-500">الإجراءات القانونية</span>
+                  <span className="font-mono font-semibold">{caseRelated.procedures.length}</span>
+                </div>
+                <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                  <span className="text-slate-500">المستندات المفهرسة</span>
+                  <span className="font-mono font-semibold">{caseRelated.documents.length}</span>
+                </div>
+                <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                  <span className="text-slate-500">الأحكام الصادرة</span>
+                  <span className="font-mono font-semibold">{caseRelated.judgments.length}</span>
+                </div>
+                {user.role !== 'associate_lawyer' && (
+                  <>
+                    <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                      <span className="text-slate-500">المقبوض من الأتعاب</span>
+                      <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">{formatJod(caseRelated.paid)}</span>
+                    </div>
+                    <div className="flex justify-between py-1.5">
+                      <span className="text-slate-500">المصاريف القضائية</span>
+                      <span className="font-mono font-semibold">{formatJod(caseRelated.expenses)}</span>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Tab 2: Hearings */}
+        {activeTab === 'hearings' && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold">جلسات القضية</h3>
+              {user.role !== 'accountant' && (
+                <button onClick={() => setHearingModalOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
+                  <Plus className="w-3.5 h-3.5" /> إضافة جلسة
+                </button>
+              )}
+            </div>
+            {caseRelated.hearings.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">لا توجد جلسات مسجلة لهذه القضية.</p>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {caseRelated.hearings.map((h) => (
+                  <div key={h.id} className="py-3.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-sm font-semibold">{h.purpose}</div>
+                      <StatusLabel tone={h.status === 'attended' ? 'success' : h.status === 'postponed' ? 'warning' : 'info'} text={HEARING_STATUS_LABELS[h.status]} />
+                    </div>
+                    <div className="text-xs text-slate-500 font-mono">
+                      {h.hearingDate} · {h.hearingTime} {h.hallOrJudge ? `· ${h.hallOrJudge}` : ''}
+                    </div>
+                    {h.minutesSummary && <p className="text-xs text-slate-700 dark:text-slate-300 pt-1">{h.minutesSummary}</p>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab 3: Procedures */}
+        {activeTab === 'procedures' && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold">الإجراءات والمدد القانونية</h3>
+              {user.role !== 'accountant' && (
+                <button onClick={() => setProcModalOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
+                  <Plus className="w-3.5 h-3.5" /> إضافة إجراء
+                </button>
+              )}
+            </div>
+            {caseRelated.procedures.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">لا توجد إجراءات مسجلة لهذه القضية.</p>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {caseRelated.procedures.map((p) => (
+                  <div key={p.id} className="py-3.5 flex items-start justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold">{p.title}</div>
+                      <div className="text-xs text-slate-500 mt-0.5">
+                        {PROCEDURE_TYPE_LABELS[p.procedureType]} · الموعد: <span className="font-mono">{p.dueDate}</span>
+                        {p.isStatutoryDeadline && <span className="text-red-600 font-semibold"> · موعد حتمي</span>}
+                      </div>
+                      {p.description && <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">{p.description}</p>}
+                    </div>
+                    <StatusLabel tone={p.status === 'completed' ? 'success' : p.dueDate < todayIso() ? 'danger' : 'warning'} text={PROCEDURE_STATUS_LABELS[p.status]} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab 4: Documents */}
+        {activeTab === 'documents' && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold">مستندات القضية</h3>
+              {user.role !== 'accountant' && (
+                <button onClick={() => setDocModalOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
+                  <Plus className="w-3.5 h-3.5" /> فهرسة مستند
+                </button>
+              )}
+            </div>
+            {caseRelated.documents.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">لا توجد مستندات مفهرسة لهذه القضية.</p>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {caseRelated.documents.map((d) => (
+                  <div key={d.id} className="py-3.5 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-semibold">{d.title}</span>
+                      <span className="text-xs text-slate-500">{DOCUMENT_CATEGORY_LABELS[d.category]} · v{d.version}</span>
+                    </div>
+                    {d.storagePathOrUrl && <div className="text-xs font-mono text-slate-500 break-all">مرجع التخزين: {d.storagePathOrUrl}</div>}
+                    {d.extractedTextSummary && <p className="text-xs text-slate-600 dark:text-slate-300 pt-1">{d.extractedTextSummary}</p>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab 5: Judgments */}
+        {activeTab === 'judgments' && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold">الأحكام والقرارات القضائية</h3>
+              {['owner', 'senior_lawyer', 'associate_lawyer'].includes(user.role) && (
+                <button onClick={() => setJudgModalOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
+                  <Plus className="w-3.5 h-3.5" /> تسجيل حكم
+                </button>
+              )}
+            </div>
+            {caseRelated.judgments.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">لم تُسجّل أحكام لهذه القضية بعد.</p>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {caseRelated.judgments.map((j) => (
+                  <div key={j.id} className="py-3.5 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-semibold">قرار رقم {j.judgmentNumber} — {RULING_TYPE_LABELS[j.rulingType]}</span>
+                      <StatusLabel tone={j.outcome === 'favorable' ? 'success' : j.outcome === 'unfavorable' ? 'danger' : 'warning'} text={RULING_OUTCOME_LABELS[j.outcome]} />
+                    </div>
+                    <div className="text-xs text-slate-500 font-mono">
+                      تاريخ الصدور: {j.issueDate} {j.isAppealable && j.appealDeadline ? `· آخر موعد للطعن: ${j.appealDeadline}` : ''}
+                    </div>
+                    <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">{j.rulingSummary}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab 6: Notes */}
+        {activeTab === 'notes' && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <h3 className="text-sm font-bold">الملاحظات الداخلية والسرية</h3>
+            {user.role !== 'accountant' && (
+              <form onSubmit={handleAddNote} className="space-y-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+                <textarea
+                  rows={3}
+                  required
+                  maxLength={4000}
+                  value={noteText}
+                  onChange={(e) => setNoteText(e.target.value)}
+                  placeholder="أضف ملاحظة قانونية أو استراتيجية حول ملف القضية..."
+                  className={inputClass}
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <select
+                    value={noteVisibility}
+                    onChange={(e) => setNoteVisibility(e.target.value as NoteVisibility)}
+                    className={`${inputClass} w-auto text-xs`}
+                  >
+                    <option value="case_team">مرئية لفريق القضية</option>
+                    {user.role !== 'secretary' && <option value="lawyers_only">المحامون فقط</option>}
+                    {user.role === 'owner' && <option value="owner_only">سري — المالك فقط</option>}
+                  </select>
+                  <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
+                    إضافة ملاحظة
+                  </button>
+                </div>
+              </form>
+            )}
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {caseRelated.notes.length === 0 ? (
+                <p className="text-xs text-slate-500 py-4 text-center">لا توجد ملاحظات مسجلة.</p>
+              ) : (
+                caseRelated.notes.map((n) => (
+                  <div key={n.id} className="py-3 space-y-1">
+                    <div className="flex items-center justify-between text-xs text-slate-500">
+                      <span className="font-semibold text-slate-700 dark:text-slate-300">{n.createdByName || 'محامٍ'}</span>
+                      <span>{NOTE_VISIBILITY_LABELS[n.visibility]} · {formatTimestamp(n.createdAt)}</span>
+                    </div>
+                    <p className="text-sm text-slate-800 dark:text-slate-200 whitespace-pre-wrap">{n.content}</p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Tab 7: Finances */}
+        {activeTab === 'finances' && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold">الأتعاب والمصاريف الخاصة بالقضية</h3>
+              {(canManageFinances(user) || canAddCourtExpense(user)) && (
+                <button onClick={() => setFinModalOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
+                  <Plus className="w-3.5 h-3.5" /> إضافة قيد مالي
+                </button>
+              )}
+            </div>
+            {caseRelated.finances.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">لا توجد حركات مالية مسجلة لهذه القضية.</p>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {caseRelated.finances.map((f) => (
+                  <div key={f.id} className="py-3 flex items-center justify-between gap-4 text-xs">
+                    <div>
+                      <div className="font-semibold text-slate-900 dark:text-white">{FINANCIAL_TYPE_LABELS[f.entryType]} — {f.description}</div>
+                      <div className="text-slate-500 mt-0.5 font-mono">{f.entryDate} · {PAYMENT_METHOD_LABELS[f.paymentMethod]} {f.receiptNumber ? `· سند ${f.receiptNumber}` : ''}</div>
+                    </div>
+                    <div className="font-mono font-bold text-sm tabular-nums">{formatJod(f.amountJod)}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab 8: Timeline */}
+        {activeTab === 'timeline' && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <h3 className="text-sm font-bold">السجل الزمني غير القابل للتعديل لأحداث القضية</h3>
+            {caseRelated.timeline.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">لم تُسجّل أحداث بعد.</p>
+            ) : (
+              <div className="space-y-3">
+                {caseRelated.timeline.map((ev) => (
+                  <div key={ev.id} className="flex items-start gap-3 text-xs pb-3 border-b border-slate-100 dark:border-slate-800 last:border-0">
+                    <Clock className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-medium text-slate-900 dark:text-white">{ev.summaryAr}</div>
+                      <div className="text-slate-500 mt-0.5">{ev.actorName} · {formatTimestamp(ev.occurredAt)}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Sub-modals for Case Detail */}
+        <Modal open={hearingModalOpen} onClose={() => setHearingModalOpen(false)} title="إضافة جلسة جديدة للقضية" maxWidthClass="max-w-lg">
+          <form onSubmit={handleAddHearing} className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div><label className={labelClass}>تاريخ الجلسة *</label><input type="date" required value={hDate} onChange={(e) => setHDate(e.target.value)} className={`${inputClass} font-mono`} /></div>
+              <div><label className={labelClass}>الوقت *</label><input type="time" required value={hTime} onChange={(e) => setHTime(e.target.value)} className={`${inputClass} font-mono`} /></div>
+            </div>
+            <div><label className={labelClass}>القاعة / القاضي</label><input type="text" maxLength={120} value={hHall} onChange={(e) => setHHall(e.target.value)} className={inputClass} /></div>
+            <div><label className={labelClass}>الغرض من الجلسة *</label><input type="text" required maxLength={300} value={hPurpose} onChange={(e) => setHPurpose(e.target.value)} placeholder="مثال: تقديم البينة الخطية / المرافعة" className={inputClass} /></div>
+            <div>
+              <label className={labelClass}>الحالة</label>
+              <select value={hStatus} onChange={(e) => setHStatus(e.target.value as HearingStatus)} className={inputClass}>
+                <option value="scheduled">مجدولة</option><option value="attended">تم الحضور</option><option value="postponed">مؤجلة</option>
+              </select>
+            </div>
+            <div><label className={labelClass}>ملخص المحضر / القرار</label><textarea rows={3} maxLength={4000} value={hMinutes} onChange={(e) => setHMinutes(e.target.value)} className={inputClass} /></div>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setHearingModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">حفظ الجلسة</button></div>
+          </form>
+        </Modal>
+
+        <Modal open={procModalOpen} onClose={() => setProcModalOpen(false)} title="إضافة إجراء قانوني للقضية" maxWidthClass="max-w-lg">
+          <form onSubmit={handleAddProcedure} className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className={labelClass}>نوع الإجراء</label>
+                <select value={pType} onChange={(e) => setPType(e.target.value as ProcedureType)} className={inputClass}>
+                  {Object.entries(PROCEDURE_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </div>
+              <div><label className={labelClass}>الموعد النهائي *</label><input type="date" required value={pDue} onChange={(e) => setPDue(e.target.value)} className={`${inputClass} font-mono`} /></div>
+            </div>
+            <div><label className={labelClass}>عنوان الإجراء *</label><input type="text" required maxLength={200} value={pTitle} onChange={(e) => setPTitle(e.target.value)} className={inputClass} /></div>
+            <div><label className={labelClass}>التفاصيل</label><textarea rows={3} maxLength={2000} value={pDesc} onChange={(e) => setPDesc(e.target.value)} className={inputClass} /></div>
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input type="checkbox" checked={pStatutory} onChange={(e) => setPStatutory(e.target.checked)} />
+              موعد قانوني حتمي يترتب على فواته سقوط حق (مثل مدة الاستئناف / التمييز)
+            </label>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setProcModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">حفظ الإجراء</button></div>
+          </form>
+        </Modal>
+
+        <Modal open={docModalOpen} onClose={() => setDocModalOpen(false)} title="فهرسة مستند في القضية" maxWidthClass="max-w-lg">
+          <form onSubmit={handleAddCaseDocument} className="space-y-4">
+            <div><label className={labelClass}>عنوان المستند *</label><input type="text" required maxLength={200} value={dTitle} onChange={(e) => setDTitle(e.target.value)} className={inputClass} /></div>
+            <div>
+              <label className={labelClass}>التصنيف</label>
+              <select value={dCategory} onChange={(e) => setDCategory(e.target.value as DocumentCategory)} className={inputClass}>
+                {Object.entries(DOCUMENT_CATEGORY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </div>
+            <div><label className={labelClass}>رابط الأرشيف الإلكتروني (Drive) أو رقم الملف الورقي</label><input type="text" maxLength={600} value={dStorageRef} onChange={(e) => setDStorageRef(e.target.value)} placeholder="https://... أو خزانة 2 / ملف 14" className={inputClass} /></div>
+            <div><label className={labelClass}>ملخص / نص مستخرج للبحث المكتبي</label><textarea rows={4} maxLength={12000} value={dSummary} onChange={(e) => setDSummary(e.target.value)} className={inputClass} /></div>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setDocModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">حفظ المستند</button></div>
+          </form>
+        </Modal>
+
+        <Modal open={judgModalOpen} onClose={() => setJudgModalOpen(false)} title="تسجيل حكم قضائي" maxWidthClass="max-w-lg">
+          <form onSubmit={handleAddJudgment} className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div><label className={labelClass}>رقم القرار / الحكم *</label><input type="text" required maxLength={60} value={jNum} onChange={(e) => setJNum(e.target.value)} className={`${inputClass} font-mono`} /></div>
+              <div><label className={labelClass}>تاريخ الصدور *</label><input type="date" required value={jDate} onChange={(e) => setJDate(e.target.value)} className={`${inputClass} font-mono`} /></div>
+              <div>
+                <label className={labelClass}>نوع الحكم</label>
+                <select value={jType} onChange={(e) => setJType(e.target.value as RulingType)} className={inputClass}>
+                  {Object.entries(RULING_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className={labelClass}>النتيجة</label>
+                <select value={jOutcome} onChange={(e) => setJOutcome(e.target.value as RulingOutcome)} className={inputClass}>
+                  {Object.entries(RULING_OUTCOME_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </div>
+            </div>
+            <div><label className={labelClass}>منطوق الحكم والملخص *</label><textarea rows={4} required maxLength={4000} value={jSummary} onChange={(e) => setJSummary(e.target.value)} className={inputClass} /></div>
+            <div className="grid grid-cols-2 gap-4 items-center">
+              <label className="flex items-center gap-2 text-xs cursor-pointer"><input type="checkbox" checked={jAppealable} onChange={(e) => setJAppealable(e.target.checked)} /> قابل للطعن</label>
+              {jAppealable && <div><label className={labelClass}>آخر موعد للطعن</label><input type="date" value={jDeadline} onChange={(e) => setJDeadline(e.target.value)} className={`${inputClass} font-mono`} /></div>}
+            </div>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setJudgModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">حفظ الحكم</button></div>
+          </form>
+        </Modal>
+
+        <Modal open={finModalOpen} onClose={() => setFinModalOpen(false)} title="إضافة قيد أتعاب أو مصاريف للقضية" maxWidthClass="max-w-lg">
+          <form onSubmit={handleAddCaseFinance} className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className={labelClass}>نوع القيد</label>
+                <select value={user.role === 'secretary' ? 'court_expense' : fType} disabled={user.role === 'secretary'} onChange={(e) => setFType(e.target.value as FinancialEntryType)} className={inputClass}>
+                  <option value="fee_agreement">اتفاقية أتعاب</option>
+                  <option value="fee_payment">دفعة أتعاب مقبوضة</option>
+                  <option value="court_expense">مصاريف ورسوم محكمة</option>
+                  <option value="refund">رد مبلغ للموكل</option>
+                </select>
+              </div>
+              <div><label className={labelClass}>المبلغ (دينار أردني JOD) *</label><input type="number" step="0.001" min="0" required value={fAmount} onChange={(e) => setFAmount(e.target.value)} className={`${inputClass} font-mono`} /></div>
+              <div>
+                <label className={labelClass}>طريقة الدفع</label>
+                <select value={fMethod} onChange={(e) => setFMethod(e.target.value as PaymentMethod)} className={inputClass}>
+                  {Object.entries(PAYMENT_METHOD_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </div>
+              <div><label className={labelClass}>رقم السند / الإيصال</label><input type="text" maxLength={60} value={fReceipt} onChange={(e) => setFReceipt(e.target.value)} className={`${inputClass} font-mono`} /></div>
+            </div>
+            <div><label className={labelClass}>البيان / الوصف *</label><input type="text" required maxLength={500} value={fDesc} onChange={(e) => setFDesc(e.target.value)} className={inputClass} /></div>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setFinModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">حفظ القيد</button></div>
+          </form>
+        </Modal>
+      </div>
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Cases List View
+  // -------------------------------------------------------------------------
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 flex-1">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="بحث برقم القضية، الموكل، المحكمة، أو العنوان..."
+              className={`${inputClass} pr-9`}
+            />
+          </div>
+          <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className={`${inputClass} w-auto`}>
+            <option value="all">كل الأنواع</option>
+            {Object.entries(CASE_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={`${inputClass} w-auto`}>
+            <option value="all">كل الحالات</option>
+            {Object.entries(CASE_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </div>
+
+        {canCreateCase(user) && (
+          <button
+            onClick={openNewCase}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            فتح ملف قضية جديد
+          </button>
+        )}
+      </div>
+
+      {filteredCases.length === 0 ? (
+        <EmptyState
+          title="لا توجد قضايا مطابقة"
+          description="افتح ملف قضية جديد واربطه بالموكل والخصم والوكالة والمحكمة لتتبع جلساتها وإجراءاتها ومستنداتها وأتعابها في مكان واحد."
+          actionLabel={canCreateCase(user) && activeClients.length > 0 ? 'فتح أول قضية' : undefined}
+          onAction={canCreateCase(user) && activeClients.length > 0 ? openNewCase : undefined}
+        />
+      ) : (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-right border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs text-slate-500">
+                  <th className="py-3 px-4 font-medium">رقم القضية</th>
+                  <th className="py-3 px-4 font-medium">موضوع القضية</th>
+                  <th className="py-3 px-4 font-medium">الموكل</th>
+                  <th className="py-3 px-4 font-medium">المحكمة</th>
+                  <th className="py-3 px-4 font-medium">المحامي المسؤول</th>
+                  <th className="py-3 px-4 font-medium">الحالة</th>
+                  <th className="py-3 px-4 font-medium">إجراءات</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                {filteredCases.map((c) => (
+                  <tr
+                    key={c.id}
+                    onClick={() => {
+                      onSelectCase(c.id);
+                      setActiveTab('overview');
+                    }}
+                    className="hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
+                  >
+                    <td className="py-3 px-4 font-mono text-xs font-semibold text-[#1E3A5F] dark:text-sky-400">
+                      <div>{c.caseNumber}</div>
+                      <div className="text-[11px] text-slate-400 font-normal">{c.internalFileNumber}</div>
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="font-semibold text-slate-900 dark:text-white">{c.title}</div>
+                      <div className="text-xs text-slate-500">{CASE_TYPE_LABELS[c.caseType]}</div>
+                    </td>
+                    <td className="py-3 px-4 text-xs font-medium">{c.clientNameSnapshot}</td>
+                    <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{c.courtName}</td>
+                    <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{c.assignedLawyerName}</td>
+                    <td className="py-3 px-4">
+                      <StatusLabel
+                        tone={c.status === 'closed' ? 'success' : c.status === 'under_appeal' ? 'warning' : 'info'}
+                        text={CASE_STATUS_LABELS[c.status]}
+                      />
+                    </td>
+                    <td className="py-3 px-4" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex items-center gap-1">
+                        {['owner', 'senior_lawyer'].includes(user.role) && (
+                          <button onClick={() => openEditCase(c)} className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer" title="تعديل">
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                        )}
+                        {canSoftDelete(user) && (
+                          <button onClick={() => setDeleteTarget(c)} className="p-1.5 rounded-md text-red-600 hover:bg-red-50 cursor-pointer" title="حذف ناعم">
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Create / Edit Case Modal */}
+      <Modal
+        open={caseModalOpen}
+        onClose={() => setCaseModalOpen(false)}
+        title={editingCase ? 'تعديل ملف القضية' : 'فتح ملف قضية جديد'}
+        maxWidthClass="max-w-3xl"
+      >
+        <form onSubmit={handleSaveCase} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className={labelClass}>رقم القضية في المحكمة *</label>
+              <input type="text" required maxLength={60} value={caseNumber} onChange={(e) => setCaseNumber(e.target.value)} placeholder="مثال: 1420/2026" className={`${inputClass} font-mono`} />
+            </div>
+            <div>
+              <label className={labelClass}>تاريخ التسجيل *</label>
+              <input type="date" required value={registrationDate} onChange={(e) => setRegistrationDate(e.target.value)} className={`${inputClass} font-mono`} />
+            </div>
+            <div className="sm:col-span-2">
+              <label className={labelClass}>عنوان وموضوع القضية *</label>
+              <input type="text" required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="مثال: مطالبة مالية عن عقد توريد تجاري" className={inputClass} />
+            </div>
+            <div>
+              <label className={labelClass}>الموكل *</label>
+              <select required value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputClass}>
+                <option value="">اختر الموكل...</option>
+                {activeClients.map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>صفة الموكل *</label>
+              <select value={clientRole} onChange={(e) => setClientRole(e.target.value as ClientRoleInCase)} className={inputClass}>
+                {Object.entries(CLIENT_ROLE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>الخصم الرئيسي</label>
+              <select value={opponentId} onChange={(e) => setOpponentId(e.target.value)} className={inputClass}>
+                <option value="">بدون / يُضاف لاحقاً</option>
+                {activeOpponents.map((o) => <option key={o.id} value={o.id}>{o.fullName}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>الوكالة المرتبطة</label>
+              <select value={poaId} onChange={(e) => setPoaId(e.target.value)} className={inputClass}>
+                <option value="">غير مرتبطة حالياً</option>
+                {data.poas.filter((p) => !p.isDeleted && (!clientId || p.clientId === clientId)).map((p) => (
+                  <option key={p.id} value={p.id}>{p.poaNumber} — {p.clientNameSnapshot}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>نوع القضية *</label>
+              <select value={caseType} onChange={(e) => setCaseType(e.target.value as CaseType)} className={inputClass}>
+                {Object.entries(CASE_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>درجة المحكمة *</label>
+              <select value={courtLevel} onChange={(e) => setCourtLevel(e.target.value as CourtLevel)} className={inputClass}>
+                {Object.entries(COURT_LEVEL_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>المحكمة *</label>
+              <input list="jordan-courts-list" required maxLength={160} value={courtName} onChange={(e) => setCourtName(e.target.value)} className={inputClass} />
+              <datalist id="jordan-courts-list">
+                {JORDAN_COURTS.map((c) => <option key={c} value={c} />)}
+              </datalist>
+            </div>
+            <div>
+              <label className={labelClass}>الدائرة / الهيئة</label>
+              <input type="text" maxLength={120} value={chamberName} onChange={(e) => setChamberName(e.target.value)} placeholder="مثال: الهيئة الثالثة" className={inputClass} />
+            </div>
+            <div>
+              <label className={labelClass}>المحامي المسؤول *</label>
+              <select value={assignedLawyerId} onChange={(e) => setAssignedLawyerId(e.target.value)} className={inputClass}>
+                {lawyers.map((l) => <option key={l.uid} value={l.uid}>{l.fullName}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>الحالة</label>
+              <select value={status} onChange={(e) => setStatus(e.target.value as CaseStatus)} className={inputClass}>
+                {Object.entries(CASE_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>مستوى السرية</label>
+              <select value={confidentialityLevel} onChange={(e) => setConfidentialityLevel(e.target.value as ConfidentialityLevel)} className={inputClass}>
+                <option value="normal">عادي (فريق المكتب)</option>
+                <option value="restricted">مقيّد (المحامون فقط)</option>
+                {user.role === 'owner' && <option value="owner_only">سري للغاية (المالك فقط)</option>}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>قيمة المطالبة (JOD)</label>
+              <input type="number" step="0.001" min="0" value={claimAmountJod} onChange={(e) => setClaimAmountJod(e.target.value)} className={`${inputClass} font-mono`} />
+            </div>
+            <div>
+              <label className={labelClass}>الأتعاب المتفق عليها (JOD)</label>
+              <input type="number" step="0.001" min="0" value={agreedFeesJod} onChange={(e) => setAgreedFeesJod(e.target.value)} className={`${inputClass} font-mono`} />
+            </div>
+            <div className="sm:col-span-2">
+              <label className={labelClass}>ملخص الوقائع والطلبات</label>
+              <textarea rows={3} maxLength={4000} value={factsSummary} onChange={(e) => setFactsSummary(e.target.value)} className={inputClass} />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <button type="button" onClick={() => setCaseModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
+              إلغاء
+            </button>
+            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer disabled:opacity-50">
+              {saving ? 'جارٍ الحفظ...' : editingCase ? 'حفظ التعديلات' : 'إنشاء ملف القضية'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmActionModal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={async () => {
+          if (!deleteTarget) return;
+          setSaving(true);
+          try {
+            await softDeleteEntity(user, 'cases', deleteTarget.id, `القضية ${deleteTarget.caseNumber}`);
+            setDeleteTarget(null);
+            await onRefresh();
+          } finally {
+            setSaving(false);
+          }
+        }}
+        title="نقل القضية إلى سلة المحذوفات"
+        description={`سيتم نقل ملف القضية رقم «${deleteTarget?.caseNumber}» إلى سلة المحذوفات (قابل للاستعادة خلال 30 يوماً بصلاحية المالك).`}
+        confirmLabel="نقل للسلة"
+        danger
+        busy={saving}
+      />
+    </div>
+  );
+};

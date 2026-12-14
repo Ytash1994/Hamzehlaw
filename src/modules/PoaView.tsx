@@ -1,0 +1,272 @@
+import React, { useMemo, useState } from 'react';
+import { Plus, Trash2, Edit2 } from 'lucide-react';
+import type { OfficeDataBundle, PoaStatus, PoaType, PowerOfAttorney, UserProfile } from '../types/legal';
+import { POA_STATUS_LABELS, POA_TYPE_LABELS, todayIso } from '../lib/jordanCatalog';
+import { cleanText, makeSafeId, saveEntity, softDeleteEntity } from '../lib/firestoreService';
+import { canSoftDelete } from '../lib/permissions';
+import { ConfirmActionModal, EmptyState, inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
+
+interface PoaViewProps {
+  user: UserProfile;
+  data: OfficeDataBundle;
+  onRefresh: () => Promise<void>;
+}
+
+export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<PowerOfAttorney | null>(null);
+  const [poaNumber, setPoaNumber] = useState('');
+  const [poaType, setPoaType] = useState<PoaType>('special_case');
+  const [clientId, setClientId] = useState('');
+  const [notaryOffice, setNotaryOffice] = useState('كاتب عدل عمان');
+  const [issueDate, setIssueDate] = useState(todayIso());
+  const [expiryDate, setExpiryDate] = useState('');
+  const [status, setStatus] = useState<PoaStatus>('active');
+  const [scopeSummary, setScopeSummary] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<PowerOfAttorney | null>(null);
+
+  const canCreateOrEdit = ['owner', 'senior_lawyer', 'secretary'].includes(user.role);
+  const activeClients = useMemo(() => data.clients.filter((c) => !c.isDeleted), [data.clients]);
+  const poas = useMemo(
+    () =>
+      data.poas
+        .filter((p) => !p.isDeleted)
+        .filter((p) => (statusFilter === 'all' ? true : p.status === statusFilter)),
+    [data.poas, statusFilter]
+  );
+
+  const openNew = () => {
+    setEditing(null);
+    setPoaNumber('');
+    setPoaType('special_case');
+    setClientId(activeClients[0]?.id ?? '');
+    setNotaryOffice('كاتب عدل عمان');
+    setIssueDate(todayIso());
+    setExpiryDate('');
+    setStatus('active');
+    setScopeSummary('');
+    setModalOpen(true);
+  };
+
+  const openEdit = (p: PowerOfAttorney) => {
+    setEditing(p);
+    setPoaNumber(p.poaNumber);
+    setPoaType(p.poaType);
+    setClientId(p.clientId);
+    setNotaryOffice(p.notaryOffice);
+    setIssueDate(p.issueDate);
+    setExpiryDate(p.expiryDate ?? '');
+    setStatus(p.status);
+    setScopeSummary(p.scopeSummary ?? '');
+    setModalOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const client = activeClients.find((c) => c.id === clientId);
+    if (!poaNumber.trim() || !client) return;
+    setSaving(true);
+    try {
+      const isNew = !editing;
+      const id = editing?.id ?? makeSafeId('poa');
+      await saveEntity(
+        user,
+        'power_of_attorneys',
+        id,
+        {
+          poaNumber: cleanText(poaNumber, 60),
+          poaType,
+          clientId: client.id,
+          clientNameSnapshot: cleanText(client.fullName, 160),
+          notaryOffice: cleanText(notaryOffice, 160),
+          issueDate,
+          expiryDate: cleanText(expiryDate, 32),
+          status,
+          scopeSummary: cleanText(scopeSummary, 1000),
+          linkedCaseIds: editing?.linkedCaseIds ?? [],
+          isDeleted: false,
+          createdBy: editing?.createdBy ?? user.uid,
+        },
+        isNew,
+        isNew ? `تسجيل وكالة رقم ${poaNumber} للموكل ${client.fullName}` : `تحديث الوكالة رقم ${poaNumber}`
+      );
+      setModalOpen(false);
+      await onRefresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className={`${inputClass} sm:w-52`}
+        >
+          <option value="all">جميع حالات الوكالات</option>
+          <option value="active">سارية</option>
+          <option value="expired">منتهية الصلاحية</option>
+          <option value="revoked">ملغاة / معزولة</option>
+        </select>
+
+        {canCreateOrEdit && (
+          <button
+            onClick={openNew}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            تسجيل وكالة جديدة
+          </button>
+        )}
+      </div>
+
+      {poas.length === 0 ? (
+        <EmptyState
+          title="لا توجد وكالات مسجّلة"
+          description="وثّق الوكالات العامة والخاصة الصادرة عن كاتب العدل لربطها مباشرة بملفات القضايا ومتابعة سريانها."
+          actionLabel={canCreateOrEdit && activeClients.length > 0 ? 'تسجيل أول وكالة' : undefined}
+          onAction={canCreateOrEdit && activeClients.length > 0 ? openNew : undefined}
+        />
+      ) : (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-right border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs text-slate-500">
+                  <th className="py-3 px-4 font-medium">رقم الوكالة</th>
+                  <th className="py-3 px-4 font-medium">الموكل</th>
+                  <th className="py-3 px-4 font-medium">النوع</th>
+                  <th className="py-3 px-4 font-medium">كاتب العدل</th>
+                  <th className="py-3 px-4 font-medium">تاريخ الإصدار</th>
+                  <th className="py-3 px-4 font-medium">تاريخ الانتهاء</th>
+                  <th className="py-3 px-4 font-medium">الحالة</th>
+                  <th className="py-3 px-4 font-medium">إجراءات</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                {poas.map((p) => {
+                  const expiredSoon = Boolean(p.expiryDate && p.expiryDate < todayIso() && p.status === 'active');
+                  return (
+                    <tr key={p.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="py-3 px-4 font-mono text-xs font-semibold">{p.poaNumber}</td>
+                      <td className="py-3 px-4 font-medium text-slate-900 dark:text-white">{p.clientNameSnapshot}</td>
+                      <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{POA_TYPE_LABELS[p.poaType]}</td>
+                      <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{p.notaryOffice}</td>
+                      <td className="py-3 px-4 font-mono text-xs tabular-nums">{p.issueDate}</td>
+                      <td className="py-3 px-4 font-mono text-xs tabular-nums">{p.expiryDate || 'غير محدد'}</td>
+                      <td className="py-3 px-4">
+                        <StatusLabel
+                          tone={expiredSoon || p.status === 'revoked' ? 'danger' : p.status === 'expired' ? 'warning' : 'success'}
+                          text={expiredSoon ? 'منتهية التاريخ' : POA_STATUS_LABELS[p.status]}
+                        />
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-1.5">
+                          {canCreateOrEdit && (
+                            <button onClick={() => openEdit(p)} className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer" title="تعديل">
+                              <Edit2 className="w-4 h-4" />
+                            </button>
+                          )}
+                          {canSoftDelete(user) && (
+                            <button onClick={() => setDeleteTarget(p)} className="p-1.5 rounded-md text-red-600 hover:bg-red-50 cursor-pointer" title="حذف ناعم">
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? 'تعديل الوكالة' : 'تسجيل وكالة قانونية جديدة'}>
+        <form onSubmit={handleSave} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className={labelClass}>رقم الوكالة *</label>
+              <input type="text" required maxLength={60} value={poaNumber} onChange={(e) => setPoaNumber(e.target.value)} className={`${inputClass} font-mono`} />
+            </div>
+            <div>
+              <label className={labelClass}>الموكل *</label>
+              <select required value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputClass}>
+                <option value="">اختر الموكل...</option>
+                {activeClients.map((c) => (
+                  <option key={c.id} value={c.id}>{c.fullName}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>نوع الوكالة</label>
+              <select value={poaType} onChange={(e) => setPoaType(e.target.value as PoaType)} className={inputClass}>
+                <option value="special_case">وكالة خاصة بقضية</option>
+                <option value="general">وكالة عامة</option>
+                <option value="private_transaction">وكالة خاصة بمعاملة</option>
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>دائرة كاتب العدل *</label>
+              <input type="text" required maxLength={160} value={notaryOffice} onChange={(e) => setNotaryOffice(e.target.value)} className={inputClass} />
+            </div>
+            <div>
+              <label className={labelClass}>تاريخ الإصدار *</label>
+              <input type="date" required value={issueDate} onChange={(e) => setIssueDate(e.target.value)} className={`${inputClass} font-mono`} />
+            </div>
+            <div>
+              <label className={labelClass}>تاريخ الانتهاء (إن وجد)</label>
+              <input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className={`${inputClass} font-mono`} />
+            </div>
+            <div>
+              <label className={labelClass}>الحالة</label>
+              <select value={status} onChange={(e) => setStatus(e.target.value as PoaStatus)} className={inputClass}>
+                <option value="active">سارية</option>
+                <option value="expired">منتهية الصلاحية</option>
+                <option value="revoked">ملغاة / معزولة</option>
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className={labelClass}>نطاق الصلاحيات والملخص</label>
+              <textarea rows={3} maxLength={1000} value={scopeSummary} onChange={(e) => setScopeSummary(e.target.value)} className={inputClass} />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
+              إلغاء
+            </button>
+            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer disabled:opacity-50">
+              {saving ? 'جارٍ الحفظ...' : 'حفظ الوكالة'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmActionModal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={async () => {
+          if (!deleteTarget) return;
+          setSaving(true);
+          try {
+            await softDeleteEntity(user, 'power_of_attorneys', deleteTarget.id, `وكالة ${deleteTarget.poaNumber}`);
+            setDeleteTarget(null);
+            await onRefresh();
+          } finally {
+            setSaving(false);
+          }
+        }}
+        title="نقل الوكالة إلى سلة المحذوفات"
+        description={`هل تريد نقل الوكالة رقم ${deleteTarget?.poaNumber} إلى سلة المحذوفات؟`}
+        confirmLabel="نقل للسلة"
+        danger
+        busy={saving}
+      />
+    </div>
+  );
+};

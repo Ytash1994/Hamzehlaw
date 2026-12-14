@@ -1,0 +1,366 @@
+import React, { useMemo, useState } from 'react';
+import { Plus, ChevronRight, ChevronLeft, CheckCircle2 } from 'lucide-react';
+import type { Hearing, HearingStatus, OfficeDataBundle, UserProfile } from '../types/legal';
+import { HEARING_STATUS_LABELS, todayIso } from '../lib/jordanCatalog';
+import { addTimelineEvent, cleanText, makeSafeId, saveEntity } from '../lib/firestoreService';
+import { EmptyState, inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
+
+interface HearingsViewProps {
+  user: UserProfile;
+  data: OfficeDataBundle;
+  onRefresh: () => Promise<void>;
+  onOpenCase: (caseId: string) => void;
+}
+
+const WEEKDAYS_AR = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefresh, onOpenCase }) => {
+  const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [monthCursor, setMonthCursor] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
+
+  // Add / Minutes Modal
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingHearing, setEditingHearing] = useState<Hearing | null>(null);
+  const [caseId, setCaseId] = useState('');
+  const [hearingDate, setHearingDate] = useState(todayIso());
+  const [hearingTime, setHearingTime] = useState('09:30');
+  const [hallOrJudge, setHallOrJudge] = useState('');
+  const [purpose, setPurpose] = useState('');
+  const [status, setStatus] = useState<HearingStatus>('scheduled');
+  const [minutesSummary, setMinutesSummary] = useState('');
+  const [scheduleNextDate, setScheduleNextDate] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const activeCases = useMemo(() => data.cases.filter((c) => !c.isDeleted), [data.cases]);
+
+  const hearings = useMemo(
+    () =>
+      data.hearings
+        .filter((h) => !h.isDeleted)
+        .filter((h) => (statusFilter === 'all' ? true : h.status === statusFilter))
+        .sort((a, b) => `${a.hearingDate} ${a.hearingTime}`.localeCompare(`${b.hearingDate} ${b.hearingTime}`)),
+    [data.hearings, statusFilter]
+  );
+
+  const openNew = () => {
+    setEditingHearing(null);
+    setCaseId(activeCases[0]?.id ?? '');
+    setHearingDate(todayIso());
+    setHearingTime('09:30');
+    setHallOrJudge('');
+    setPurpose('');
+    setStatus('scheduled');
+    setMinutesSummary('');
+    setScheduleNextDate('');
+    setModalOpen(true);
+  };
+
+  const openEdit = (h: Hearing) => {
+    setEditingHearing(h);
+    setCaseId(h.caseId);
+    setHearingDate(h.hearingDate);
+    setHearingTime(h.hearingTime);
+    setHallOrJudge(h.hallOrJudge ?? '');
+    setPurpose(h.purpose);
+    setStatus(h.status);
+    setMinutesSummary(h.minutesSummary ?? '');
+    setScheduleNextDate(h.nextHearingDate ?? '');
+    setModalOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const legalCase = activeCases.find((c) => c.id === caseId);
+    if (!legalCase || !purpose.trim()) return;
+    setSaving(true);
+    try {
+      const isNew = !editingHearing;
+      const id = editingHearing?.id ?? makeSafeId('hrg');
+      await saveEntity(
+        user,
+        'hearings',
+        id,
+        {
+          caseId: legalCase.id,
+          caseNumberSnapshot: legalCase.caseNumber,
+          caseTitleSnapshot: legalCase.title,
+          clientNameSnapshot: legalCase.clientNameSnapshot,
+          courtNameSnapshot: legalCase.courtName,
+          assignedLawyerId: legalCase.assignedLawyerId,
+          hearingDate,
+          hearingTime,
+          hallOrJudge: cleanText(hallOrJudge, 120),
+          purpose: cleanText(purpose, 300),
+          status,
+          minutesSummary: cleanText(minutesSummary, 4000),
+          nextHearingDate: cleanText(scheduleNextDate, 32),
+          isDeleted: false,
+          createdBy: editingHearing?.createdBy ?? user.uid,
+        },
+        isNew,
+        isNew ? `جدولة جلسة بتاريخ ${hearingDate} للقضية ${legalCase.caseNumber}` : `تحديث محضر جلسة ${hearingDate} للقضية ${legalCase.caseNumber}`
+      );
+
+      await addTimelineEvent(
+        user,
+        legalCase.id,
+        legalCase.assignedLawyerId,
+        status === 'attended' ? 'hearing_completed' : 'hearing_added',
+        `${status === 'attended' ? 'محضر جلسة' : 'جدولة جلسة'} بتاريخ ${hearingDate} — ${purpose}`,
+        id
+      );
+
+      // Auto-create postponed follow-up hearing if user specified next hearing date
+      if (scheduleNextDate && scheduleNextDate > hearingDate && status !== 'scheduled') {
+        const nextId = makeSafeId('hrg');
+        await saveEntity(
+          user,
+          'hearings',
+          nextId,
+          {
+            caseId: legalCase.id,
+            caseNumberSnapshot: legalCase.caseNumber,
+            caseTitleSnapshot: legalCase.title,
+            clientNameSnapshot: legalCase.clientNameSnapshot,
+            courtNameSnapshot: legalCase.courtName,
+            assignedLawyerId: legalCase.assignedLawyerId,
+            hearingDate: scheduleNextDate,
+            hearingTime,
+            hallOrJudge: cleanText(hallOrJudge, 120),
+            purpose: `جلسة مؤجلة متابعةً لجلسة ${hearingDate}`,
+            status: 'scheduled',
+            minutesSummary: '',
+            isDeleted: false,
+            createdBy: user.uid,
+          },
+          true,
+          `ترحيل تلقائي لجلسة قادمة بتاريخ ${scheduleNextDate} للقضية ${legalCase.caseNumber}`
+        );
+      }
+
+      setModalOpen(false);
+      await onRefresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Calendar grid math
+  const calendarDays = useMemo(() => {
+    const first = new Date(monthCursor.year, monthCursor.month, 1);
+    const startWeekday = first.getDay();
+    const daysInMonth = new Date(monthCursor.year, monthCursor.month + 1, 0).getDate();
+    const cells: Array<{ dateIso: string | null; dayNum?: number }> = [];
+    for (let i = 0; i < startWeekday; i++) cells.push({ dateIso: null });
+    for (let d = 1; d <= daysInMonth; d++) {
+      const mStr = String(monthCursor.month + 1).padStart(2, '0');
+      const dStr = String(d).padStart(2, '0');
+      cells.push({ dateIso: `${monthCursor.year}-${mStr}-${dStr}`, dayNum: d });
+    }
+    return cells;
+  }, [monthCursor]);
+
+  const monthTitle = new Date(monthCursor.year, monthCursor.month, 1).toLocaleDateString('ar-JO', {
+    month: 'long',
+    year: 'numeric',
+  });
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <div className="inline-flex p-1 bg-slate-200/70 dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800">
+            <button
+              onClick={() => setViewMode('list')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${viewMode === 'list' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}
+            >
+              عرض القائمة
+            </button>
+            <button
+              onClick={() => setViewMode('calendar')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${viewMode === 'calendar' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}
+            >
+              التقويم الشهري
+            </button>
+          </div>
+
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={`${inputClass} w-auto text-xs`}>
+            <option value="all">جميع الحالات</option>
+            {Object.entries(HEARING_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </div>
+
+        <button
+          onClick={openNew}
+          disabled={activeCases.length === 0}
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer disabled:opacity-50 whitespace-nowrap"
+        >
+          <Plus className="w-4 h-4" />
+          جدولة جلسة
+        </button>
+      </div>
+
+      {viewMode === 'list' ? (
+        hearings.length === 0 ? (
+          <EmptyState
+            title="لا توجد جلسات مسجّلة"
+            description="جدول جلسات المحاكم مع المحضر والترحيل التلقائي للجلسة المؤجلة."
+            actionLabel={activeCases.length > 0 ? 'جدولة أول جلسة' : undefined}
+            onAction={activeCases.length > 0 ? openNew : undefined}
+          />
+        ) : (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-right border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs text-slate-500">
+                    <th className="py-3 px-4 font-medium">التاريخ والوقت</th>
+                    <th className="py-3 px-4 font-medium">القضية</th>
+                    <th className="py-3 px-4 font-medium">المحكمة</th>
+                    <th className="py-3 px-4 font-medium">الغرض</th>
+                    <th className="py-3 px-4 font-medium">الحالة</th>
+                    <th className="py-3 px-4 font-medium">إجراء</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                  {hearings.map((h) => (
+                    <tr key={h.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="py-3 px-4 font-mono text-xs tabular-nums">
+                        <div className="font-semibold text-slate-900 dark:text-white">{h.hearingDate}</div>
+                        <div className="text-slate-500">{h.hearingTime}</div>
+                      </td>
+                      <td className="py-3 px-4">
+                        <button onClick={() => onOpenCase(h.caseId)} className="text-right hover:underline cursor-pointer">
+                          <div className="font-semibold text-slate-900 dark:text-white text-xs">{h.caseTitleSnapshot || 'ملف القضية'}</div>
+                          <div className="text-[11px] font-mono text-slate-500">{h.caseNumberSnapshot} · {h.clientNameSnapshot}</div>
+                        </button>
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{h.courtNameSnapshot || '—'}</td>
+                      <td className="py-3 px-4 text-xs">{h.purpose}</td>
+                      <td className="py-3 px-4">
+                        <StatusLabel
+                          tone={h.status === 'attended' ? 'success' : h.status === 'postponed' ? 'warning' : h.status === 'cancelled' ? 'neutral' : 'info'}
+                          text={HEARING_STATUS_LABELS[h.status]}
+                        />
+                      </td>
+                      <td className="py-3 px-4">
+                        <button
+                          onClick={() => openEdit(h)}
+                          className="inline-flex items-center gap-1 text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline cursor-pointer whitespace-nowrap"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          المحضر / التحديث
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )
+      ) : (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-4">
+          <div className="flex items-center justify-between">
+            <button
+              onClick={() =>
+                setMonthCursor((m) => (m.month === 0 ? { year: m.year - 1, month: 11 } : { ...m, month: m.month - 1 }))
+              }
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              aria-label="الشهر السابق"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+            <h3 className="text-sm font-bold">{monthTitle}</h3>
+            <button
+              onClick={() =>
+                setMonthCursor((m) => (m.month === 11 ? { year: m.year + 1, month: 0 } : { ...m, month: m.month + 1 }))
+              }
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              aria-label="الشهر التالي"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1 text-center text-xs font-medium text-slate-500">
+            {WEEKDAYS_AR.map((d) => <div key={d} className="py-2">{d}</div>)}
+          </div>
+          <div className="grid grid-cols-7 gap-1">
+            {calendarDays.map((cell, idx) => {
+              const dayHearings = cell.dateIso ? hearings.filter((h) => h.hearingDate === cell.dateIso) : [];
+              const isToday = cell.dateIso === todayIso();
+              return (
+                <div
+                  key={idx}
+                  className={`min-h-[88px] p-1.5 rounded-lg border text-right ${
+                    cell.dateIso
+                      ? isToday
+                        ? 'border-[#1E3A5F] bg-[#1E3A5F]/5 dark:bg-sky-950/20'
+                        : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30'
+                      : 'border-transparent'
+                  }`}
+                >
+                  {cell.dayNum && <div className="text-xs font-mono font-semibold text-slate-700 dark:text-slate-300 mb-1">{cell.dayNum}</div>}
+                  <div className="space-y-1">
+                    {dayHearings.slice(0, 2).map((h) => (
+                      <button
+                        key={h.id}
+                        onClick={() => openEdit(h)}
+                        className="w-full text-right text-[11px] px-1.5 py-0.5 rounded bg-[#1E3A5F] text-white truncate block cursor-pointer"
+                      >
+                        {h.hearingTime} {h.caseNumberSnapshot}
+                      </button>
+                    ))}
+                    {dayHearings.length > 2 && <div className="text-[10px] text-slate-500">+{dayHearings.length - 2} أخرى</div>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editingHearing ? 'تحديث الجلسة وتسجيل المحضر' : 'جدولة جلسة قضائية جديدة'}>
+        <form onSubmit={handleSave} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="sm:col-span-2">
+              <label className={labelClass}>القضية *</label>
+              <select required value={caseId} disabled={Boolean(editingHearing)} onChange={(e) => setCaseId(e.target.value)} className={inputClass}>
+                <option value="">اختر القضية...</option>
+                {activeCases.map((c) => <option key={c.id} value={c.id}>{c.caseNumber} — {c.title}</option>)}
+              </select>
+            </div>
+            <div><label className={labelClass}>تاريخ الجلسة *</label><input type="date" required value={hearingDate} onChange={(e) => setHearingDate(e.target.value)} className={`${inputClass} font-mono`} /></div>
+            <div><label className={labelClass}>الساعة *</label><input type="time" required value={hearingTime} onChange={(e) => setHearingTime(e.target.value)} className={`${inputClass} font-mono`} /></div>
+            <div><label className={labelClass}>القاعة / القاضي</label><input type="text" maxLength={120} value={hallOrJudge} onChange={(e) => setHallOrJudge(e.target.value)} className={inputClass} /></div>
+            <div>
+              <label className={labelClass}>حالة الجلسة</label>
+              <select value={status} onChange={(e) => setStatus(e.target.value as HearingStatus)} className={inputClass}>
+                {Object.entries(HEARING_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </div>
+            <div className="sm:col-span-2"><label className={labelClass}>الغرض من الجلسة *</label><input type="text" required maxLength={300} value={purpose} onChange={(e) => setPurpose(e.target.value)} className={inputClass} /></div>
+            <div className="sm:col-span-2"><label className={labelClass}>محضر الجلسة / قرار المحكمة</label><textarea rows={3} maxLength={4000} value={minutesSummary} onChange={(e) => setMinutesSummary(e.target.value)} className={inputClass} /></div>
+            {status !== 'scheduled' && (
+              <div className="sm:col-span-2">
+                <label className={labelClass}>ترحيل تلقائي لجلسة قادمة بتاريخ (اختياري)</label>
+                <input type="date" value={scheduleNextDate} onChange={(e) => setScheduleNextDate(e.target.value)} className={`${inputClass} font-mono`} />
+              </div>
+            )}
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button>
+            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer disabled:opacity-50">
+              {saving ? 'جارٍ الحفظ...' : 'حفظ الجلسة'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+};

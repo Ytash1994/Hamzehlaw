@@ -1,0 +1,811 @@
+import React, { useMemo, useState } from 'react';
+import { Plus, Search, ShieldAlert, Trash2, Edit2, Eye, UserCheck } from 'lucide-react';
+import type { Client, ClientStatus, ClientType, OfficeDataBundle, Opponent, UserProfile } from '../types/legal';
+import {
+  CLIENT_STATUS_LABELS,
+  CLIENT_TYPE_LABELS,
+  formatJod,
+  JORDAN_CITIES,
+  normalizeArabic,
+} from '../lib/jordanCatalog';
+import {
+  checkConflictOfInterest,
+  cleanText,
+  logAudit,
+  makeSafeId,
+  saveEntity,
+  softDeleteEntity,
+  type ConflictMatch,
+} from '../lib/firestoreService';
+import { canCreateClient, canEditClient, canSoftDelete } from '../lib/permissions';
+import {
+  ConfirmActionModal,
+  EmptyState,
+  inputClass,
+  labelClass,
+  Modal,
+  StatusLabel,
+} from '../components/UiPrimitives';
+
+interface ClientsViewProps {
+  user: UserProfile;
+  data: OfficeDataBundle;
+  onRefresh: () => Promise<void>;
+  onOpenCase: (caseId: string) => void;
+}
+
+export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh, onOpenCase }) => {
+  const [tab, setTab] = useState<'clients' | 'opponents' | 'conflict'>('clients');
+  const [search, setSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState<string>('all');
+
+  // Client Modal State
+  const [clientModalOpen, setClientModalOpen] = useState(false);
+  const [editingClient, setEditingClient] = useState<Client | null>(null);
+  const [fullName, setFullName] = useState('');
+  const [clientType, setClientType] = useState<ClientType>('individual');
+  const [nationalOrCommercialId, setNationalOrCommercialId] = useState('');
+  const [phone, setPhone] = useState('');
+  const [secondaryPhone, setSecondaryPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [city, setCity] = useState('عمّان');
+  const [address, setAddress] = useState('');
+  const [representativeName, setRepresentativeName] = useState('');
+  const [notes, setNotes] = useState('');
+  const [status, setStatus] = useState<ClientStatus>('active');
+  const [saving, setSaving] = useState(false);
+  const [formConflicts, setFormConflicts] = useState<ConflictMatch[]>([]);
+
+  // Opponent Modal State
+  const [oppModalOpen, setOppModalOpen] = useState(false);
+  const [oppName, setOppName] = useState('');
+  const [oppType, setOppType] = useState<ClientType>('individual');
+  const [oppNatId, setOppNatId] = useState('');
+  const [oppPhone, setOppPhone] = useState('');
+  const [oppLawyer, setOppLawyer] = useState('');
+  const [oppLawyerPhone, setOppLawyerPhone] = useState('');
+
+  // Profile Drawer & Delete Confirm
+  const [selectedClient, setSelectedClient] = useState<Client | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Client | null>(null);
+
+  // Standalone Conflict Check Tool
+  const [conflictQueryName, setConflictQueryName] = useState('');
+  const [conflictQueryId, setConflictQueryId] = useState('');
+  const [conflictResults, setConflictResults] = useState<ConflictMatch[] | null>(null);
+
+  const activeClients = useMemo(
+    () =>
+      data.clients
+        .filter((c) => !c.isDeleted)
+        .filter((c) => (typeFilter === 'all' ? true : c.clientType === typeFilter))
+        .filter((c) => {
+          if (!search.trim()) return true;
+          const q = normalizeArabic(search);
+          return (
+            normalizeArabic(c.fullName).includes(q) ||
+            (c.nationalOrCommercialId ?? '').includes(search.trim()) ||
+            c.phone.includes(search.trim()) ||
+            c.clientCode.toLowerCase().includes(search.trim().toLowerCase())
+          );
+        }),
+    [data.clients, search, typeFilter]
+  );
+
+  const activeOpponents = useMemo(
+    () =>
+      data.opponents
+        .filter((o) => !o.isDeleted)
+        .filter((o) => {
+          if (!search.trim()) return true;
+          const q = normalizeArabic(search);
+          return (
+            normalizeArabic(o.fullName).includes(q) ||
+            (o.nationalOrCommercialId ?? '').includes(search.trim())
+          );
+        }),
+    [data.opponents, search]
+  );
+
+  const openNewClientModal = () => {
+    setEditingClient(null);
+    setFullName('');
+    setClientType('individual');
+    setNationalOrCommercialId('');
+    setPhone('');
+    setSecondaryPhone('');
+    setEmail('');
+    setCity('عمّان');
+    setAddress('');
+    setRepresentativeName('');
+    setNotes('');
+    setStatus('active');
+    setFormConflicts([]);
+    setClientModalOpen(true);
+  };
+
+  const openEditClientModal = (c: Client) => {
+    setEditingClient(c);
+    setFullName(c.fullName);
+    setClientType(c.clientType);
+    setNationalOrCommercialId(c.nationalOrCommercialId ?? '');
+    setPhone(c.phone);
+    setSecondaryPhone(c.secondaryPhone ?? '');
+    setEmail(c.email ?? '');
+    setCity(c.city ?? 'عمّان');
+    setAddress(c.address ?? '');
+    setRepresentativeName(c.representativeName ?? '');
+    setNotes(c.notes ?? '');
+    setStatus(c.status);
+    setFormConflicts([]);
+    setClientModalOpen(true);
+  };
+
+  const runLiveConflictPreview = (nameVal: string, idVal: string) => {
+    const matches = checkConflictOfInterest(
+      nameVal,
+      idVal,
+      data.clients.filter((c) => c.id !== editingClient?.id),
+      data.opponents
+    );
+    setFormConflicts(matches);
+  };
+
+  const handleSaveClient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fullName.trim() || !phone.trim()) return;
+    setSaving(true);
+    try {
+      const isNew = !editingClient;
+      const id = editingClient?.id ?? makeSafeId('cl');
+      const clientCode =
+        editingClient?.clientCode ??
+        `CL-${new Date().getFullYear()}-${String(data.clients.length + 1).padStart(3, '0')}`;
+
+      await saveEntity(
+        user,
+        'clients',
+        id,
+        {
+          clientCode,
+          clientType,
+          fullName: cleanText(fullName, 160),
+          nationalOrCommercialId: cleanText(nationalOrCommercialId, 60),
+          phone: cleanText(phone, 40),
+          secondaryPhone: cleanText(secondaryPhone, 40),
+          email: cleanText(email, 160),
+          city: cleanText(city, 80),
+          address: cleanText(address, 300),
+          representativeName: cleanText(representativeName, 120),
+          notes: cleanText(notes, 2000),
+          status,
+          isDeleted: editingClient?.isDeleted ?? false,
+          createdBy: editingClient?.createdBy ?? user.uid,
+        },
+        isNew,
+        isNew ? `إضافة موكل جديد: ${fullName}` : `تحديث بيانات الموكل: ${fullName}`
+      );
+      setClientModalOpen(false);
+      await onRefresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveOpponent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!oppName.trim()) return;
+    setSaving(true);
+    try {
+      const id = makeSafeId('opp');
+      await saveEntity(
+        user,
+        'opponents',
+        id,
+        {
+          fullName: cleanText(oppName, 160),
+          opponentType: oppType,
+          nationalOrCommercialId: cleanText(oppNatId, 60),
+          phone: cleanText(oppPhone, 40),
+          opposingLawyerName: cleanText(oppLawyer, 160),
+          opposingLawyerPhone: cleanText(oppLawyerPhone, 40),
+          isDeleted: false,
+          createdBy: user.uid,
+        },
+        true,
+        `تسجيل خصم جديد: ${oppName}`
+      );
+      setOppModalOpen(false);
+      setOppName('');
+      setOppNatId('');
+      setOppPhone('');
+      setOppLawyer('');
+      setOppLawyerPhone('');
+      await onRefresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRunConflictCheck = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const matches = checkConflictOfInterest(conflictQueryName, conflictQueryId, data.clients, data.opponents);
+    setConflictResults(matches);
+    await logAudit(
+      user,
+      'conflict_check',
+      'clients',
+      'conflict_engine',
+      `فحص تضارب مصالح للاسم "${conflictQueryName}" — النتيجة: ${matches.length} تطابق`
+    );
+  };
+
+  const handleDeleteClient = async () => {
+    if (!deleteTarget) return;
+    setSaving(true);
+    try {
+      await softDeleteEntity(user, 'clients', deleteTarget.id, deleteTarget.fullName);
+      setDeleteTarget(null);
+      await onRefresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const clientDetailsStats = useMemo(() => {
+    if (!selectedClient) return null;
+    const cases = data.cases.filter((c) => !c.isDeleted && c.clientId === selectedClient.id);
+    const poas = data.poas.filter((p) => !p.isDeleted && p.clientId === selectedClient.id);
+    const fin = data.financialEntries.filter((f) => !f.isDeleted && f.clientId === selectedClient.id);
+    const agreed = fin.filter((f) => f.entryType === 'fee_agreement').reduce((s, f) => s + f.amountJod, 0);
+    const paid = fin.filter((f) => f.entryType === 'fee_payment').reduce((s, f) => s + f.amountJod, 0);
+    const expenses = fin.filter((f) => f.entryType === 'court_expense' && f.isReimbursableByClient).reduce((s, f) => s + f.amountJod, 0);
+    return { cases, poas, agreed, paid, expenses, balance: Math.max(0, agreed + expenses - paid) };
+  }, [selectedClient, data]);
+
+  return (
+    <div className="space-y-5">
+      {/* Toolbar */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 w-fit">
+          <button
+            onClick={() => setTab('clients')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+              tab === 'clients' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            الموكلون ({data.clients.filter((c) => !c.isDeleted).length})
+          </button>
+          {user.role !== 'accountant' && (
+            <button
+              onClick={() => setTab('opponents')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                tab === 'opponents' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              سجل الخصوم ({data.opponents.filter((o) => !o.isDeleted).length})
+            </button>
+          )}
+          {user.role !== 'accountant' && (
+            <button
+              onClick={() => setTab('conflict')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                tab === 'conflict' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              فحص تضارب المصالح
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {tab === 'clients' && canCreateClient(user) && (
+            <button
+              onClick={openNewClientModal}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              إضافة موكل
+            </button>
+          )}
+          {tab === 'opponents' && user.role !== 'accountant' && (
+            <button
+              onClick={() => setOppModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              تسجيل خصم
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Search & Filters */}
+      {tab !== 'conflict' && (
+        <div className="flex flex-col sm:flex-row gap-3">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={tab === 'clients' ? 'بحث بالاسم، الرقم الوطني، الهاتف، أو الرمز...' : 'بحث باسم الخصم أو الرقم الوطني...'}
+              className={`${inputClass} pr-9`}
+            />
+          </div>
+          {tab === 'clients' && (
+            <select
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+              className={`${inputClass} sm:w-48`}
+            >
+              <option value="all">جميع أنواع الموكلين</option>
+              <option value="individual">أفراد</option>
+              <option value="company">شركات ومؤسسات</option>
+              <option value="government">جهات رسمية</option>
+            </select>
+          )}
+        </div>
+      )}
+
+      {/* Clients Table */}
+      {tab === 'clients' && (
+        activeClients.length === 0 ? (
+          <EmptyState
+            title="لا يوجد موكلون مطابقون"
+            description="أضف بيانات الموكلين (أفراداً أو شركات) لربطهم تلقائياً بالقضايا والوكالات وكشوف الأتعاب."
+            actionLabel={canCreateClient(user) ? 'إضافة أول موكل' : undefined}
+            onAction={canCreateClient(user) ? openNewClientModal : undefined}
+          />
+        ) : (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-right border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs text-slate-500 dark:text-slate-400">
+                    <th className="py-3 px-4 font-medium">الرمز</th>
+                    <th className="py-3 px-4 font-medium">اسم الموكل</th>
+                    <th className="py-3 px-4 font-medium">التصنيف</th>
+                    <th className="py-3 px-4 font-medium">الرقم الوطني / التجاري</th>
+                    <th className="py-3 px-4 font-medium">الهاتف</th>
+                    <th className="py-3 px-4 font-medium">المدينة</th>
+                    <th className="py-3 px-4 font-medium">الحالة</th>
+                    <th className="py-3 px-4 font-medium">إجراءات</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                  {activeClients.map((c) => (
+                    <tr key={c.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="py-3 px-4 font-mono text-xs text-slate-500">{c.clientCode}</td>
+                      <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">{c.fullName}</td>
+                      <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{CLIENT_TYPE_LABELS[c.clientType]}</td>
+                      <td className="py-3 px-4 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                        {c.nationalOrCommercialId || '—'}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">{c.phone}</td>
+                      <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{c.city || '—'}</td>
+                      <td className="py-3 px-4">
+                        <StatusLabel
+                          tone={c.status === 'active' ? 'success' : c.status === 'archived' ? 'neutral' : 'warning'}
+                          text={CLIENT_STATUS_LABELS[c.status]}
+                        />
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => setSelectedClient(c)}
+                            className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            title="ملف الموكل"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                          {canEditClient(user) && (
+                            <button
+                              onClick={() => openEditClientModal(c)}
+                              className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                              title="تعديل"
+                            >
+                              <Edit2 className="w-4 h-4" />
+                            </button>
+                          )}
+                          {canSoftDelete(user) && (
+                            <button
+                              onClick={() => setDeleteTarget(c)}
+                              className="p-1.5 rounded-md text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                              title="نقل إلى سلة المحذوفات"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )
+      )}
+
+      {/* Opponents Table */}
+      {tab === 'opponents' && (
+        activeOpponents.length === 0 ? (
+          <EmptyState
+            title="سجل الخصوم فارغ"
+            description="يُستخدم سجل الخصوم لربط القضايا بالطرف المقابل وإجراء فحص تضارب المصالح التلقائي قبل قبول أي موكل جديد."
+            actionLabel="تسجيل أول خصم"
+            onAction={() => setOppModalOpen(true)}
+          />
+        ) : (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-right border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs text-slate-500">
+                    <th className="py-3 px-4 font-medium">اسم الخصم</th>
+                    <th className="py-3 px-4 font-medium">التصنيف</th>
+                    <th className="py-3 px-4 font-medium">الرقم الوطني / التجاري</th>
+                    <th className="py-3 px-4 font-medium">محامي الخصم</th>
+                    <th className="py-3 px-4 font-medium">هاتف محامي الخصم</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                  {activeOpponents.map((o) => (
+                    <tr key={o.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">{o.fullName}</td>
+                      <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{CLIENT_TYPE_LABELS[o.opponentType]}</td>
+                      <td className="py-3 px-4 font-mono text-xs">{o.nationalOrCommercialId || '—'}</td>
+                      <td className="py-3 px-4 text-xs text-slate-700 dark:text-slate-200">{o.opposingLawyerName || '—'}</td>
+                      <td className="py-3 px-4 font-mono text-xs">{o.opposingLawyerPhone || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )
+      )}
+
+      {/* Conflict of Interest Engine */}
+      {tab === 'conflict' && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5 max-w-2xl">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">محرك فحص تضارب المصالح (Conflict Check)</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+              قبل قبول أي توكيل جديد، افحص الاسم أو الرقم الوطني/التجاري للتأكد من عدم وجوده كخصم في قضية حالية أو سابقة لدى مكتب المحامي حمزه الشرعة. يتم توثيق كل عملية فحص تلقائياً في سجل التدقيق.
+            </p>
+          </div>
+
+          <form onSubmit={handleRunConflictCheck} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className={labelClass}>الاسم الكامل أو اسم الشركة *</label>
+              <input
+                type="text"
+                required
+                value={conflictQueryName}
+                onChange={(e) => setConflictQueryName(e.target.value)}
+                placeholder="مثال: شركة الأفق للتجارة"
+                className={inputClass}
+              />
+            </div>
+            <div>
+              <label className={labelClass}>الرقم الوطني أو الرقم التجاري (اختياري)</label>
+              <input
+                type="text"
+                value={conflictQueryId}
+                onChange={(e) => setConflictQueryId(e.target.value)}
+                placeholder="10 خانات أو رقم المنشأة"
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <button
+                type="submit"
+                className="px-5 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer"
+              >
+                إجراء الفحص وتوثيقه
+              </button>
+            </div>
+          </form>
+
+          {conflictResults !== null && (
+            <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
+              {conflictResults.length === 0 ? (
+                <div className="p-4 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex items-center gap-3 text-xs text-emerald-800 dark:text-emerald-300">
+                  <UserCheck className="w-5 h-5 shrink-0" />
+                  <span>لم يتم العثور على أي تضارب مصالح مسجّل في سجلات الموكلين أو الخصوم بالمكتب.</span>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="p-3.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 flex items-center gap-2.5 text-xs font-semibold text-red-700 dark:text-red-300">
+                    <ShieldAlert className="w-5 h-5 shrink-0" />
+                    <span>تنبيه تضارب محتمل: تم العثور على {conflictResults.length} تطابق في سجلات المكتب!</span>
+                  </div>
+                  {conflictResults.map((m) => (
+                    <div
+                      key={`${m.source}-${m.id}`}
+                      className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs"
+                    >
+                      <div>
+                        <div className="font-semibold text-slate-900 dark:text-white">{m.name}</div>
+                        <div className="text-slate-500 mt-0.5">{m.reason}</div>
+                      </div>
+                      <StatusLabel
+                        tone={m.source === 'opponent' ? 'danger' : 'warning'}
+                        text={m.source === 'opponent' ? 'خصم مسجّل' : 'موكل مسجّل'}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Client Add/Edit Modal */}
+      <Modal
+        open={clientModalOpen}
+        onClose={() => setClientModalOpen(false)}
+        title={editingClient ? 'تعديل بيانات الموكل' : 'إضافة موكل جديد'}
+        subtitle="يتم فحص تضارب المصالح تلقائياً أثناء الإدخال"
+      >
+        <form onSubmit={handleSaveClient} className="space-y-4">
+          {formConflicts.length > 0 && (
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 space-y-1">
+              <div className="font-semibold flex items-center gap-1.5">
+                <ShieldAlert className="w-4 h-4" /> تنبيه تضارب مصالح محتمل:
+              </div>
+              {formConflicts.map((m) => (
+                <div key={`${m.source}-${m.id}`}>• {m.name} — {m.reason}</div>
+              ))}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="sm:col-span-2">
+              <label className={labelClass}>الاسم الكامل / اسم الشركة *</label>
+              <input
+                type="text"
+                required
+                maxLength={160}
+                value={fullName}
+                onChange={(e) => {
+                  setFullName(e.target.value);
+                  runLiveConflictPreview(e.target.value, nationalOrCommercialId);
+                }}
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <label className={labelClass}>نوع الموكل *</label>
+              <select value={clientType} onChange={(e) => setClientType(e.target.value as ClientType)} className={inputClass}>
+                <option value="individual">فرد</option>
+                <option value="company">شركة / مؤسسة</option>
+                <option value="government">جهة رسمية</option>
+              </select>
+            </div>
+
+            <div>
+              <label className={labelClass}>الرقم الوطني / الرقم الوطني للمنشأة</label>
+              <input
+                type="text"
+                maxLength={60}
+                value={nationalOrCommercialId}
+                onChange={(e) => {
+                  setNationalOrCommercialId(e.target.value);
+                  runLiveConflictPreview(fullName, e.target.value);
+                }}
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+
+            <div>
+              <label className={labelClass}>رقم الهاتف الرئيسي *</label>
+              <input
+                type="text"
+                required
+                maxLength={40}
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="079XXXXXXX"
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+
+            <div>
+              <label className={labelClass}>هاتف إضافي</label>
+              <input
+                type="text"
+                maxLength={40}
+                value={secondaryPhone}
+                onChange={(e) => setSecondaryPhone(e.target.value)}
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+
+            <div>
+              <label className={labelClass}>البريد الإلكتروني</label>
+              <input type="email" maxLength={160} value={email} onChange={(e) => setEmail(e.target.value)} className={inputClass} />
+            </div>
+
+            <div>
+              <label className={labelClass}>المدينة / المحافظة</label>
+              <select value={city} onChange={(e) => setCity(e.target.value)} className={inputClass}>
+                {JORDAN_CITIES.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+
+            {clientType !== 'individual' && (
+              <div className="sm:col-span-2">
+                <label className={labelClass}>المفوض بالتوقيع / جهة الاتصال</label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={representativeName}
+                  onChange={(e) => setRepresentativeName(e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+            )}
+
+            <div className="sm:col-span-2">
+              <label className={labelClass}>العنوان التفصيلي</label>
+              <input type="text" maxLength={300} value={address} onChange={(e) => setAddress(e.target.value)} className={inputClass} />
+            </div>
+
+            <div>
+              <label className={labelClass}>حالة الموكل</label>
+              <select value={status} onChange={(e) => setStatus(e.target.value as ClientStatus)} className={inputClass}>
+                <option value="active">نشط</option>
+                <option value="inactive">غير نشط</option>
+                <option value="archived">مؤرشف</option>
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className={labelClass}>ملاحظات إدارية</label>
+              <textarea rows={3} maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} className={inputClass} />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setClientModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
+            >
+              إلغاء
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 text-xs font-medium rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer disabled:opacity-50"
+            >
+              {saving ? 'جارٍ الحفظ...' : editingClient ? 'حفظ التعديلات' : 'حفظ الموكل'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Opponent Modal */}
+      <Modal open={oppModalOpen} onClose={() => setOppModalOpen(false)} title="تسجيل خصم جديد" maxWidthClass="max-w-lg">
+        <form onSubmit={handleSaveOpponent} className="space-y-4">
+          <div>
+            <label className={labelClass}>اسم الخصم *</label>
+            <input type="text" required maxLength={160} value={oppName} onChange={(e) => setOppName(e.target.value)} className={inputClass} />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className={labelClass}>التصنيف</label>
+              <select value={oppType} onChange={(e) => setOppType(e.target.value as ClientType)} className={inputClass}>
+                <option value="individual">فرد</option>
+                <option value="company">شركة / مؤسسة</option>
+                <option value="government">جهة رسمية</option>
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>الرقم الوطني / التجاري</label>
+              <input type="text" maxLength={60} value={oppNatId} onChange={(e) => setOppNatId(e.target.value)} className={`${inputClass} font-mono`} />
+            </div>
+            <div>
+              <label className={labelClass}>اسم محامي الخصم</label>
+              <input type="text" maxLength={160} value={oppLawyer} onChange={(e) => setOppLawyer(e.target.value)} className={inputClass} />
+            </div>
+            <div>
+              <label className={labelClass}>هاتف محامي الخصم</label>
+              <input type="text" maxLength={40} value={oppLawyerPhone} onChange={(e) => setOppLawyerPhone(e.target.value)} className={`${inputClass} font-mono`} />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setOppModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
+              إلغاء
+            </button>
+            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer disabled:opacity-50">
+              {saving ? 'جارٍ الحفظ...' : 'حفظ الخصم'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Client Profile Detail Modal */}
+      <Modal
+        open={Boolean(selectedClient)}
+        onClose={() => setSelectedClient(null)}
+        title={selectedClient?.fullName || 'ملف الموكل'}
+        subtitle={selectedClient ? `${selectedClient.clientCode} · ${CLIENT_TYPE_LABELS[selectedClient.clientType]}` : ''}
+      >
+        {selectedClient && clientDetailsStats && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs bg-slate-50 dark:bg-slate-950 p-4 rounded-lg border border-slate-200 dark:border-slate-800">
+              <div>
+                <div className="text-slate-500">الهاتف</div>
+                <div className="font-mono font-semibold mt-0.5">{selectedClient.phone}</div>
+              </div>
+              <div>
+                <div className="text-slate-500">الرقم الوطني / التجاري</div>
+                <div className="font-mono font-semibold mt-0.5">{selectedClient.nationalOrCommercialId || '—'}</div>
+              </div>
+              <div>
+                <div className="text-slate-500">المدينة</div>
+                <div className="font-semibold mt-0.5">{selectedClient.city || '—'}</div>
+              </div>
+              <div>
+                <div className="text-slate-500">عدد القضايا</div>
+                <div className="font-mono font-semibold mt-0.5">{clientDetailsStats.cases.length}</div>
+              </div>
+              <div>
+                <div className="text-slate-500">عدد الوكالات</div>
+                <div className="font-mono font-semibold mt-0.5">{clientDetailsStats.poas.length}</div>
+              </div>
+              <div>
+                <div className="text-slate-500">الرصيد المتبقي</div>
+                <div className="font-mono font-semibold mt-0.5 text-[#1E3A5F] dark:text-sky-400">
+                  {formatJod(clientDetailsStats.balance)}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-2">القضايا المرتبطة</h4>
+              {clientDetailsStats.cases.length === 0 ? (
+                <p className="text-xs text-slate-500">لا توجد قضايا مسجلة لهذا الموكل بعد.</p>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg">
+                  {clientDetailsStats.cases.map((c) => (
+                    <button
+                      key={c.id}
+                      onClick={() => {
+                        setSelectedClient(null);
+                        onOpenCase(c.id);
+                      }}
+                      className="w-full px-3.5 py-2.5 text-right hover:bg-slate-50 dark:hover:bg-slate-800/50 flex items-center justify-between text-xs cursor-pointer"
+                    >
+                      <span className="font-semibold text-slate-900 dark:text-white">{c.title}</span>
+                      <span className="font-mono text-slate-500">{c.caseNumber} · {c.courtName}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <ConfirmActionModal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteClient}
+        title="نقل الموكل إلى سلة المحذوفات"
+        description={`سيتم نقل الموكل «${deleteTarget?.fullName}» إلى سلة المحذوفات (حذف ناعم قابل للاستعادة خلال 30 يوماً بصلاحية المالك).`}
+        confirmLabel="نقل إلى سلة المحذوفات"
+        danger
+        busy={saving}
+      />
+    </div>
+  );
+};

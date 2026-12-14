@@ -1,0 +1,530 @@
+import React, { useMemo, useState } from 'react';
+import { Printer, Download, BarChart3, Calendar, AlertTriangle, Banknote, Briefcase } from 'lucide-react';
+import type { CaseStatus, OfficeDataBundle, UserProfile } from '../types/legal';
+import {
+  CASE_STATUS_LABELS,
+  CASE_TYPE_LABELS,
+  FINANCIAL_TYPE_LABELS,
+  formatJod,
+  HEARING_STATUS_LABELS,
+  PROCEDURE_STATUS_LABELS,
+  PROCEDURE_TYPE_LABELS,
+  todayIso,
+} from '../lib/jordanCatalog';
+import { logAudit } from '../lib/firestoreService';
+import { inputClass, labelClass, StatusLabel } from '../components/UiPrimitives';
+
+interface ReportsViewProps {
+  user: UserProfile;
+  data: OfficeDataBundle;
+}
+
+type ReportKind = 'cases' | 'hearings' | 'deadlines' | 'finances' | 'workload';
+
+function downloadCsv(filename: string, headers: string[], rows: Array<Array<string | number>>) {
+  const escapeCell = (cell: string | number) => {
+    const str = String(cell ?? '').replace(/"/g, '""');
+    return `"${str}"`;
+  };
+  const csvContent =
+    '\uFEFF' + [headers.map(escapeCell).join(','), ...rows.map((r) => r.map(escapeCell).join(','))].join('\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
+  const [reportKind, setReportKind] = useState<ReportKind>('cases');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
+
+  const canExport = user.role === 'owner' || user.canExport === true;
+  const canViewFinances = ['owner', 'senior_lawyer', 'accountant'].includes(user.role);
+  const today = todayIso();
+
+  const activeCases = useMemo(
+    () =>
+      data.cases
+        .filter((c) => !c.isDeleted)
+        .filter((c) => (!fromDate || c.registrationDate >= fromDate) && (!toDate || c.registrationDate <= toDate)),
+    [data.cases, fromDate, toDate]
+  );
+
+  const casesByStatus = useMemo(() => {
+    const map = new Map<CaseStatus, number>();
+    for (const c of activeCases) {
+      map.set(c.status, (map.get(c.status) ?? 0) + 1);
+    }
+    return Array.from(map.entries());
+  }, [activeCases]);
+
+  const hearingsReport = useMemo(
+    () =>
+      data.hearings
+        .filter((h) => !h.isDeleted)
+        .filter((h) => (!fromDate || h.hearingDate >= fromDate) && (!toDate || h.hearingDate <= toDate))
+        .sort((a, b) => `${a.hearingDate} ${a.hearingTime}`.localeCompare(`${b.hearingDate} ${b.hearingTime}`)),
+    [data.hearings, fromDate, toDate]
+  );
+
+  const deadlinesReport = useMemo(
+    () =>
+      data.procedures
+        .filter((p) => !p.isDeleted && !['completed', 'cancelled'].includes(p.status))
+        .filter((p) => (!fromDate || p.dueDate >= fromDate) && (!toDate || p.dueDate <= toDate))
+        .sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
+    [data.procedures, fromDate, toDate]
+  );
+
+  const financeReport = useMemo(() => {
+    const rows = data.financialEntries
+      .filter((f) => !f.isDeleted)
+      .filter((f) => (!fromDate || f.entryDate >= fromDate) && (!toDate || f.entryDate <= toDate))
+      .sort((a, b) => b.entryDate.localeCompare(a.entryDate));
+    const totals = {
+      agreed: rows.filter((r) => r.entryType === 'fee_agreement').reduce((s, r) => s + r.amountJod, 0),
+      collected: rows.filter((r) => r.entryType === 'fee_payment').reduce((s, r) => s + r.amountJod, 0),
+      court: rows.filter((r) => r.entryType === 'court_expense').reduce((s, r) => s + r.amountJod, 0),
+      office: rows.filter((r) => r.entryType === 'office_expense').reduce((s, r) => s + r.amountJod, 0),
+      refunds: rows.filter((r) => r.entryType === 'refund').reduce((s, r) => s + r.amountJod, 0),
+    };
+    return { rows, totals };
+  }, [data.financialEntries, fromDate, toDate]);
+
+  const workloadReport = useMemo(() => {
+    const map = new Map<
+      string,
+      { name: string; activeCases: number; upcomingHearings: number; openTasks: number }
+    >();
+    for (const u of data.users.filter((x) => x.isActive)) {
+      map.set(u.uid, { name: u.fullName, activeCases: 0, upcomingHearings: 0, openTasks: 0 });
+    }
+    for (const c of data.cases.filter((x) => !x.isDeleted && !['closed', 'archived'].includes(x.status))) {
+      const curr = map.get(c.assignedLawyerId) ?? {
+        name: c.assignedLawyerName,
+        activeCases: 0,
+        upcomingHearings: 0,
+        openTasks: 0,
+      };
+      curr.activeCases += 1;
+      map.set(c.assignedLawyerId, curr);
+    }
+    for (const h of data.hearings.filter((x) => !x.isDeleted && x.status === 'scheduled' && x.hearingDate >= today)) {
+      const curr = map.get(h.assignedLawyerId);
+      if (curr) curr.upcomingHearings += 1;
+    }
+    for (const t of data.tasks.filter((x) => !x.isDeleted && !['done', 'cancelled'].includes(x.status))) {
+      const curr = map.get(t.assignedToUserId);
+      if (curr) curr.openTasks += 1;
+    }
+    return Array.from(map.values());
+  }, [data.users, data.cases, data.hearings, data.tasks, today]);
+
+  const handleExportCsv = async () => {
+    if (!canExport) return;
+    const stamp = todayIso();
+
+    if (reportKind === 'cases') {
+      downloadCsv(
+        `report-cases-${stamp}.csv`,
+        ['رقم القضية', 'العنوان', 'النوع', 'المحكمة', 'الموكل', 'المحامي المسؤول', 'تاريخ التسجيل', 'الحالة'],
+        activeCases.map((c) => [
+          c.caseNumber,
+          c.title,
+          CASE_TYPE_LABELS[c.caseType],
+          c.courtName,
+          c.clientNameSnapshot,
+          c.assignedLawyerName,
+          c.registrationDate,
+          CASE_STATUS_LABELS[c.status],
+        ])
+      );
+    } else if (reportKind === 'hearings') {
+      downloadCsv(
+        `report-hearings-${stamp}.csv`,
+        ['التاريخ', 'الوقت', 'رقم القضية', 'الموكل', 'المحكمة', 'الغرض', 'الحالة'],
+        hearingsReport.map((h) => [
+          h.hearingDate,
+          h.hearingTime,
+          h.caseNumberSnapshot ?? '',
+          h.clientNameSnapshot ?? '',
+          h.courtNameSnapshot ?? '',
+          h.purpose,
+          HEARING_STATUS_LABELS[h.status],
+        ])
+      );
+    } else if (reportKind === 'deadlines') {
+      downloadCsv(
+        `report-deadlines-${stamp}.csv`,
+        ['تاريخ الاستحقاق', 'رقم القضية', 'نوع الإجراء', 'العنوان', 'مدة حتمية', 'الحالة'],
+        deadlinesReport.map((p) => [
+          p.dueDate,
+          p.caseNumberSnapshot ?? '',
+          PROCEDURE_TYPE_LABELS[p.procedureType],
+          p.title,
+          p.isStatutoryDeadline ? 'نعم' : 'لا',
+          PROCEDURE_STATUS_LABELS[p.status],
+        ])
+      );
+    } else if (reportKind === 'finances' && canViewFinances) {
+      downloadCsv(
+        `report-finances-${stamp}.csv`,
+        ['التاريخ', 'النوع', 'الموكل', 'رقم القضية', 'المبلغ (د.أ)', 'رقم السند', 'البيان'],
+        financeReport.rows.map((f) => [
+          f.entryDate,
+          FINANCIAL_TYPE_LABELS[f.entryType],
+          f.clientNameSnapshot ?? '',
+          f.caseNumberSnapshot ?? '',
+          f.amountJod.toFixed(3),
+          f.receiptNumber ?? '',
+          f.description,
+        ])
+      );
+    } else if (reportKind === 'workload') {
+      downloadCsv(
+        `report-workload-${stamp}.csv`,
+        ['العضو', 'القضايا النشطة', 'الجلسات القادمة', 'المهام المفتوحة'],
+        workloadReport.map((w) => [w.name, w.activeCases, w.upcomingHearings, w.openTasks])
+      );
+    }
+
+    await logAudit(user, 'export', 'reports', reportKind, `تصدير تقرير CSV من نوع (${reportKind})`);
+    setExportNotice('تم تصدير ملف CSV بترميز عربي UTF-8 وتوثيق العملية في سجل التدقيق.');
+    setTimeout(() => setExportNotice(null), 4000);
+  };
+
+  const tabs: Array<{ id: ReportKind; label: string; icon: React.ComponentType<{ className?: string }>; hidden?: boolean }> = [
+    { id: 'cases', label: 'تقرير القضايا', icon: Briefcase },
+    { id: 'hearings', label: 'كشف الجلسات', icon: Calendar },
+    { id: 'deadlines', label: 'المواعيد والمدد الحتمية', icon: AlertTriangle },
+    { id: 'finances', label: 'التقرير المالي (د.أ)', icon: Banknote, hidden: !canViewFinances },
+    { id: 'workload', label: 'توزيع أعباء الفريق', icon: BarChart3 },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+        <div>
+          <h1 className="text-lg font-bold text-slate-900 dark:text-white">التقارير الإدارية والمالية</h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            تقارير قابلة للطباعة بتنسيق عربي RTL والتصدير إلى CSV مع تسجيل كل عملية تصدير في سجل التدقيق.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <Printer className="w-4 h-4" />
+            طباعة / PDF
+          </button>
+          {canExport && (
+            <button
+              onClick={() => void handleExportCsv()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              تصدير CSV
+            </button>
+          )}
+        </div>
+      </div>
+
+      {exportNotice && (
+        <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-300 no-print">
+          {exportNotice}
+        </div>
+      )}
+
+      {/* Report Tabs + Date Filters */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-4 no-print">
+        <div className="flex flex-wrap gap-2">
+          {tabs
+            .filter((t) => !t.hidden)
+            .map((t) => {
+              const Icon = t.icon;
+              const active = reportKind === t.id;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => setReportKind(t.id)}
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#1E3A5F] text-white'
+                      : 'border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {t.label}
+                </button>
+              );
+            })}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div>
+            <label className={labelClass}>من تاريخ</label>
+            <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className={inputClass} />
+          </div>
+          <div>
+            <label className={labelClass}>إلى تاريخ</label>
+            <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className={inputClass} />
+          </div>
+          <div className="flex items-end">
+            <button
+              onClick={() => {
+                setFromDate('');
+                setToDate('');
+              }}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              إعادة ضبط الفترة
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Printable Header */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-5">
+        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              {data.settings?.officeName || 'مكتب المحامي حمزه الشرعة'}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {tabs.find((t) => t.id === reportKind)?.label} • تاريخ الإصدار: {today}
+            </p>
+          </div>
+          <div className="text-xs text-slate-500 tabular-nums">
+            {fromDate || toDate ? `الفترة: ${fromDate || 'البداية'} ← ${toDate || 'الآن'}` : 'كامل السجل المتاح'}
+          </div>
+        </div>
+
+        {/* CASES REPORT */}
+        {reportKind === 'cases' && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <div className="text-[11px] text-slate-500">إجمالي القضايا</div>
+                <div className="text-lg font-bold tabular-nums mt-0.5">{activeCases.length}</div>
+              </div>
+              {casesByStatus.slice(0, 3).map(([st, count]) => (
+                <div
+                  key={st}
+                  className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                >
+                  <div className="text-[11px] text-slate-500">{CASE_STATUS_LABELS[st]}</div>
+                  <div className="text-lg font-bold tabular-nums mt-0.5">{count}</div>
+                </div>
+              ))}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-right text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-950 border-y border-slate-200 dark:border-slate-800 text-slate-500">
+                  <tr>
+                    <th className="py-2.5 px-3">رقم القضية</th>
+                    <th className="py-2.5 px-3">العنوان</th>
+                    <th className="py-2.5 px-3">النوع</th>
+                    <th className="py-2.5 px-3">المحكمة</th>
+                    <th className="py-2.5 px-3">الموكل</th>
+                    <th className="py-2.5 px-3">المحامي</th>
+                    <th className="py-2.5 px-3">الحالة</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {activeCases.map((c) => (
+                    <tr key={c.id}>
+                      <td className="py-2.5 px-3 font-semibold tabular-nums">{c.caseNumber}</td>
+                      <td className="py-2.5 px-3">{c.title}</td>
+                      <td className="py-2.5 px-3">{CASE_TYPE_LABELS[c.caseType]}</td>
+                      <td className="py-2.5 px-3">{c.courtName}</td>
+                      <td className="py-2.5 px-3">{c.clientNameSnapshot}</td>
+                      <td className="py-2.5 px-3">{c.assignedLawyerName}</td>
+                      <td className="py-2.5 px-3">{CASE_STATUS_LABELS[c.status]}</td>
+                    </tr>
+                  ))}
+                  {activeCases.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-slate-400">
+                        لا توجد قضايا في الفترة المحددة.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* HEARINGS REPORT */}
+        {reportKind === 'hearings' && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-950 border-y border-slate-200 dark:border-slate-800 text-slate-500">
+                <tr>
+                  <th className="py-2.5 px-3">التاريخ والوقت</th>
+                  <th className="py-2.5 px-3">رقم القضية</th>
+                  <th className="py-2.5 px-3">الموكل</th>
+                  <th className="py-2.5 px-3">المحكمة</th>
+                  <th className="py-2.5 px-3">الغرض</th>
+                  <th className="py-2.5 px-3">الحالة</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {hearingsReport.map((h) => (
+                  <tr key={h.id}>
+                    <td className="py-2.5 px-3 tabular-nums font-semibold">
+                      {h.hearingDate} — {h.hearingTime}
+                    </td>
+                    <td className="py-2.5 px-3 tabular-nums">{h.caseNumberSnapshot || '—'}</td>
+                    <td className="py-2.5 px-3">{h.clientNameSnapshot || '—'}</td>
+                    <td className="py-2.5 px-3">{h.courtNameSnapshot || '—'}</td>
+                    <td className="py-2.5 px-3">{h.purpose}</td>
+                    <td className="py-2.5 px-3">{HEARING_STATUS_LABELS[h.status]}</td>
+                  </tr>
+                ))}
+                {hearingsReport.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-slate-400">
+                      لا توجد جلسات مسجّلة في هذه الفترة.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* DEADLINES REPORT */}
+        {reportKind === 'deadlines' && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-950 border-y border-slate-200 dark:border-slate-800 text-slate-500">
+                <tr>
+                  <th className="py-2.5 px-3">تاريخ الاستحقاق</th>
+                  <th className="py-2.5 px-3">القضية</th>
+                  <th className="py-2.5 px-3">النوع</th>
+                  <th className="py-2.5 px-3">الإجراء</th>
+                  <th className="py-2.5 px-3">تصنيف المدة</th>
+                  <th className="py-2.5 px-3">الحالة</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {deadlinesReport.map((p) => (
+                  <tr key={p.id}>
+                    <td className="py-2.5 px-3 tabular-nums font-semibold">{p.dueDate}</td>
+                    <td className="py-2.5 px-3 tabular-nums">{p.caseNumberSnapshot || '—'}</td>
+                    <td className="py-2.5 px-3">{PROCEDURE_TYPE_LABELS[p.procedureType]}</td>
+                    <td className="py-2.5 px-3">{p.title}</td>
+                    <td className="py-2.5 px-3">
+                      <StatusLabel
+                        tone={p.isStatutoryDeadline ? 'danger' : 'neutral'}
+                        text={p.isStatutoryDeadline ? 'مدة قانونية حتمية' : 'إجراء اعتيادي'}
+                      />
+                    </td>
+                    <td className="py-2.5 px-3">{PROCEDURE_STATUS_LABELS[p.status]}</td>
+                  </tr>
+                ))}
+                {deadlinesReport.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-slate-400">
+                      لا توجد إجراءات مفتوحة أو مدد حتمية في هذه الفترة.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* FINANCES REPORT */}
+        {reportKind === 'finances' && canViewFinances && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <div className="text-[11px] text-slate-500">اتفاقيات الأتعاب</div>
+                <div className="text-base font-bold tabular-nums mt-0.5">{formatJod(financeReport.totals.agreed)}</div>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <div className="text-[11px] text-slate-500">المقبوضات</div>
+                <div className="text-base font-bold text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
+                  {formatJod(financeReport.totals.collected)}
+                </div>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <div className="text-[11px] text-slate-500">رسوم المحاكم</div>
+                <div className="text-base font-bold tabular-nums mt-0.5">{formatJod(financeReport.totals.court)}</div>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <div className="text-[11px] text-slate-500">مصاريف المكتب</div>
+                <div className="text-base font-bold tabular-nums mt-0.5">{formatJod(financeReport.totals.office)}</div>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-right text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-950 border-y border-slate-200 dark:border-slate-800 text-slate-500">
+                  <tr>
+                    <th className="py-2.5 px-3">التاريخ</th>
+                    <th className="py-2.5 px-3">النوع</th>
+                    <th className="py-2.5 px-3">الموكل</th>
+                    <th className="py-2.5 px-3">البيان</th>
+                    <th className="py-2.5 px-3">المبلغ (د.أ)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {financeReport.rows.map((f) => (
+                    <tr key={f.id}>
+                      <td className="py-2.5 px-3 tabular-nums">{f.entryDate}</td>
+                      <td className="py-2.5 px-3">{FINANCIAL_TYPE_LABELS[f.entryType]}</td>
+                      <td className="py-2.5 px-3">{f.clientNameSnapshot || 'مكتب المحامي'}</td>
+                      <td className="py-2.5 px-3">{f.description}</td>
+                      <td className="py-2.5 px-3 font-bold tabular-nums">{formatJod(f.amountJod)}</td>
+                    </tr>
+                  ))}
+                  {financeReport.rows.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-slate-400">
+                        لا توجد قيود مالية في الفترة المحددة.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* WORKLOAD REPORT */}
+        {reportKind === 'workload' && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-950 border-y border-slate-200 dark:border-slate-800 text-slate-500">
+                <tr>
+                  <th className="py-2.5 px-3">عضو المكتب</th>
+                  <th className="py-2.5 px-3">القضايا النشطة</th>
+                  <th className="py-2.5 px-3">الجلسات القادمة</th>
+                  <th className="py-2.5 px-3">المهام المفتوحة</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {workloadReport.map((w) => (
+                  <tr key={w.name}>
+                    <td className="py-2.5 px-3 font-semibold">{w.name}</td>
+                    <td className="py-2.5 px-3 tabular-nums">{w.activeCases}</td>
+                    <td className="py-2.5 px-3 tabular-nums">{w.upcomingHearings}</td>
+                    <td className="py-2.5 px-3 tabular-nums">{w.openTasks}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

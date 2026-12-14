@@ -1,0 +1,755 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Plus,
+  Search,
+  FileText,
+  ExternalLink,
+  Sparkles,
+  Trash2,
+  Edit2,
+  Shield,
+  FolderArchive,
+  Eye,
+} from 'lucide-react';
+import type {
+  ConfidentialityLevel,
+  DocumentCategory,
+  LegalDocument,
+  OfficeDataBundle,
+  StorageMode,
+  UserProfile,
+} from '../types/legal';
+import {
+  CONFIDENTIALITY_LABELS,
+  DOCUMENT_CATEGORY_LABELS,
+  formatTimestamp,
+  normalizeArabic,
+} from '../lib/jordanCatalog';
+import {
+  addTimelineEvent,
+  cleanText,
+  makeSafeId,
+  saveEntity,
+  softDeleteEntity,
+} from '../lib/firestoreService';
+import { canSoftDelete } from '../lib/permissions';
+import {
+  ConfirmActionModal,
+  EmptyState,
+  inputClass,
+  labelClass,
+  Modal,
+  StatusLabel,
+} from '../components/UiPrimitives';
+
+interface DocumentsViewProps {
+  user: UserProfile;
+  data: OfficeDataBundle;
+  onRefresh: () => Promise<void>;
+  onOpenCase: (caseId: string) => void;
+  onSendDocumentToAi: (docItem: LegalDocument) => void;
+}
+
+const STORAGE_MODE_LABELS: Record<StorageMode, string> = {
+  physical_archive_ref: 'مرجع أرشيف ورقي / خزنة المكتب',
+  external_link: 'رابط أرشيف سحابي آمن (Drive / OneDrive)',
+  firebase_storage: 'Firebase Storage (يتطلب ترقية Blaze)',
+};
+
+const AI_STATUS_LABELS: Record<LegalDocument['aiStatus'], string> = {
+  never_sent: 'لم يُرسل للذكاء الاصطناعي',
+  analyzed_redacted: 'تم تحليله (مع إخفاء الهوية)',
+  analyzed_with_consent: 'تم تحليله بموافقة صريحة',
+};
+
+export const DocumentsView: React.FC<DocumentsViewProps> = ({
+  user,
+  data,
+  onRefresh,
+  onOpenCase,
+  onSendDocumentToAi,
+}) => {
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [confFilter, setConfFilter] = useState<string>('all');
+  const [caseFilter, setCaseFilter] = useState<string>('all');
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<LegalDocument | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<LegalDocument | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<LegalDocument | null>(null);
+
+  // Form fields
+  const [title, setTitle] = useState('');
+  const [category, setCategory] = useState<DocumentCategory>('pleading');
+  const [caseId, setCaseId] = useState('');
+  const [clientId, setClientId] = useState('');
+  const [version, setVersion] = useState(1);
+  const [confidentialityLevel, setConfidentialityLevel] = useState<ConfidentialityLevel>('normal');
+  const [storageMode, setStorageMode] = useState<StorageMode>('physical_archive_ref');
+  const [storagePathOrUrl, setStoragePathOrUrl] = useState('');
+  const [fileName, setFileName] = useState('');
+  const [extractedTextSummary, setExtractedTextSummary] = useState('');
+  const [retentionUntil, setRetentionUntil] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const canCreate = user.role !== 'accountant';
+  const canUseAi = user.role !== 'accountant' && user.role !== 'secretary' && user.canUseAi !== false;
+
+  const activeCases = useMemo(() => data.cases.filter((c) => !c.isDeleted), [data.cases]);
+  const activeClients = useMemo(() => data.clients.filter((c) => !c.isDeleted), [data.clients]);
+
+  const filteredDocs = useMemo(() => {
+    const q = normalizeArabic(search);
+    return data.documents
+      .filter((d) => !d.isDeleted)
+      .filter((d) => (categoryFilter === 'all' ? true : d.category === categoryFilter))
+      .filter((d) => (confFilter === 'all' ? true : d.confidentialityLevel === confFilter))
+      .filter((d) => (caseFilter === 'all' ? true : d.caseId === caseFilter))
+      .filter((d) => {
+        if (!q) return true;
+        const haystack = normalizeArabic(
+          `${d.title} ${d.caseNumberSnapshot ?? ''} ${d.fileName ?? ''} ${d.storagePathOrUrl ?? ''} ${d.extractedTextSummary ?? ''}`
+        );
+        return haystack.includes(q);
+      });
+  }, [data.documents, search, categoryFilter, confFilter, caseFilter]);
+
+  const allowedConfidentialityOptions: ConfidentialityLevel[] = useMemo(() => {
+    if (user.role === 'owner') return ['normal', 'restricted', 'owner_only'];
+    if (user.role === 'senior_lawyer') return ['normal', 'restricted'];
+    return ['normal'];
+  }, [user.role]);
+
+  const openNew = () => {
+    setEditing(null);
+    setTitle('');
+    setCategory('pleading');
+    setCaseId('');
+    setClientId('');
+    setVersion(1);
+    setConfidentialityLevel('normal');
+    setStorageMode('physical_archive_ref');
+    setStoragePathOrUrl('');
+    setFileName('');
+    setExtractedTextSummary('');
+    setRetentionUntil('');
+    setModalOpen(true);
+  };
+
+  const openEdit = (docItem: LegalDocument) => {
+    setEditing(docItem);
+    setTitle(docItem.title);
+    setCategory(docItem.category);
+    setCaseId(docItem.caseId ?? '');
+    setClientId(docItem.clientId ?? '');
+    setVersion(docItem.version || 1);
+    setConfidentialityLevel(docItem.confidentialityLevel);
+    setStorageMode(docItem.storageMode);
+    setStoragePathOrUrl(docItem.storagePathOrUrl ?? '');
+    setFileName(docItem.fileName ?? '');
+    setExtractedTextSummary(docItem.extractedTextSummary ?? '');
+    setRetentionUntil(docItem.retentionUntil ?? '');
+    setModalOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+    setSaving(true);
+    try {
+      const linkedCase = activeCases.find((c) => c.id === caseId);
+      const docId = editing ? editing.id : makeSafeId('doc');
+      const assignedLawyerId = linkedCase?.assignedLawyerId || user.uid;
+      const safeConf: ConfidentialityLevel = allowedConfidentialityOptions.includes(confidentialityLevel)
+        ? confidentialityLevel
+        : 'normal';
+
+      const payload: Record<string, unknown> = {
+        caseId: linkedCase?.id || undefined,
+        caseNumberSnapshot: linkedCase?.caseNumber || undefined,
+        clientId: clientId || linkedCase?.clientId || undefined,
+        assignedLawyerId,
+        title: cleanText(title, 200),
+        category,
+        version: Math.max(1, Math.min(999, Number(version) || 1)),
+        confidentialityLevel: safeConf,
+        storageMode: storageMode === 'firebase_storage' ? 'external_link' : storageMode,
+        storagePathOrUrl: storagePathOrUrl.trim() ? cleanText(storagePathOrUrl, 600) : undefined,
+        fileName: fileName.trim() ? cleanText(fileName, 240) : undefined,
+        extractedTextSummary: extractedTextSummary.trim()
+          ? cleanText(extractedTextSummary, 12000)
+          : undefined,
+        aiStatus: editing ? editing.aiStatus : 'never_sent',
+        retentionUntil: retentionUntil.trim() ? cleanText(retentionUntil, 32) : undefined,
+        isDeleted: false,
+        createdBy: editing ? editing.createdBy : user.uid,
+      };
+
+      await saveEntity(
+        user,
+        'documents',
+        docId,
+        payload,
+        !editing,
+        editing ? `تعديل بيانات المستند: ${title}` : `تسجيل مستند جديد: ${title}`
+      );
+
+      if (!editing && linkedCase) {
+        await addTimelineEvent(
+          user,
+          linkedCase.id,
+          linkedCase.assignedLawyerId,
+          'document_added',
+          `إضافة مستند (${DOCUMENT_CATEGORY_LABELS[category]}): ${title}`,
+          docId
+        );
+      }
+
+      setModalOpen(false);
+      await onRefresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setSaving(true);
+    try {
+      await softDeleteEntity(user, 'documents', deleteTarget.id, deleteTarget.title);
+      setDeleteTarget(null);
+      await onRefresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const canEditDoc = (d: LegalDocument) => {
+    if (user.role === 'owner') return true;
+    if (user.role === 'senior_lawyer' && d.confidentialityLevel !== 'owner_only') return true;
+    if (user.role === 'secretary' && d.confidentialityLevel === 'normal') return true;
+    return false;
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-bold text-slate-900 dark:text-white">إدارة المستندات والأرشيف</h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            فهرسة الوثائق القانونية والوكالات والأحكام مع مستويات السرية والنسخ — وضع Spark المجاني بدون رسوم تخزين Blaze.
+          </p>
+        </div>
+        {canCreate && (
+          <button
+            onClick={openNew}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] transition-colors cursor-pointer shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            تسجيل مستند جديد
+          </button>
+        )}
+      </div>
+
+      {/* Spark Storage Notice */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <FolderArchive className="w-5 h-5 text-[#1E3A5F] dark:text-sky-400 shrink-0 mt-0.5" />
+          <div className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+            <span className="font-semibold text-slate-900 dark:text-white">
+              سياسة التخزين الحالية (Zero-Blaze):
+            </span>{' '}
+            تُحفظ بيانات المستندات وملخصاتها وروابط الأرشيف أو رقم الخزنة داخل Firestore مجاناً. وعند تحليل ملف PDF عبر المساعد الذكي يُعالج في الذاكرة المؤقتة فقط ولا يُرفع لتخزين سحابي مدفوع.
+          </div>
+        </div>
+        <div className="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
+          إجمالي المستندات: {filteredDocs.length}
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="بحث بالعنوان، رقم القضية، أو محتوى الملخص..."
+            className={`${inputClass} pr-9`}
+          />
+        </div>
+
+        <select
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+          className={inputClass}
+        >
+          <option value="all">جميع التصنيفات</option>
+          {(Object.keys(DOCUMENT_CATEGORY_LABELS) as DocumentCategory[]).map((cat) => (
+            <option key={cat} value={cat}>
+              {DOCUMENT_CATEGORY_LABELS[cat]}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={confFilter}
+          onChange={(e) => setConfFilter(e.target.value)}
+          className={inputClass}
+        >
+          <option value="all">جميع مستويات السرية</option>
+          {(Object.keys(CONFIDENTIALITY_LABELS) as ConfidentialityLevel[]).map((lvl) => (
+            <option key={lvl} value={lvl}>
+              {CONFIDENTIALITY_LABELS[lvl]}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={caseFilter}
+          onChange={(e) => setCaseFilter(e.target.value)}
+          className={inputClass}
+        >
+          <option value="all">جميع القضايا</option>
+          {activeCases.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.caseNumber} — {c.title}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Table */}
+      {filteredDocs.length === 0 ? (
+        <EmptyState
+          title="لا توجد مستندات مطابقة"
+          description="يمكنك فهرسة اللوائح، البينات، العقود، الوكالات، أو الأحكام القضائية وربطها مباشرة بملف القضية."
+          actionLabel={canCreate ? 'تسجيل أول مستند' : undefined}
+          onAction={canCreate ? openNew : undefined}
+        />
+      ) : (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-sm">
+              <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                <tr>
+                  <th className="py-3 px-4 font-medium">المستند</th>
+                  <th className="py-3 px-4 font-medium">التصنيف</th>
+                  <th className="py-3 px-4 font-medium">القضية المرتبطة</th>
+                  <th className="py-3 px-4 font-medium">السرية</th>
+                  <th className="py-3 px-4 font-medium">الأرشفة / المرجع</th>
+                  <th className="py-3 px-4 font-medium">الإصدار</th>
+                  <th className="py-3 px-4 font-medium">حالة AI</th>
+                  <th className="py-3 px-4 font-medium">إجراءات</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredDocs.map((docItem) => (
+                  <tr key={docItem.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                    <td className="py-3 px-4">
+                      <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                        <FileText className="w-4 h-4 text-[#1E3A5F] dark:text-sky-400 shrink-0" />
+                        <span>{docItem.title}</span>
+                      </div>
+                      {docItem.fileName && (
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 font-mono">
+                          {docItem.fileName}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-xs text-slate-700 dark:text-slate-300">
+                      {DOCUMENT_CATEGORY_LABELS[docItem.category]}
+                    </td>
+                    <td className="py-3 px-4 text-xs">
+                      {docItem.caseId ? (
+                        <button
+                          onClick={() => onOpenCase(docItem.caseId!)}
+                          className="text-[#1E3A5F] dark:text-sky-400 hover:underline font-medium tabular-nums cursor-pointer"
+                        >
+                          {docItem.caseNumberSnapshot || 'فتح القضية'}
+                        </button>
+                      ) : (
+                        <span className="text-slate-400">مستند عام</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4">
+                      <StatusLabel
+                        tone={
+                          docItem.confidentialityLevel === 'owner_only'
+                            ? 'danger'
+                            : docItem.confidentialityLevel === 'restricted'
+                              ? 'warning'
+                              : 'neutral'
+                        }
+                        text={CONFIDENTIALITY_LABELS[docItem.confidentialityLevel]}
+                      />
+                    </td>
+                    <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">
+                      {docItem.storageMode === 'external_link' && docItem.storagePathOrUrl ? (
+                        <a
+                          href={docItem.storagePathOrUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[#1E3A5F] dark:text-sky-400 hover:underline"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          فتح الرابط الآمن
+                        </a>
+                      ) : (
+                        <span className="truncate block max-w-[180px]" title={docItem.storagePathOrUrl || ''}>
+                          {docItem.storagePathOrUrl || STORAGE_MODE_LABELS[docItem.storageMode]}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                      v{docItem.version}
+                    </td>
+                    <td className="py-3 px-4 text-xs">
+                      <StatusLabel
+                        tone={docItem.aiStatus === 'never_sent' ? 'neutral' : 'info'}
+                        text={AI_STATUS_LABELS[docItem.aiStatus]}
+                      />
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={() => setPreviewDoc(docItem)}
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          title="عرض التفاصيل والملخص"
+                        >
+                          <Eye className="w-4 h-4" />
+                        </button>
+                        {canUseAi &&
+                          docItem.confidentialityLevel !== 'owner_only' &&
+                          docItem.category !== 'id_document' && (
+                            <button
+                              onClick={() => onSendDocumentToAi(docItem)}
+                              className="p-1.5 rounded-lg text-[#1E3A5F] dark:text-sky-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                              title="فتح في المساعد الذكي (يتطلب موافقة صريحة قبل الإرسال)"
+                            >
+                              <Sparkles className="w-4 h-4" />
+                            </button>
+                          )}
+                        {canEditDoc(docItem) && (
+                          <button
+                            onClick={() => openEdit(docItem)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            title="تعديل"
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                        )}
+                        {canSoftDelete(user) && (
+                          <button
+                            onClick={() => setDeleteTarget(docItem)}
+                            className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                            title="نقل إلى سلة المحذوفات"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Create / Edit Modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editing ? 'تعديل بيانات المستند' : 'تسجيل مستند قانوني جديد'}
+        subtitle="احفظ الفهرسة والمرجع والملخص النصي القابل للبحث داخل المكتب"
+      >
+        <form onSubmit={handleSave} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="sm:col-span-2">
+              <label className={labelClass}>عنوان المستند *</label>
+              <input
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="مثال: لائحة دعوى مطالبة مالية — النسخة النهائية"
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <label className={labelClass}>تصنيف المستند</label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value as DocumentCategory)}
+                className={inputClass}
+              >
+                {(Object.keys(DOCUMENT_CATEGORY_LABELS) as DocumentCategory[]).map((cat) => (
+                  <option key={cat} value={cat}>
+                    {DOCUMENT_CATEGORY_LABELS[cat]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className={labelClass}>مستوى السرية</label>
+              <select
+                value={confidentialityLevel}
+                onChange={(e) => setConfidentialityLevel(e.target.value as ConfidentialityLevel)}
+                className={inputClass}
+              >
+                {allowedConfidentialityOptions.map((lvl) => (
+                  <option key={lvl} value={lvl}>
+                    {CONFIDENTIALITY_LABELS[lvl]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className={labelClass}>القضية المرتبطة (اختياري)</label>
+              <select
+                value={caseId}
+                onChange={(e) => {
+                  setCaseId(e.target.value);
+                  const found = activeCases.find((c) => c.id === e.target.value);
+                  if (found) setClientId(found.clientId);
+                }}
+                className={inputClass}
+              >
+                <option value="">— مستند عام غير مرتبط بقضية —</option>
+                {activeCases.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.caseNumber} — {c.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className={labelClass}>الموكل المرتبط (اختياري)</label>
+              <select
+                value={clientId}
+                onChange={(e) => setClientId(e.target.value)}
+                className={inputClass}
+              >
+                <option value="">— غير محدد —</option>
+                {activeClients.map((cl) => (
+                  <option key={cl.id} value={cl.id}>
+                    {cl.fullName}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className={labelClass}>طريقة الحفظ والأرشفة</label>
+              <select
+                value={storageMode}
+                onChange={(e) => setStorageMode(e.target.value as StorageMode)}
+                className={inputClass}
+              >
+                <option value="physical_archive_ref">مرجع أرشيف ورقي / خزنة المكتب</option>
+                <option value="external_link">رابط أرشيف خارجي آمن (Google Drive / OneDrive)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className={labelClass}>رقم الإصدار</label>
+              <input
+                type="number"
+                min={1}
+                max={999}
+                value={version}
+                onChange={(e) => setVersion(Number(e.target.value))}
+                className={`${inputClass} tabular-nums`}
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className={labelClass}>
+                {storageMode === 'external_link'
+                  ? 'الرابط الآمن للمستند (HTTPS)'
+                  : 'موقع الحفظ الورقي (رقم الخزنة / الرف / الملف)'}
+              </label>
+              <input
+                value={storagePathOrUrl}
+                onChange={(e) => setStoragePathOrUrl(e.target.value)}
+                placeholder={
+                  storageMode === 'external_link'
+                    ? 'https://drive.google.com/...'
+                    : 'مثال: خزنة القضايا الحقوقية — رف 2 — ملف رقم 14'
+                }
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <label className={labelClass}>اسم الملف المرجعي (اختياري)</label>
+              <input
+                value={fileName}
+                onChange={(e) => setFileName(e.target.value)}
+                placeholder="claim-2025-104.pdf"
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <label className={labelClass}>تاريخ الاحتفاظ القانوني حتى (اختياري)</label>
+              <input
+                type="date"
+                value={retentionUntil}
+                onChange={(e) => setRetentionUntil(e.target.value)}
+                className={inputClass}
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className={labelClass}>ملخص نصي / مقتطفات مفهرسة (تُستخدم في البحث الداخلي)</label>
+              <textarea
+                rows={4}
+                value={extractedTextSummary}
+                onChange={(e) => setExtractedTextSummary(e.target.value)}
+                placeholder="ملخص أبرز بنود المستند أو النقاط القانونية الأساسية لتسهيل البحث السريع..."
+                className={inputClass}
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
+            >
+              إلغاء
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer disabled:opacity-50"
+            >
+              {saving ? 'جارٍ الحفظ...' : editing ? 'حفظ التعديلات' : 'حفظ المستند'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Preview Modal */}
+      <Modal
+        open={Boolean(previewDoc)}
+        onClose={() => setPreviewDoc(null)}
+        title={previewDoc?.title ?? ''}
+        subtitle={
+          previewDoc
+            ? `${DOCUMENT_CATEGORY_LABELS[previewDoc.category]} • الإصدار v${previewDoc.version}`
+            : undefined
+        }
+      >
+        {previewDoc && (
+          <div className="space-y-4 text-sm">
+            <div className="grid grid-cols-2 gap-3 p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs">
+              <div>
+                <div className="text-slate-500">مستوى السرية</div>
+                <div className="font-semibold text-slate-900 dark:text-white mt-0.5 flex items-center gap-1">
+                  <Shield className="w-3.5 h-3.5 text-[#1E3A5F] dark:text-sky-400" />
+                  {CONFIDENTIALITY_LABELS[previewDoc.confidentialityLevel]}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">حالة الذكاء الاصطناعي</div>
+                <div className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                  {AI_STATUS_LABELS[previewDoc.aiStatus]}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">طريقة الحفظ</div>
+                <div className="font-medium text-slate-800 dark:text-slate-200 mt-0.5">
+                  {STORAGE_MODE_LABELS[previewDoc.storageMode]}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">تاريخ التسجيل</div>
+                <div className="font-medium text-slate-800 dark:text-slate-200 mt-0.5">
+                  {formatTimestamp(previewDoc.createdAt)}
+                </div>
+              </div>
+            </div>
+
+            {previewDoc.storagePathOrUrl && (
+              <div>
+                <div className="text-xs font-medium text-slate-500 mb-1">المرجع / الرابط</div>
+                {previewDoc.storageMode === 'external_link' ? (
+                  <a
+                    href={previewDoc.storagePathOrUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline break-all inline-flex items-center gap-1"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    {previewDoc.storagePathOrUrl}
+                  </a>
+                ) : (
+                  <div className="text-xs text-slate-800 dark:text-slate-200 bg-slate-50 dark:bg-slate-950 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800">
+                    {previewDoc.storagePathOrUrl}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div>
+              <div className="text-xs font-medium text-slate-500 mb-1">الملخص المفهرس / النص المستخرج</div>
+              <div className="text-xs leading-relaxed text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-950 p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 whitespace-pre-wrap max-h-72 overflow-y-auto">
+                {previewDoc.extractedTextSummary || 'لا يوجد ملخص نصي مسجّل لهذا المستند.'}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+              {canUseAi &&
+              previewDoc.confidentialityLevel !== 'owner_only' &&
+              previewDoc.category !== 'id_document' ? (
+                <button
+                  onClick={() => {
+                    const target = previewDoc;
+                    setPreviewDoc(null);
+                    onSendDocumentToAi(target);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  تجهيز للتحليل في المساعد الذكي
+                </button>
+              ) : (
+                <span className="text-[11px] text-slate-400">
+                  المستندات السرية للغاية ووثائق الهوية محمية من الإرسال للذكاء الاصطناعي.
+                </span>
+              )}
+              <button
+                onClick={() => setPreviewDoc(null)}
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
+              >
+                إغلاق
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <ConfirmActionModal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+        title="نقل المستند إلى سلة المحذوفات"
+        description={`هل تريد نقل المستند «${deleteTarget?.title ?? ''}» إلى سلة المحذوفات؟ يمكن استعادته لاحقاً من الإعدادات.`}
+        confirmLabel="نقل إلى السلة"
+        danger
+        busy={saving}
+      />
+    </div>
+  );
+};

@@ -1,0 +1,147 @@
+import React, { useMemo, useState } from 'react';
+import { ShieldCheck, Search } from 'lucide-react';
+import type { AuditAction, OfficeDataBundle } from '../types/legal';
+import { AUDIT_ACTION_LABELS, formatTimestamp, normalizeArabic, USER_ROLE_LABELS } from '../lib/jordanCatalog';
+import { EmptyState, inputClass, StatusLabel } from '../components/UiPrimitives';
+
+interface AuditLogsViewProps {
+  data: OfficeDataBundle;
+}
+
+export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ data }) => {
+  const [search, setSearch] = useState('');
+  const [actionFilter, setActionFilter] = useState<string>('all');
+  const [resourceFilter, setResourceFilter] = useState<string>('all');
+
+  const resourceTypes = useMemo(() => {
+    const set = new Set<string>();
+    for (const log of data.auditLogs) set.add(log.resourceType);
+    return Array.from(set).sort();
+  }, [data.auditLogs]);
+
+  const filteredLogs = useMemo(() => {
+    const q = normalizeArabic(search);
+    return [...data.auditLogs]
+      .sort((a, b) => {
+        const ta =
+          typeof a.timestamp === 'object' && a.timestamp && 'seconds' in a.timestamp
+            ? Number((a.timestamp as { seconds: number }).seconds)
+            : 0;
+        const tb =
+          typeof b.timestamp === 'object' && b.timestamp && 'seconds' in b.timestamp
+            ? Number((b.timestamp as { seconds: number }).seconds)
+            : 0;
+        return tb - ta;
+      })
+      .filter((l) => (actionFilter === 'all' ? true : l.action === actionFilter))
+      .filter((l) => (resourceFilter === 'all' ? true : l.resourceType === resourceFilter))
+      .filter((l) => {
+        if (!q) return true;
+        return normalizeArabic(
+          `${l.summaryAr} ${l.actorName ?? ''} ${l.actorEmail} ${l.resourceType} ${l.resourceId}`
+        ).includes(q);
+      });
+  }, [data.auditLogs, search, actionFilter, resourceFilter]);
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+          <ShieldCheck className="w-5 h-5 text-[#1E3A5F] dark:text-sky-400" />
+          سجل التدقيق الأمني والعمليات (غير قابل للتعديل)
+        </h1>
+        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+          سجل Append-Only محمي بقواعد Firestore ضد التعديل أو الحذف لتوثيق جميع عمليات الإنشاء، التعديل، الحذف، التصدير، الصلاحيات، والذكاء الاصطناعي.
+        </p>
+      </div>
+
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="relative">
+          <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="بحث بالملخص، اسم المستخدم، أو معرف السجل..."
+            className={`${inputClass} pr-9`}
+          />
+        </div>
+        <select value={actionFilter} onChange={(e) => setActionFilter(e.target.value)} className={inputClass}>
+          <option value="all">جميع أنواع العمليات</option>
+          {(Object.keys(AUDIT_ACTION_LABELS) as AuditAction[]).map((act) => (
+            <option key={act} value={act}>
+              {AUDIT_ACTION_LABELS[act]}
+            </option>
+          ))}
+        </select>
+        <select value={resourceFilter} onChange={(e) => setResourceFilter(e.target.value)} className={inputClass}>
+          <option value="all">جميع الكيانات</option>
+          {resourceTypes.map((r) => (
+            <option key={r} value={r}>
+              {r}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {filteredLogs.length === 0 ? (
+        <EmptyState
+          title="لا توجد سجلات تدقيق مطابقة"
+          description="تُوثّق العمليات الحساسة والتغييرات تلقائياً في هذا السجل فور حدوثها."
+        />
+      ) : (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-right text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                <tr>
+                  <th className="py-3 px-4 font-medium">التوقيت</th>
+                  <th className="py-3 px-4 font-medium">المستخدم والدور</th>
+                  <th className="py-3 px-4 font-medium">العملية</th>
+                  <th className="py-3 px-4 font-medium">الكيان</th>
+                  <th className="py-3 px-4 font-medium">التفاصيل</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredLogs.map((log) => (
+                  <tr key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                    <td className="py-3 px-4 whitespace-nowrap tabular-nums text-slate-500">
+                      {formatTimestamp(log.timestamp)}
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="font-semibold text-slate-900 dark:text-white">
+                        {log.actorName || log.actorEmail}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {USER_ROLE_LABELS[log.actorRole as keyof typeof USER_ROLE_LABELS] ?? log.actorRole}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4">
+                      <StatusLabel
+                        tone={
+                          log.action === 'permanent_purge' || log.action === 'soft_delete'
+                            ? 'danger'
+                            : log.action === 'ai_send' || log.action === 'permission_change'
+                              ? 'warning'
+                              : log.action === 'backup' || log.action === 'export'
+                                ? 'info'
+                                : 'neutral'
+                        }
+                        text={AUDIT_ACTION_LABELS[log.action] ?? log.action}
+                      />
+                    </td>
+                    <td className="py-3 px-4 font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                      {log.resourceType}
+                    </td>
+                    <td className="py-3 px-4 text-slate-700 dark:text-slate-300 leading-relaxed">
+                      {log.summaryAr}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,804 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type QueryConstraint,
+} from 'firebase/firestore';
+import type { User } from 'firebase/auth';
+import { db, handleFirestoreError, OperationType } from './firebase';
+import { normalizeArabic } from './jordanCatalog';
+import type {
+  AiInteraction,
+  AuditAction,
+  AuditLog,
+  CaseNote,
+  CaseTimelineEvent,
+  Client,
+  FinancialEntry,
+  Hearing,
+  Judgment,
+  LegalCase,
+  LegalDocument,
+  LegalProcedure,
+  OfficeDataBundle,
+  OfficeSettings,
+  OfficeTask,
+  Opponent,
+  PowerOfAttorney,
+  TimelineEventType,
+  UserInvite,
+  UserProfile,
+} from '../types/legal';
+
+const BOOTSTRAP_OWNER_EMAIL = 'xtashtoush@gmail.com';
+const TRIAL_ADMIN_EMAIL = 'admin@hamza-law.jo';
+
+export function makeSafeId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `${prefix}_${Date.now().toString(36)}_${rand}`;
+}
+
+export function cleanText(value: string | undefined, maxLen: number): string {
+  return (value ?? '').trim().slice(0, maxLen);
+}
+
+function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
+export async function logAudit(
+  actor: UserProfile,
+  action: AuditAction,
+  resourceType: string,
+  resourceId: string,
+  summaryAr: string
+): Promise<void> {
+  const id = makeSafeId('aud');
+  try {
+    await setDoc(doc(db, 'audit_logs', id), {
+      actorId: actor.uid,
+      actorEmail: cleanText(actor.email, 160),
+      actorName: cleanText(actor.fullName, 120),
+      actorRole: actor.role,
+      action,
+      resourceType: cleanText(resourceType, 60),
+      resourceId: cleanText(resourceId, 128),
+      summaryAr: cleanText(summaryAr, 400),
+      timestamp: serverTimestamp(),
+    });
+  } catch (err) {
+    console.error('Failed to write audit log:', err);
+  }
+}
+
+export async function addTimelineEvent(
+  actor: UserProfile,
+  caseId: string,
+  assignedLawyerId: string,
+  eventType: TimelineEventType,
+  summaryAr: string,
+  entityId?: string
+): Promise<void> {
+  const id = makeSafeId('tl');
+  try {
+    await setDoc(
+      doc(db, 'case_timeline', id),
+      stripUndefined({
+        caseId: cleanText(caseId, 128),
+        assignedLawyerId: cleanText(assignedLawyerId, 128),
+        eventType,
+        entityId: entityId ? cleanText(entityId, 128) : undefined,
+        summaryAr: cleanText(summaryAr, 400),
+        actorId: actor.uid,
+        actorName: cleanText(actor.fullName, 120),
+        occurredAt: serverTimestamp(),
+      })
+    );
+  } catch (err) {
+    console.error('Failed to write timeline event:', err);
+  }
+}
+
+export async function bootstrapOrLoadUserProfile(
+  fbUser: User
+): Promise<{ profile: UserProfile | null; unauthorizedReason?: string }> {
+  const email = (fbUser.email ?? '').trim().toLowerCase();
+  const isTrialPasswordAdmin =
+    email === TRIAL_ADMIN_EMAIL &&
+    fbUser.providerData.some((p) => p.providerId === 'password');
+
+  if (!email || (!fbUser.emailVerified && !isTrialPasswordAdmin)) {
+    return { profile: null, unauthorizedReason: 'يجب استخدام حساب بريد إلكتروني موثّق للدخول.' };
+  }
+
+  const userRef = doc(db, 'users', fbUser.uid);
+  try {
+    const snap = await getDoc(userRef);
+    if (snap.exists()) {
+      const data = snap.data() as UserProfile;
+      if (!data.isActive) {
+        return { profile: null, unauthorizedReason: 'تم تعطيل هذا الحساب من قبل إدارة المكتب.' };
+      }
+      return { profile: data };
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `users/${fbUser.uid}`);
+  }
+
+  // First-time login: check if bootstrapped owner or designated trial admin
+  if (email === BOOTSTRAP_OWNER_EMAIL || isTrialPasswordAdmin) {
+    const ownerProfile: UserProfile = {
+      uid: fbUser.uid,
+      email,
+      fullName: 'المحامي حمزه الشرعة',
+      role: 'owner',
+      scope: 'all_office',
+      isActive: true,
+      canExport: true,
+      canUseAi: true,
+      canViewFinancials: true,
+    };
+    try {
+      await setDoc(userRef, {
+        ...ownerProfile,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      const settingsRef = doc(db, 'office_settings', 'primary');
+      const settingsSnap = await getDoc(settingsRef);
+      if (!settingsSnap.exists()) {
+        await setDoc(settingsRef, {
+          officeName: 'مكتب المحامي حمزه الشرعة',
+          appDisplayName: 'مكتبي القانوني',
+          barAssociationNumber: '',
+          phone: '',
+          email,
+          address: 'عمّان — المملكة الأردنية الهاشمية',
+          city: 'عمّان',
+          taxNumber: '',
+          currency: 'JOD',
+          trashRetentionDays: 30,
+          closedCaseArchiveYears: 10,
+          auditLogRetentionYears: 7,
+          aiEnabled: true,
+          aiRequirePiiRedaction: true,
+          aiAllowLegislationWebSearch: true,
+          aiCrossBorderNoticeAccepted: false,
+          storageMode: 'spark_metadata_only',
+          updatedAt: serverTimestamp(),
+          updatedBy: fbUser.uid,
+        });
+      }
+
+      await logAudit(ownerProfile, 'login', 'user', fbUser.uid, 'تأسيس حساب المحامي الرئيسي وتشغيل مكتب حمزه الشرعة');
+      return { profile: ownerProfile };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `users/${fbUser.uid}`);
+    }
+  }
+
+  // Check allowlist invite
+  try {
+    const inviteRef = doc(db, 'user_invites', email);
+    const inviteSnap = await getDoc(inviteRef);
+    if (!inviteSnap.exists()) {
+      return {
+        profile: null,
+        unauthorizedReason:
+          'هذا البريد الإلكتروني غير مُدرج في قائمة فريق مكتب المحامي حمزه الشرعة. يُرجى طلب دعوة من مدير المكتب.',
+      };
+    }
+    const invite = inviteSnap.data() as UserInvite;
+    if (!invite.isActive) {
+      return { profile: null, unauthorizedReason: 'الدعوة المرتبطة بهذا البريد غير فعالة حالياً.' };
+    }
+
+    const newProfile: UserProfile = {
+      uid: fbUser.uid,
+      email,
+      fullName: cleanText(invite.fullName || fbUser.displayName || email, 120),
+      role: invite.role,
+      scope: invite.scope,
+      isActive: true,
+      canExport: invite.role === 'owner' || invite.role === 'senior_lawyer' || invite.role === 'accountant',
+      canUseAi: invite.role !== 'accountant',
+      canViewFinancials: invite.role === 'owner' || invite.role === 'accountant' || invite.role === 'senior_lawyer',
+    };
+
+    await setDoc(userRef, {
+      ...newProfile,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await logAudit(newProfile, 'login', 'user', fbUser.uid, `تفعيل حساب عضو جديد بدور ${newProfile.role}`);
+    return { profile: newProfile };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `user_invites/${email}`);
+  }
+}
+
+async function fetchCollection<T>(
+  collectionName: string,
+  constraints: QueryConstraint[]
+): Promise<T[]> {
+  try {
+    const q = query(collection(db, collectionName), ...constraints, limit(250));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, collectionName);
+  }
+}
+
+export async function loadOfficeData(user: UserProfile): Promise<OfficeDataBundle> {
+  const role = user.role;
+  const uid = user.uid;
+
+  // Settings
+  let settings: OfficeSettings | null = null;
+  try {
+    const sSnap = await getDoc(doc(db, 'office_settings', 'primary'));
+    if (sSnap.exists()) {
+      settings = { id: sSnap.id, ...(sSnap.data() as Omit<OfficeSettings, 'id'>) };
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, 'office_settings/primary');
+  }
+
+  const usersPromise =
+    role === 'owner' || role === 'senior_lawyer'
+      ? fetchCollection<UserProfile>('users', [])
+      : Promise.resolve([user]);
+
+  const invitesPromise =
+    role === 'owner'
+      ? fetchCollection<UserInvite>('user_invites', [where('invitedBy', '>=', '')])
+      : Promise.resolve([]);
+
+  const clientsPromise = fetchCollection<Client>('clients', [where('isDeleted', 'in', [false, true])]);
+
+  const opponentsPromise =
+    role !== 'accountant'
+      ? fetchCollection<Opponent>('opponents', [where('isDeleted', 'in', [false, true])])
+      : Promise.resolve([]);
+
+  const casesConstraints: QueryConstraint[] =
+    role === 'owner'
+      ? [where('isDeleted', 'in', [false, true])]
+      : role === 'associate_lawyer'
+        ? [where('confidentialityLevel', 'in', ['normal', 'restricted']), where('assignedLawyerId', '==', uid)]
+        : [where('confidentialityLevel', 'in', ['normal', 'restricted'])];
+  const casesPromise = fetchCollection<LegalCase>('cases', casesConstraints);
+
+  const hearingsPromise =
+    role === 'accountant'
+      ? Promise.resolve([])
+      : fetchCollection<Hearing>(
+          'hearings',
+          role === 'associate_lawyer'
+            ? [where('assignedLawyerId', '==', uid)]
+            : [where('isDeleted', 'in', [false, true])]
+        );
+
+  const proceduresPromise =
+    role === 'accountant'
+      ? Promise.resolve([])
+      : fetchCollection<LegalProcedure>(
+          'procedures',
+          role === 'associate_lawyer'
+            ? [where('assignedLawyerId', '==', uid)]
+            : [where('isDeleted', 'in', [false, true])]
+        );
+
+  const documentsConstraints: QueryConstraint[] =
+    role === 'owner'
+      ? [where('isDeleted', 'in', [false, true])]
+      : role === 'senior_lawyer'
+        ? [where('confidentialityLevel', 'in', ['normal', 'restricted'])]
+        : role === 'secretary'
+          ? [where('confidentialityLevel', '==', 'normal')]
+          : role === 'accountant'
+            ? [where('category', '==', 'receipt'), where('confidentialityLevel', '==', 'normal')]
+            : [where('confidentialityLevel', '==', 'normal'), where('assignedLawyerId', '==', uid)];
+  const documentsPromise = fetchCollection<LegalDocument>('documents', documentsConstraints);
+
+  const judgmentsPromise =
+    role === 'accountant'
+      ? Promise.resolve([])
+      : fetchCollection<Judgment>(
+          'judgments',
+          role === 'associate_lawyer'
+            ? [where('assignedLawyerId', '==', uid)]
+            : [where('isDeleted', 'in', [false, true])]
+        );
+
+  const notesConstraints: QueryConstraint[] =
+    role === 'owner'
+      ? [where('isDeleted', 'in', [false, true])]
+      : role === 'senior_lawyer'
+        ? [where('visibility', 'in', ['case_team', 'lawyers_only'])]
+        : role === 'secretary'
+          ? [where('visibility', '==', 'case_team')]
+          : [where('visibility', 'in', ['case_team', 'lawyers_only']), where('assignedLawyerId', '==', uid)];
+  const caseNotesPromise =
+    role === 'accountant' ? Promise.resolve([]) : fetchCollection<CaseNote>('case_notes', notesConstraints);
+
+  const timelinePromise =
+    role === 'accountant'
+      ? Promise.resolve([])
+      : fetchCollection<CaseTimelineEvent>(
+          'case_timeline',
+          role === 'associate_lawyer'
+            ? [where('assignedLawyerId', '==', uid)]
+            : [where('actorId', '>=', '')]
+        );
+
+  const poasPromise =
+    role === 'accountant'
+      ? Promise.resolve([])
+      : fetchCollection<PowerOfAttorney>('power_of_attorneys', [where('isDeleted', 'in', [false, true])]);
+
+  const tasksPromise = fetchCollection<OfficeTask>(
+    'tasks',
+    role === 'owner' || role === 'senior_lawyer' || role === 'secretary'
+      ? [where('isDeleted', 'in', [false, true])]
+      : [where('assignedToUserId', '==', uid)]
+  );
+
+  const financialEntriesPromise =
+    role === 'associate_lawyer'
+      ? Promise.resolve([])
+      : fetchCollection<FinancialEntry>(
+          'financial_entries',
+          role === 'secretary'
+            ? [where('entryType', '==', 'court_expense')]
+            : [where('isDeleted', 'in', [false, true])]
+        );
+
+  const aiInteractionsPromise =
+    role === 'accountant'
+      ? Promise.resolve([])
+      : fetchCollection<AiInteraction>(
+          'ai_interactions',
+          role === 'owner'
+            ? [where('explicitConsentConfirmed', '==', true)]
+            : [where('userId', '==', uid)]
+        );
+
+  const auditLogsPromise =
+    role === 'owner'
+      ? fetchCollection<AuditLog>('audit_logs', [where('actorId', '>=', '')])
+      : Promise.resolve([]);
+
+  const [
+    users,
+    invites,
+    clients,
+    opponents,
+    cases,
+    hearings,
+    procedures,
+    documents,
+    judgments,
+    caseNotes,
+    timeline,
+    poas,
+    tasks,
+    financialEntries,
+    aiInteractions,
+    auditLogs,
+  ] = await Promise.all([
+    usersPromise,
+    invitesPromise,
+    clientsPromise,
+    opponentsPromise,
+    casesPromise,
+    hearingsPromise,
+    proceduresPromise,
+    documentsPromise,
+    judgmentsPromise,
+    caseNotesPromise,
+    timelinePromise,
+    poasPromise,
+    tasksPromise,
+    financialEntriesPromise,
+    aiInteractionsPromise,
+    auditLogsPromise,
+  ]);
+
+  return {
+    settings,
+    users,
+    invites,
+    clients,
+    opponents,
+    cases,
+    hearings,
+    procedures,
+    documents,
+    judgments,
+    caseNotes,
+    timeline,
+    poas,
+    tasks,
+    financialEntries,
+    aiInteractions,
+    auditLogs,
+  };
+}
+
+export interface ConflictMatch {
+  source: 'client' | 'opponent';
+  id: string;
+  name: string;
+  nationalOrCommercialId?: string;
+  reason: string;
+}
+
+export function checkConflictOfInterest(
+  queryName: string,
+  queryNationalId: string | undefined,
+  clients: Client[],
+  opponents: Opponent[]
+): ConflictMatch[] {
+  const matches: ConflictMatch[] = [];
+  const normName = normalizeArabic(queryName);
+  const normId = (queryNationalId ?? '').trim();
+
+  if (normName.length < 3 && normId.length < 4) return matches;
+
+  for (const opp of opponents.filter((o) => !o.isDeleted)) {
+    const oppNorm = normalizeArabic(opp.fullName);
+    const idMatch = normId.length >= 4 && opp.nationalOrCommercialId?.trim() === normId;
+    const nameMatch = normName.length >= 3 && (oppNorm.includes(normName) || normName.includes(oppNorm));
+    if (idMatch || nameMatch) {
+      matches.push({
+        source: 'opponent',
+        id: opp.id,
+        name: opp.fullName,
+        nationalOrCommercialId: opp.nationalOrCommercialId,
+        reason: idMatch ? 'تطابق الرقم الوطني/التجاري مع خصم مسجّل في المكتب' : 'تشابه الاسم مع خصم مسجّل في المكتب',
+      });
+    }
+  }
+
+  for (const cl of clients.filter((c) => !c.isDeleted)) {
+    const clNorm = normalizeArabic(cl.fullName);
+    const idMatch = normId.length >= 4 && cl.nationalOrCommercialId?.trim() === normId;
+    const nameMatch = normName.length >= 3 && (clNorm.includes(normName) || normName.includes(clNorm));
+    if (idMatch || nameMatch) {
+      matches.push({
+        source: 'client',
+        id: cl.id,
+        name: cl.fullName,
+        nationalOrCommercialId: cl.nationalOrCommercialId,
+        reason: idMatch ? 'تطابق الرقم الوطني/التجاري مع موكل قائم' : 'تشابه الاسم مع موكل مسجّل سابقاً',
+      });
+    }
+  }
+
+  return matches;
+}
+
+// ---------------------------------------------------------------------------
+// Generic Create / Update / SoftDelete / Restore / HardDelete Helpers
+// ---------------------------------------------------------------------------
+
+export async function saveEntity(
+  actor: UserProfile,
+  collectionName: string,
+  id: string,
+  payload: Record<string, unknown>,
+  isNew: boolean,
+  auditSummaryAr: string
+): Promise<void> {
+  const path = `${collectionName}/${id}`;
+  const sanitized = stripUndefined({
+    ...payload,
+    ...(isNew ? { createdAt: serverTimestamp() } : {}),
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    if (isNew) {
+      await setDoc(doc(db, collectionName, id), sanitized);
+    } else {
+      await updateDoc(doc(db, collectionName, id), sanitized);
+    }
+    await logAudit(actor, isNew ? 'create' : 'update', collectionName, id, auditSummaryAr);
+  } catch (err) {
+    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+const COLLECTIONS_WITH_DELETE_META = new Set(['clients', 'cases', 'documents', 'financial_entries']);
+
+export async function softDeleteEntity(
+  actor: UserProfile,
+  collectionName: string,
+  id: string,
+  label: string
+): Promise<void> {
+  const path = `${collectionName}/${id}`;
+  const patch: Record<string, unknown> = {
+    isDeleted: true,
+    updatedAt: serverTimestamp(),
+  };
+  if (COLLECTIONS_WITH_DELETE_META.has(collectionName)) {
+    patch.deletedAt = new Date().toISOString();
+    patch.deletedBy = actor.uid;
+  }
+  try {
+    await updateDoc(doc(db, collectionName, id), patch);
+    await logAudit(actor, 'soft_delete', collectionName, id, `نقل إلى سلة المحذوفات: ${label}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function restoreEntity(
+  actor: UserProfile,
+  collectionName: string,
+  id: string,
+  label: string
+): Promise<void> {
+  const path = `${collectionName}/${id}`;
+  const patch: Record<string, unknown> = {
+    isDeleted: false,
+    updatedAt: serverTimestamp(),
+  };
+  if (COLLECTIONS_WITH_DELETE_META.has(collectionName)) {
+    patch.deletedAt = '';
+    patch.deletedBy = '';
+  }
+  try {
+    await updateDoc(doc(db, collectionName, id), patch);
+    await logAudit(actor, 'restore', collectionName, id, `استعادة من سلة المحذوفات: ${label}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function purgeEntityPermanently(
+  actor: UserProfile,
+  collectionName: string,
+  id: string,
+  label: string
+): Promise<void> {
+  const path = `${collectionName}/${id}`;
+  try {
+    await deleteDoc(doc(db, collectionName, id));
+    await logAudit(actor, 'permanent_purge', collectionName, id, `حذف نهائي بصلاحية المالك: ${label}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Encrypted Backup & Guided Restore (Web Crypto AES-256-GCM + SHA-256)
+// ---------------------------------------------------------------------------
+
+async function sha256Hex(text: string): Promise<string> {
+  const data = new TextEncoder().encode(text);
+  const hashBuf = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hashBuf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function deriveAesKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(passphrase),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: salt as BufferSource, iterations: 120000, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function fromBase64(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+export interface BackupPayload {
+  schemaVersion: '1.0';
+  officeName: string;
+  exportedAt: string;
+  exportedBy: string;
+  collections: {
+    clients: Client[];
+    opponents: Opponent[];
+    cases: LegalCase[];
+    hearings: Hearing[];
+    procedures: LegalProcedure[];
+    documents: LegalDocument[];
+    judgments: Judgment[];
+    case_notes: CaseNote[];
+    power_of_attorneys: PowerOfAttorney[];
+    tasks: OfficeTask[];
+    financial_entries: FinancialEntry[];
+  };
+}
+
+export async function buildBackupFile(
+  actor: UserProfile,
+  data: OfficeDataBundle,
+  passphrase?: string
+): Promise<{ fileName: string; content: string; checksum: string }> {
+  const payload: BackupPayload = {
+    schemaVersion: '1.0',
+    officeName: data.settings?.officeName || 'مكتب المحامي حمزه الشرعة',
+    exportedAt: new Date().toISOString(),
+    exportedBy: actor.email,
+    collections: {
+      clients: data.clients,
+      opponents: data.opponents,
+      cases: data.cases,
+      hearings: data.hearings,
+      procedures: data.procedures,
+      documents: data.documents,
+      judgments: data.judgments,
+      case_notes: data.caseNotes,
+      power_of_attorneys: data.poas,
+      tasks: data.tasks,
+      financial_entries: data.financialEntries,
+    },
+  };
+
+  const jsonBody = JSON.stringify(payload, null, 2);
+  const checksum = await sha256Hex(jsonBody);
+  const dateStamp = new Date().toISOString().slice(0, 10);
+
+  let finalOutput: string;
+  let fileName: string;
+
+  if (passphrase && passphrase.trim().length >= 6) {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await deriveAesKey(passphrase.trim(), salt);
+    const cipherBuf = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv },
+      key,
+      new TextEncoder().encode(jsonBody)
+    );
+    finalOutput = JSON.stringify(
+      {
+        format: 'MAKTABI_ENCRYPTED_BACKUP_V1',
+        encrypted: true,
+        checksumSha256: checksum,
+        salt: toBase64(salt),
+        iv: toBase64(iv),
+        ciphertext: toBase64(new Uint8Array(cipherBuf)),
+      },
+      null,
+      2
+    );
+    fileName = `maktabi-backup-encrypted-${dateStamp}.json`;
+  } else {
+    finalOutput = JSON.stringify(
+      {
+        format: 'MAKTABI_BACKUP_V1',
+        encrypted: false,
+        checksumSha256: checksum,
+        payload,
+      },
+      null,
+      2
+    );
+    fileName = `maktabi-backup-${dateStamp}.json`;
+  }
+
+  await updateDoc(doc(db, 'office_settings', 'primary'), {
+    lastBackupAt: new Date().toISOString(),
+    updatedAt: serverTimestamp(),
+    updatedBy: actor.uid,
+  });
+  await logAudit(
+    actor,
+    'backup',
+    'office_settings',
+    'primary',
+    `إنشاء نسخة احتياطية ${passphrase ? 'مشفّرة AES-256' : 'موقّعة SHA-256'} للمكتب`
+  );
+
+  return { fileName, content: finalOutput, checksum };
+}
+
+export async function parseAndVerifyBackup(
+  rawText: string,
+  passphrase?: string
+): Promise<{ payload: BackupPayload; checksumValid: boolean; totalRecords: number }> {
+  const parsed = JSON.parse(rawText) as {
+    encrypted?: boolean;
+    checksumSha256?: string;
+    salt?: string;
+    iv?: string;
+    ciphertext?: string;
+    payload?: BackupPayload;
+  };
+
+  let payload: BackupPayload;
+  let serializedForCheck: string;
+
+  if (parsed.encrypted) {
+    if (!passphrase || !parsed.salt || !parsed.iv || !parsed.ciphertext) {
+      throw new Error('هذه النسخة مشفّرة — يُرجى إدخال كلمة مرور فك التشفير الصحيحة.');
+    }
+    const key = await deriveAesKey(passphrase.trim(), fromBase64(parsed.salt));
+    const plainBuf = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: fromBase64(parsed.iv) as BufferSource },
+      key,
+      fromBase64(parsed.ciphertext) as BufferSource
+    );
+    serializedForCheck = new TextDecoder().decode(plainBuf);
+    payload = JSON.parse(serializedForCheck) as BackupPayload;
+  } else if (parsed.payload) {
+    payload = parsed.payload;
+    serializedForCheck = JSON.stringify(payload, null, 2);
+  } else {
+    throw new Error('تنسيق ملف النسخة الاحتياطية غير صالح.');
+  }
+
+  const computed = await sha256Hex(serializedForCheck);
+  const checksumValid = !parsed.checksumSha256 || computed === parsed.checksumSha256;
+  const totalRecords = Object.values(payload.collections).reduce((sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0), 0);
+
+  return { payload, checksumValid, totalRecords };
+}
+
+export async function restoreBackupPayload(actor: UserProfile, payload: BackupPayload): Promise<number> {
+  let restoredCount = 0;
+  const entries = Object.entries(payload.collections) as unknown as Array<
+    [string, Array<Record<string, unknown>>]
+  >;
+
+  for (const [colName, docs] of entries) {
+    if (!Array.isArray(docs) || docs.length === 0) continue;
+    // Commit in safe batches of 200
+    for (let i = 0; i < docs.length; i += 200) {
+      const slice = docs.slice(i, i + 200);
+      const batch = writeBatch(db);
+      for (const item of slice) {
+        const docId = typeof item.id === 'string' && /^[a-zA-Z0-9_\-]+$/.test(item.id) ? item.id : makeSafeId(colName.slice(0, 3));
+        const copy = { ...item };
+        delete copy.id;
+        copy.updatedAt = serverTimestamp();
+        batch.set(doc(db, colName, docId), stripUndefined(copy), { merge: true });
+        restoredCount += 1;
+      }
+      await batch.commit();
+    }
+  }
+
+  await logAudit(actor, 'backup', 'office_settings', 'primary', `استعادة نسخة احتياطية بإجمالي ${restoredCount} سجل`);
+  return restoredCount;
+}

@@ -1,0 +1,758 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Primitives & RBAC Helpers
+    // -------------------------------------------------------------------------
+    function isTrialAdmin() {
+      return request.auth != null &&
+        request.auth.token.email == 'admin@hamza-law.jo' &&
+        request.auth.token.firebase.sign_in_provider == 'password';
+    }
+
+    function isSignedIn() {
+      return request.auth != null && (request.auth.token.email_verified == true || isTrialAdmin());
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedOwner() {
+      return (request.auth != null && request.auth.token.email_verified == true && request.auth.token.email == 'xtashtoush@gmail.com') ||
+        isTrialAdmin();
+    }
+
+    function userDocExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function currentUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveMember() {
+      return isBootstrappedOwner() || (userDocExists() && currentUserDoc().isActive == true);
+    }
+
+    function userRole() {
+      return isBootstrappedOwner()
+        ? 'owner'
+        : (userDocExists() && currentUserDoc().isActive == true ? currentUserDoc().role : 'none');
+    }
+
+    function isOwner() {
+      return isActiveMember() && userRole() == 'owner';
+    }
+
+    function isSeniorLawyer() {
+      return isActiveMember() && userRole() == 'senior_lawyer';
+    }
+
+    function isAssociateLawyer() {
+      return isActiveMember() && userRole() == 'associate_lawyer';
+    }
+
+    function isSecretary() {
+      return isActiveMember() && userRole() == 'secretary';
+    }
+
+    function isAccountant() {
+      return isActiveMember() && userRole() == 'accountant';
+    }
+
+    function isOfficeWideLegal() {
+      return isOwner() || isSeniorLawyer();
+    }
+
+    function isLawyer() {
+      return isOwner() || isSeniorLawyer() || isAssociateLawyer();
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isRequiredString(data, field, maxLen) {
+      return field in data && data[field] is string && data[field].size() >= 1 && data[field].size() <= maxLen;
+    }
+
+    function isBoundedStringArray(data, field, maxItems) {
+      return !(field in data) || (
+        data[field] is list &&
+        data[field].size() <= maxItems &&
+        (data[field].size() == 0 || data[field][0] is string)
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (Anti-Update-Gap & Volumetric Guards)
+    // -------------------------------------------------------------------------
+    function isValidOfficeSettings(data) {
+      return data.keys().hasAll(['officeName', 'appDisplayName', 'currency', 'storageMode', 'aiEnabled', 'aiRequirePiiRedaction']) &&
+        data.keys().hasOnly([
+          'officeName', 'appDisplayName', 'barAssociationNumber', 'phone', 'email',
+          'address', 'city', 'taxNumber', 'currency', 'trashRetentionDays',
+          'closedCaseArchiveYears', 'auditLogRetentionYears', 'aiEnabled',
+          'aiRequirePiiRedaction', 'aiAllowLegislationWebSearch', 'aiCrossBorderNoticeAccepted',
+          'storageMode', 'lastBackupAt', 'updatedAt', 'updatedBy'
+        ]) &&
+        isRequiredString(data, 'officeName', 160) &&
+        isRequiredString(data, 'appDisplayName', 120) &&
+        isOptionalString(data, 'barAssociationNumber', 60) &&
+        isOptionalString(data, 'phone', 40) &&
+        isOptionalString(data, 'email', 160) &&
+        isOptionalString(data, 'address', 300) &&
+        isOptionalString(data, 'city', 80) &&
+        isOptionalString(data, 'taxNumber', 60) &&
+        data.currency == 'JOD' &&
+        data.storageMode in ['spark_metadata_only', 'firebase_storage'] &&
+        data.aiEnabled is bool &&
+        data.aiRequirePiiRedaction is bool &&
+        (!('aiAllowLegislationWebSearch' in data) || data.aiAllowLegislationWebSearch is bool) &&
+        (!('aiCrossBorderNoticeAccepted' in data) || data.aiCrossBorderNoticeAccepted is bool) &&
+        (!('trashRetentionDays' in data) || (data.trashRetentionDays is number && data.trashRetentionDays >= 7 && data.trashRetentionDays <= 365)) &&
+        (!('closedCaseArchiveYears' in data) || (data.closedCaseArchiveYears is number && data.closedCaseArchiveYears >= 1 && data.closedCaseArchiveYears <= 50)) &&
+        (!('auditLogRetentionYears' in data) || (data.auditLogRetentionYears is number && data.auditLogRetentionYears >= 1 && data.auditLogRetentionYears <= 50)) &&
+        isOptionalString(data, 'lastBackupAt', 64) &&
+        isOptionalString(data, 'updatedBy', 128);
+    }
+
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'fullName', 'role', 'scope', 'isActive']) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'fullName', 'role', 'scope', 'isActive',
+          'barNumber', 'phone', 'canExport', 'canUseAi', 'canViewFinancials',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == uid &&
+        isRequiredString(data, 'email', 160) &&
+        isRequiredString(data, 'fullName', 120) &&
+        data.role in ['owner', 'senior_lawyer', 'associate_lawyer', 'secretary', 'accountant'] &&
+        data.scope in ['all_office', 'assigned_only'] &&
+        data.isActive is bool &&
+        isOptionalString(data, 'barNumber', 60) &&
+        isOptionalString(data, 'phone', 40) &&
+        (!('canExport' in data) || data.canExport is bool) &&
+        (!('canUseAi' in data) || data.canUseAi is bool) &&
+        (!('canViewFinancials' in data) || data.canViewFinancials is bool);
+    }
+
+    function isValidUserInvite(data) {
+      return data.keys().hasAll(['email', 'fullName', 'role', 'scope', 'isActive', 'invitedBy']) &&
+        data.keys().hasOnly(['email', 'fullName', 'role', 'scope', 'isActive', 'invitedBy', 'createdAt']) &&
+        isRequiredString(data, 'email', 160) &&
+        isRequiredString(data, 'fullName', 120) &&
+        data.role in ['owner', 'senior_lawyer', 'associate_lawyer', 'secretary', 'accountant'] &&
+        data.scope in ['all_office', 'assigned_only'] &&
+        data.isActive is bool &&
+        isRequiredString(data, 'invitedBy', 128);
+    }
+
+    function isValidClient(data) {
+      return data.keys().hasAll(['clientCode', 'clientType', 'fullName', 'phone', 'status', 'isDeleted', 'createdBy']) &&
+        data.keys().hasOnly([
+          'clientCode', 'clientType', 'fullName', 'nationalOrCommercialId', 'phone',
+          'secondaryPhone', 'email', 'address', 'city', 'representativeName',
+          'notes', 'status', 'isDeleted', 'deletedAt', 'deletedBy',
+          'createdAt', 'createdBy', 'updatedAt'
+        ]) &&
+        isRequiredString(data, 'clientCode', 40) &&
+        data.clientType in ['individual', 'company', 'government'] &&
+        isRequiredString(data, 'fullName', 160) &&
+        isOptionalString(data, 'nationalOrCommercialId', 60) &&
+        isRequiredString(data, 'phone', 40) &&
+        isOptionalString(data, 'secondaryPhone', 40) &&
+        isOptionalString(data, 'email', 160) &&
+        isOptionalString(data, 'address', 300) &&
+        isOptionalString(data, 'city', 80) &&
+        isOptionalString(data, 'representativeName', 120) &&
+        isOptionalString(data, 'notes', 2000) &&
+        data.status in ['active', 'inactive', 'archived'] &&
+        data.isDeleted is bool &&
+        isOptionalString(data, 'deletedAt', 64) &&
+        isOptionalString(data, 'deletedBy', 128) &&
+        isRequiredString(data, 'createdBy', 128);
+    }
+
+    function isValidOpponent(data) {
+      return data.keys().hasAll(['fullName', 'opponentType', 'isDeleted', 'createdBy']) &&
+        data.keys().hasOnly([
+          'fullName', 'opponentType', 'nationalOrCommercialId', 'phone', 'address',
+          'opposingLawyerName', 'opposingLawyerPhone', 'isDeleted',
+          'createdAt', 'createdBy', 'updatedAt'
+        ]) &&
+        isRequiredString(data, 'fullName', 160) &&
+        data.opponentType in ['individual', 'company', 'government'] &&
+        isOptionalString(data, 'nationalOrCommercialId', 60) &&
+        isOptionalString(data, 'phone', 40) &&
+        isOptionalString(data, 'address', 300) &&
+        isOptionalString(data, 'opposingLawyerName', 160) &&
+        isOptionalString(data, 'opposingLawyerPhone', 40) &&
+        data.isDeleted is bool &&
+        isRequiredString(data, 'createdBy', 128);
+    }
+
+    function isValidCase(data) {
+      return data.keys().hasAll([
+          'caseNumber', 'internalFileNumber', 'title', 'caseType', 'courtLevel',
+          'courtName', 'clientId', 'clientNameSnapshot', 'clientRole',
+          'assignedLawyerId', 'assignedLawyerName', 'registrationDate',
+          'status', 'confidentialityLevel', 'isDeleted', 'createdBy'
+        ]) &&
+        data.keys().hasOnly([
+          'caseNumber', 'internalFileNumber', 'title', 'caseType', 'courtLevel',
+          'courtName', 'chamberName', 'clientId', 'clientNameSnapshot', 'clientRole',
+          'opponentIds', 'opponentNamesSnapshot', 'assignedLawyerId', 'assignedLawyerName',
+          'collaboratorUserIds', 'poaId', 'registrationDate', 'status',
+          'confidentialityLevel', 'claimAmountJod', 'agreedFeesJod', 'factsSummary',
+          'nextHearingDate', 'isDeleted', 'deletedAt', 'deletedBy',
+          'createdAt', 'createdBy', 'updatedAt'
+        ]) &&
+        isRequiredString(data, 'caseNumber', 60) &&
+        isRequiredString(data, 'internalFileNumber', 60) &&
+        isRequiredString(data, 'title', 200) &&
+        data.caseType in ['civil', 'commercial', 'criminal', 'labor', 'execution', 'administrative', 'sharia', 'rent', 'tax_customs', 'arbitration', 'consultation'] &&
+        data.courtLevel in ['magistrate', 'first_instance', 'appeal', 'cassation', 'administrative', 'high_admin', 'execution', 'major_felonies', 'sharia', 'arbitration'] &&
+        isRequiredString(data, 'courtName', 160) &&
+        isOptionalString(data, 'chamberName', 120) &&
+        isRequiredString(data, 'clientId', 128) &&
+        isRequiredString(data, 'clientNameSnapshot', 160) &&
+        data.clientRole in ['plaintiff', 'defendant', 'appellant', 'appellee', 'creditor', 'debtor', 'complainant', 'accused'] &&
+        isBoundedStringArray(data, 'opponentIds', 15) &&
+        isBoundedStringArray(data, 'opponentNamesSnapshot', 15) &&
+        isRequiredString(data, 'assignedLawyerId', 128) &&
+        isRequiredString(data, 'assignedLawyerName', 120) &&
+        isBoundedStringArray(data, 'collaboratorUserIds', 5) &&
+        isOptionalString(data, 'poaId', 128) &&
+        isRequiredString(data, 'registrationDate', 32) &&
+        data.status in ['preparing', 'active', 'postponed', 'reserved_for_judgment', 'judgment_issued', 'under_appeal', 'in_execution', 'closed', 'archived'] &&
+        data.confidentialityLevel in ['normal', 'restricted', 'owner_only'] &&
+        (!('claimAmountJod' in data) || (data.claimAmountJod is number && data.claimAmountJod >= 0)) &&
+        (!('agreedFeesJod' in data) || (data.agreedFeesJod is number && data.agreedFeesJod >= 0)) &&
+        isOptionalString(data, 'factsSummary', 4000) &&
+        isOptionalString(data, 'nextHearingDate', 64) &&
+        data.isDeleted is bool &&
+        isOptionalString(data, 'deletedAt', 64) &&
+        isOptionalString(data, 'deletedBy', 128) &&
+        isRequiredString(data, 'createdBy', 128);
+    }
+
+    function isValidHearing(data) {
+      return data.keys().hasAll(['caseId', 'assignedLawyerId', 'hearingDate', 'hearingTime', 'purpose', 'status', 'isDeleted', 'createdBy']) &&
+        data.keys().hasOnly([
+          'caseId', 'caseNumberSnapshot', 'caseTitleSnapshot', 'clientNameSnapshot',
+          'courtNameSnapshot', 'assignedLawyerId', 'hearingDate', 'hearingTime',
+          'hallOrJudge', 'purpose', 'status', 'minutesSummary', 'nextHearingDate',
+          'isDeleted', 'createdAt', 'createdBy', 'updatedAt'
+        ]) &&
+        isRequiredString(data, 'caseId', 128) &&
+        isOptionalString(data, 'caseNumberSnapshot', 60) &&
+        isOptionalString(data, 'caseTitleSnapshot', 200) &&
+        isOptionalString(data, 'clientNameSnapshot', 160) &&
+        isOptionalString(data, 'courtNameSnapshot', 160) &&
+        isRequiredString(data, 'assignedLawyerId', 128) &&
+        isRequiredString(data, 'hearingDate', 32) &&
+        isRequiredString(data, 'hearingTime', 16) &&
+        isOptionalString(data, 'hallOrJudge', 120) &&
+        isRequiredString(data, 'purpose', 300) &&
+        data.status in ['scheduled', 'attended', 'postponed', 'cancelled'] &&
+        isOptionalString(data, 'minutesSummary', 4000) &&
+        isOptionalString(data, 'nextHearingDate', 32) &&
+        data.isDeleted is bool &&
+        isRequiredString(data, 'createdBy', 128);
+    }
+
+    function isValidProcedure(data) {
+      return data.keys().hasAll(['caseId', 'assignedLawyerId', 'procedureType', 'title', 'dueDate', 'isStatutoryDeadline', 'status', 'isDeleted', 'createdBy']) &&
+        data.keys().hasOnly([
+          'caseId', 'caseNumberSnapshot', 'assignedLawyerId', 'procedureType',
+          'title', 'description', 'dueDate', 'isStatutoryDeadline', 'status',
+          'completedAt', 'isDeleted', 'createdAt', 'createdBy', 'updatedAt'
+        ]) &&
+        isRequiredString(data, 'caseId', 128) &&
+        isOptionalString(data, 'caseNumberSnapshot', 60) &&
+        isRequiredString(data, 'assignedLawyerId', 128) &&
+        data.procedureType in ['filing', 'notification', 'memorandum', 'evidence', 'appeal_deadline', 'execution_action', 'police_prosecution', 'other'] &&
+        isRequiredString(data, 'title', 200) &&
+        isOptionalString(data, 'description', 2000) &&
+        isRequiredString(data, 'dueDate', 32) &&
+        data.isStatutoryDeadline is bool &&
+        data.status in ['pending', 'in_progress', 'completed', 'overdue', 'cancelled'] &&
+        isOptionalString(data, 'completedAt', 64) &&
+        data.isDeleted is bool &&
+        isRequiredString(data, 'createdBy', 128);
+    }
+
+    function isValidDocument(data) {
+      return data.keys().hasAll(['title', 'category', 'version', 'confidentialityLevel', 'storageMode', 'aiStatus', 'isDeleted', 'createdBy']) &&
+        data.keys().hasOnly([
+          'caseId', 'caseNumberSnapshot', 'clientId', 'assignedLawyerId',
+          'title', 'category', 'version', 'confidentialityLevel', 'storageMode',
+          'storagePathOrUrl', 'fileName', 'mimeType', 'extractedTextSummary',
+          'aiStatus', 'retentionUntil', 'isDeleted', 'deletedAt', 'deletedBy',
+          'createdAt', 'createdBy', 'updatedAt'
+        ]) &&
+        isOptionalString(data, 'caseId', 128) &&
+        isOptionalString(data, 'caseNumberSnapshot', 60) &&
+        isOptionalString(data, 'clientId', 128) &&
+        isOptionalString(data, 'assignedLawyerId', 128) &&
+        isRequiredString(data, 'title', 200) &&
+        data.category in ['pleading', 'evidence', 'contract', 'poa', 'judgment', 'notification', 'correspondence', 'id_document', 'receipt', 'ai_draft', 'other'] &&
+        data.version is number && data.version >= 1 && data.version <= 999 &&
+        data.confidentialityLevel in ['normal', 'restricted', 'owner_only'] &&
+        data.storageMode in ['external_link', 'physical_archive_ref', 'firebase_storage'] &&
+        isOptionalString(data, 'storagePathOrUrl', 600) &&
+        isOptionalString(data, 'fileName', 240) &&
+        isOptionalString(data, 'mimeType', 120) &&
+        isOptionalString(data, 'extractedTextSummary', 12000) &&
+        data.aiStatus in ['never_sent', 'analyzed_redacted', 'analyzed_with_consent'] &&
+        isOptionalString(data, 'retentionUntil', 32) &&
+        data.isDeleted is bool &&
+        isOptionalString(data, 'deletedAt', 64) &&
+        isOptionalString(data, 'deletedBy', 128) &&
+        isRequiredString(data, 'createdBy', 128);
+    }
+
+    function isValidJudgment(data) {
+      return data.keys().hasAll(['caseId', 'assignedLawyerId', 'judgmentNumber', 'issueDate', 'courtName', 'rulingType', 'outcome', 'rulingSummary', 'isAppealable', 'isDeleted', 'createdBy']) &&
+        data.keys().hasOnly([
+          'caseId', 'assignedLawyerId', 'judgmentNumber', 'issueDate', 'courtName',
+          'rulingType', 'outcome', 'rulingSummary', 'isAppealable', 'appealDeadline',
+          'isDeleted', 'createdAt', 'createdBy', 'updatedAt'
+        ]) &&
+        isRequiredString(data, 'caseId', 128) &&
+        isRequiredString(data, 'assignedLawyerId', 128) &&
+        isRequiredString(data, 'judgmentNumber', 60) &&
+        isRequiredString(data, 'issueDate', 32) &&
+        isRequiredString(data, 'courtName', 160) &&
+        data.rulingType in ['final', 'preliminary', 'in_absentia', 'contested', 'settlement'] &&
+        data.outcome in ['favorable', 'partially_favorable', 'unfavorable', 'dismissed', 'settled'] &&
+        isRequiredString(data, 'rulingSummary', 4000) &&
+        data.isAppealable is bool &&
+        isOptionalString(data, 'appealDeadline', 32) &&
+        data.isDeleted is bool &&
+        isRequiredString(data, 'createdBy', 128);
+    }
+
+    function isValidCaseNote(data) {
+      return data.keys().hasAll(['caseId', 'assignedLawyerId', 'content', 'visibility', 'isPinned', 'isDeleted', 'createdBy']) &&
+        data.keys().hasOnly([
+          'caseId', 'assignedLawyerId', 'content', 'visibility', 'isPinned',
+          'isDeleted', 'createdAt', 'createdBy', 'createdByName', 'updatedAt'
+        ]) &&
+        isRequiredString(data, 'caseId', 128) &&
+        isRequiredString(data, 'assignedLawyerId', 128) &&
+        isRequiredString(data, 'content', 4000) &&
+        data.visibility in ['case_team', 'lawyers_only', 'owner_only'] &&
+        data.isPinned is bool &&
+        data.isDeleted is bool &&
+        isRequiredString(data, 'createdBy', 128) &&
+        isOptionalString(data, 'createdByName', 120);
+    }
+
+    function isValidTimelineEvent(data) {
+      return data.keys().hasAll(['caseId', 'assignedLawyerId', 'eventType', 'summaryAr', 'actorId', 'actorName']) &&
+        data.keys().hasOnly(['caseId', 'assignedLawyerId', 'eventType', 'entityId', 'summaryAr', 'actorId', 'actorName', 'occurredAt']) &&
+        isRequiredString(data, 'caseId', 128) &&
+        isRequiredString(data, 'assignedLawyerId', 128) &&
+        data.eventType in ['case_created', 'status_changed', 'hearing_added', 'hearing_completed', 'procedure_added', 'procedure_completed', 'document_added', 'judgment_issued', 'financial_entry', 'poa_linked', 'note_added'] &&
+        isOptionalString(data, 'entityId', 128) &&
+        isRequiredString(data, 'summaryAr', 400) &&
+        data.actorId == request.auth.uid &&
+        isRequiredString(data, 'actorName', 120);
+    }
+
+    function isValidPoa(data) {
+      return data.keys().hasAll(['poaNumber', 'poaType', 'clientId', 'clientNameSnapshot', 'notaryOffice', 'issueDate', 'status', 'isDeleted', 'createdBy']) &&
+        data.keys().hasOnly([
+          'poaNumber', 'poaType', 'clientId', 'clientNameSnapshot', 'notaryOffice',
+          'issueDate', 'expiryDate', 'status', 'scopeSummary', 'linkedCaseIds',
+          'isDeleted', 'createdAt', 'createdBy', 'updatedAt'
+        ]) &&
+        isRequiredString(data, 'poaNumber', 60) &&
+        data.poaType in ['general', 'special_case', 'private_transaction'] &&
+        isRequiredString(data, 'clientId', 128) &&
+        isRequiredString(data, 'clientNameSnapshot', 160) &&
+        isRequiredString(data, 'notaryOffice', 160) &&
+        isRequiredString(data, 'issueDate', 32) &&
+        isOptionalString(data, 'expiryDate', 32) &&
+        data.status in ['active', 'expired', 'revoked'] &&
+        isOptionalString(data, 'scopeSummary', 1000) &&
+        isBoundedStringArray(data, 'linkedCaseIds', 25) &&
+        data.isDeleted is bool &&
+        isRequiredString(data, 'createdBy', 128);
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll(['title', 'assignedToUserId', 'assignedByUserId', 'priority', 'dueDate', 'status', 'isDeleted']) &&
+        data.keys().hasOnly([
+          'title', 'description', 'caseId', 'caseNumberSnapshot', 'clientId',
+          'assignedToUserId', 'assignedToName', 'assignedByUserId', 'priority',
+          'dueDate', 'status', 'isDeleted', 'createdAt', 'updatedAt'
+        ]) &&
+        isRequiredString(data, 'title', 200) &&
+        isOptionalString(data, 'description', 2000) &&
+        isOptionalString(data, 'caseId', 128) &&
+        isOptionalString(data, 'caseNumberSnapshot', 60) &&
+        isOptionalString(data, 'clientId', 128) &&
+        isRequiredString(data, 'assignedToUserId', 128) &&
+        isOptionalString(data, 'assignedToName', 120) &&
+        isRequiredString(data, 'assignedByUserId', 128) &&
+        data.priority in ['low', 'medium', 'high', 'urgent'] &&
+        isRequiredString(data, 'dueDate', 32) &&
+        data.status in ['todo', 'in_progress', 'in_review', 'done', 'cancelled'] &&
+        data.isDeleted is bool;
+    }
+
+    function isValidFinancialEntry(data) {
+      return data.keys().hasAll(['entryType', 'amountJod', 'entryDate', 'paymentMethod', 'description', 'isReimbursableByClient', 'isDeleted', 'createdBy']) &&
+        data.keys().hasOnly([
+          'entryType', 'caseId', 'caseNumberSnapshot', 'clientId', 'clientNameSnapshot',
+          'amountJod', 'entryDate', 'paymentMethod', 'receiptNumber', 'description',
+          'isReimbursableByClient', 'isDeleted', 'deletedAt', 'deletedBy',
+          'createdAt', 'createdBy', 'updatedAt'
+        ]) &&
+        data.entryType in ['fee_agreement', 'fee_payment', 'court_expense', 'office_expense', 'refund'] &&
+        isOptionalString(data, 'caseId', 128) &&
+        isOptionalString(data, 'caseNumberSnapshot', 60) &&
+        isOptionalString(data, 'clientId', 128) &&
+        isOptionalString(data, 'clientNameSnapshot', 160) &&
+        data.amountJod is number && data.amountJod >= 0 && data.amountJod <= 100000000 &&
+        isRequiredString(data, 'entryDate', 32) &&
+        data.paymentMethod in ['cash', 'bank_transfer', 'cheque', 'cliq', 'other'] &&
+        isOptionalString(data, 'receiptNumber', 60) &&
+        isRequiredString(data, 'description', 500) &&
+        data.isReimbursableByClient is bool &&
+        data.isDeleted is bool &&
+        isOptionalString(data, 'deletedAt', 64) &&
+        isOptionalString(data, 'deletedBy', 128) &&
+        isRequiredString(data, 'createdBy', 128);
+    }
+
+    function isValidAiInteraction(data) {
+      return data.keys().hasAll(['userId', 'userRole', 'taskType', 'piiRedacted', 'explicitConsentConfirmed', 'promptSummary', 'responseDraftMarkdown', 'isUnverifiedDraft']) &&
+        data.keys().hasOnly([
+          'userId', 'userName', 'userRole', 'taskType', 'caseId',
+          'piiRedacted', 'explicitConsentConfirmed', 'promptSummary',
+          'responseDraftMarkdown', 'isUnverifiedDraft', 'createdAt'
+        ]) &&
+        data.userId == request.auth.uid &&
+        isOptionalString(data, 'userName', 120) &&
+        isRequiredString(data, 'userRole', 40) &&
+        data.taskType in ['summarize_pdf', 'extract_info', 'analyze_facts', 'draft_memo', 'summarize_judgment', 'office_search', 'jordan_legislation', 'admin_report'] &&
+        isOptionalString(data, 'caseId', 128) &&
+        data.piiRedacted is bool &&
+        data.explicitConsentConfirmed == true &&
+        isRequiredString(data, 'promptSummary', 500) &&
+        isRequiredString(data, 'responseDraftMarkdown', 16000) &&
+        data.isUnverifiedDraft == true;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorId', 'actorEmail', 'actorRole', 'action', 'resourceType', 'resourceId', 'summaryAr']) &&
+        data.keys().hasOnly(['actorId', 'actorEmail', 'actorName', 'actorRole', 'action', 'resourceType', 'resourceId', 'summaryAr', 'timestamp']) &&
+        data.actorId == request.auth.uid &&
+        isRequiredString(data, 'actorEmail', 160) &&
+        isOptionalString(data, 'actorName', 120) &&
+        isRequiredString(data, 'actorRole', 40) &&
+        data.action in ['create', 'update', 'soft_delete', 'restore', 'permanent_purge', 'export', 'backup', 'ai_send', 'permission_change', 'login', 'conflict_check'] &&
+        isRequiredString(data, 'resourceType', 60) &&
+        isRequiredString(data, 'resourceId', 128) &&
+        isRequiredString(data, 'summaryAr', 400);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    match /office_settings/{officeId} {
+      allow get: if isValidId(officeId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.currency == 'JOD';
+      allow create, update: if isValidId(officeId) && isOwner() && isValidOfficeSettings(incoming());
+      allow delete: if false;
+    }
+
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (request.auth != null && request.auth.uid == uid || isOwner() || isSeniorLawyer());
+      allow list: if isOwner() || isSeniorLawyer() || (isActiveMember() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(uid) && isValidUserProfile(incoming(), uid) && (
+        (isBootstrappedOwner() && uid == request.auth.uid && incoming().role == 'owner') ||
+        isOwner() ||
+        (
+          isSignedIn() && uid == request.auth.uid &&
+          exists(/databases/$(database)/documents/user_invites/$(request.auth.token.email)) &&
+          get(/databases/$(database)/documents/user_invites/$(request.auth.token.email)).data.isActive == true &&
+          incoming().role == get(/databases/$(database)/documents/user_invites/$(request.auth.token.email)).data.role &&
+          incoming().scope == get(/databases/$(database)/documents/user_invites/$(request.auth.token.email)).data.scope &&
+          incoming().email == request.auth.token.email
+        )
+      );
+      allow update: if isValidId(uid) && isValidUserProfile(incoming(), uid) && (
+        isOwner() ||
+        (
+          isActiveMember() && request.auth.uid == uid &&
+          incoming().role == existing().role &&
+          incoming().scope == existing().scope &&
+          incoming().isActive == existing().isActive &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'barNumber', 'updatedAt'])
+        )
+      );
+      allow delete: if false;
+    }
+
+    match /user_invites/{inviteId} {
+      allow get: if isSignedIn() && (isOwner() || request.auth.token.email == inviteId);
+      allow list: if isOwner() && resource.data.invitedBy is string;
+      allow create, update: if isOwner() && isValidUserInvite(incoming());
+      allow delete: if isOwner();
+    }
+
+    match /clients/{clientId} {
+      allow get: if isValidId(clientId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.isDeleted is bool;
+      allow create: if isValidId(clientId) && (isOfficeWideLegal() || isSecretary()) && isValidClient(incoming()) && incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(clientId) && isValidClient(incoming()) && incoming().createdBy == existing().createdBy && (
+        isOwner() ||
+        (isSeniorLawyer() && incoming().diff(existing()).affectedKeys().hasOnly(['clientType', 'fullName', 'nationalOrCommercialId', 'phone', 'secondaryPhone', 'email', 'address', 'city', 'representativeName', 'notes', 'status', 'isDeleted', 'deletedAt', 'deletedBy', 'updatedAt'])) ||
+        (isSecretary() && incoming().isDeleted == existing().isDeleted && incoming().diff(existing()).affectedKeys().hasOnly(['clientType', 'fullName', 'nationalOrCommercialId', 'phone', 'secondaryPhone', 'email', 'address', 'city', 'representativeName', 'notes', 'status', 'updatedAt']))
+      );
+      allow delete: if isValidId(clientId) && isOwner() && existing().isDeleted == true;
+    }
+
+    match /opponents/{opponentId} {
+      allow get: if isValidId(opponentId) && (isLawyer() || isSecretary());
+      allow list: if (isLawyer() || isSecretary()) && resource.data.isDeleted is bool;
+      allow create: if isValidId(opponentId) && (isLawyer() || isSecretary()) && isValidOpponent(incoming()) && incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(opponentId) && isValidOpponent(incoming()) && incoming().createdBy == existing().createdBy && (
+        isOwner() ||
+        (isSeniorLawyer() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'opponentType', 'nationalOrCommercialId', 'phone', 'address', 'opposingLawyerName', 'opposingLawyerPhone', 'isDeleted', 'updatedAt'])) ||
+        (isSecretary() && incoming().isDeleted == existing().isDeleted && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'opponentType', 'nationalOrCommercialId', 'phone', 'address', 'opposingLawyerName', 'opposingLawyerPhone', 'updatedAt']))
+      );
+      allow delete: if isValidId(opponentId) && isOwner() && existing().isDeleted == true;
+    }
+
+    match /cases/{caseId} {
+      allow get: if isValidId(caseId) && (
+        isOwner() ||
+        ((isSeniorLawyer() || isSecretary() || isAccountant()) && existing().confidentialityLevel != 'owner_only') ||
+        (isAssociateLawyer() && existing().confidentialityLevel != 'owner_only' && existing().assignedLawyerId == request.auth.uid)
+      );
+      allow list: if (
+        (isOwner() && resource.data.isDeleted is bool) ||
+        ((isSeniorLawyer() || isSecretary() || isAccountant()) && resource.data.confidentialityLevel != 'owner_only') ||
+        (isAssociateLawyer() && resource.data.confidentialityLevel != 'owner_only' && resource.data.assignedLawyerId == request.auth.uid)
+      );
+      allow create: if isValidId(caseId) && isValidCase(incoming()) && incoming().createdBy == request.auth.uid && (
+        isOwner() ||
+        ((isSeniorLawyer() || isSecretary()) && incoming().confidentialityLevel != 'owner_only')
+      );
+      allow update: if isValidId(caseId) && isValidCase(incoming()) && incoming().createdBy == existing().createdBy && (
+        isOwner() ||
+        (isSeniorLawyer() && existing().confidentialityLevel != 'owner_only' && incoming().confidentialityLevel != 'owner_only') ||
+        (isAssociateLawyer() && existing().assignedLawyerId == request.auth.uid && existing().confidentialityLevel != 'owner_only' && incoming().confidentialityLevel == existing().confidentialityLevel && incoming().isDeleted == existing().isDeleted && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'factsSummary', 'nextHearingDate', 'chamberName', 'updatedAt'])) ||
+        (isSecretary() && existing().confidentialityLevel != 'owner_only' && incoming().confidentialityLevel == existing().confidentialityLevel && incoming().isDeleted == existing().isDeleted && incoming().diff(existing()).affectedKeys().hasOnly(['courtName', 'chamberName', 'nextHearingDate', 'poaId', 'status', 'updatedAt']))
+      );
+      allow delete: if isValidId(caseId) && isOwner() && existing().isDeleted == true;
+    }
+
+    match /hearings/{hearingId} {
+      allow get: if isValidId(hearingId) && (
+        isOfficeWideLegal() || isSecretary() ||
+        (isAssociateLawyer() && existing().assignedLawyerId == request.auth.uid)
+      );
+      allow list: if (
+        ((isOfficeWideLegal() || isSecretary()) && resource.data.isDeleted is bool) ||
+        (isAssociateLawyer() && resource.data.assignedLawyerId == request.auth.uid)
+      );
+      allow create: if isValidId(hearingId) && isValidHearing(incoming()) && incoming().createdBy == request.auth.uid && (
+        isOfficeWideLegal() || isSecretary() ||
+        (isAssociateLawyer() && incoming().assignedLawyerId == request.auth.uid)
+      );
+      allow update: if isValidId(hearingId) && isValidHearing(incoming()) && incoming().createdBy == existing().createdBy && (
+        isOwner() || isSeniorLawyer() ||
+        (isSecretary() && incoming().isDeleted == existing().isDeleted) ||
+        (isAssociateLawyer() && existing().assignedLawyerId == request.auth.uid && incoming().isDeleted == existing().isDeleted)
+      );
+      allow delete: if isValidId(hearingId) && isOwner() && existing().isDeleted == true;
+    }
+
+    match /procedures/{procedureId} {
+      allow get: if isValidId(procedureId) && (
+        isOfficeWideLegal() || isSecretary() ||
+        (isAssociateLawyer() && existing().assignedLawyerId == request.auth.uid)
+      );
+      allow list: if (
+        ((isOfficeWideLegal() || isSecretary()) && resource.data.isDeleted is bool) ||
+        (isAssociateLawyer() && resource.data.assignedLawyerId == request.auth.uid)
+      );
+      allow create: if isValidId(procedureId) && isValidProcedure(incoming()) && incoming().createdBy == request.auth.uid && (
+        isOfficeWideLegal() || isSecretary() ||
+        (isAssociateLawyer() && incoming().assignedLawyerId == request.auth.uid)
+      );
+      allow update: if isValidId(procedureId) && isValidProcedure(incoming()) && incoming().createdBy == existing().createdBy && (
+        isOwner() || isSeniorLawyer() ||
+        (isSecretary() && incoming().isDeleted == existing().isDeleted) ||
+        (isAssociateLawyer() && existing().assignedLawyerId == request.auth.uid && incoming().isDeleted == existing().isDeleted)
+      );
+      allow delete: if isValidId(procedureId) && isOwner() && existing().isDeleted == true;
+    }
+
+    match /documents/{documentId} {
+      allow get: if isValidId(documentId) && (
+        isOwner() ||
+        (isSeniorLawyer() && existing().confidentialityLevel != 'owner_only') ||
+        (isSecretary() && existing().confidentialityLevel == 'normal') ||
+        (isAccountant() && existing().category == 'receipt' && existing().confidentialityLevel == 'normal') ||
+        (isAssociateLawyer() && existing().confidentialityLevel == 'normal' && existing().assignedLawyerId == request.auth.uid)
+      );
+      allow list: if (
+        (isOwner() && resource.data.isDeleted is bool) ||
+        (isSeniorLawyer() && resource.data.confidentialityLevel != 'owner_only') ||
+        (isSecretary() && resource.data.confidentialityLevel == 'normal') ||
+        (isAccountant() && resource.data.category == 'receipt' && resource.data.confidentialityLevel == 'normal') ||
+        (isAssociateLawyer() && resource.data.confidentialityLevel == 'normal' && resource.data.assignedLawyerId == request.auth.uid)
+      );
+      allow create: if isValidId(documentId) && isValidDocument(incoming()) && incoming().createdBy == request.auth.uid && (
+        isOwner() ||
+        (isSeniorLawyer() && incoming().confidentialityLevel != 'owner_only') ||
+        (isSecretary() && incoming().confidentialityLevel == 'normal') ||
+        (isAssociateLawyer() && incoming().confidentialityLevel == 'normal' && incoming().assignedLawyerId == request.auth.uid)
+      );
+      allow update: if isValidId(documentId) && isValidDocument(incoming()) && incoming().createdBy == existing().createdBy && (
+        isOwner() ||
+        (isSeniorLawyer() && existing().confidentialityLevel != 'owner_only' && incoming().confidentialityLevel != 'owner_only') ||
+        (isSecretary() && existing().confidentialityLevel == 'normal' && incoming().confidentialityLevel == 'normal' && incoming().isDeleted == existing().isDeleted)
+      );
+      allow delete: if isValidId(documentId) && isOwner() && existing().isDeleted == true;
+    }
+
+    match /judgments/{judgmentId} {
+      allow get: if isValidId(judgmentId) && (
+        isOfficeWideLegal() || isSecretary() ||
+        (isAssociateLawyer() && existing().assignedLawyerId == request.auth.uid)
+      );
+      allow list: if (
+        ((isOfficeWideLegal() || isSecretary()) && resource.data.isDeleted is bool) ||
+        (isAssociateLawyer() && resource.data.assignedLawyerId == request.auth.uid)
+      );
+      allow create: if isValidId(judgmentId) && isValidJudgment(incoming()) && incoming().createdBy == request.auth.uid && (
+        isOfficeWideLegal() || (isAssociateLawyer() && incoming().assignedLawyerId == request.auth.uid)
+      );
+      allow update: if isValidId(judgmentId) && isValidJudgment(incoming()) && incoming().createdBy == existing().createdBy && (
+        isOwner() || isSeniorLawyer()
+      );
+      allow delete: if isValidId(judgmentId) && isOwner() && existing().isDeleted == true;
+    }
+
+    match /case_notes/{noteId} {
+      allow get: if isValidId(noteId) && (
+        isOwner() ||
+        (isSeniorLawyer() && existing().visibility != 'owner_only') ||
+        (isSecretary() && existing().visibility == 'case_team') ||
+        (isAssociateLawyer() && existing().visibility != 'owner_only' && existing().assignedLawyerId == request.auth.uid)
+      );
+      allow list: if (
+        (isOwner() && resource.data.isDeleted is bool) ||
+        (isSeniorLawyer() && resource.data.visibility != 'owner_only') ||
+        (isSecretary() && resource.data.visibility == 'case_team') ||
+        (isAssociateLawyer() && resource.data.visibility != 'owner_only' && resource.data.assignedLawyerId == request.auth.uid)
+      );
+      allow create: if isValidId(noteId) && isValidCaseNote(incoming()) && incoming().createdBy == request.auth.uid && (
+        isOwner() ||
+        (isSeniorLawyer() && incoming().visibility != 'owner_only') ||
+        (isSecretary() && incoming().visibility == 'case_team') ||
+        (isAssociateLawyer() && incoming().visibility != 'owner_only' && incoming().assignedLawyerId == request.auth.uid)
+      );
+      allow update: if isValidId(noteId) && isValidCaseNote(incoming()) && incoming().createdBy == existing().createdBy && (
+        isOwner() || (existing().createdBy == request.auth.uid && incoming().visibility == existing().visibility)
+      );
+      allow delete: if isValidId(noteId) && isOwner() && existing().isDeleted == true;
+    }
+
+    match /case_timeline/{eventId} {
+      allow get: if isValidId(eventId) && (
+        isOfficeWideLegal() || isSecretary() ||
+        (isAssociateLawyer() && existing().assignedLawyerId == request.auth.uid)
+      );
+      allow list: if (
+        ((isOfficeWideLegal() || isSecretary()) && resource.data.actorId is string) ||
+        (isAssociateLawyer() && resource.data.assignedLawyerId == request.auth.uid)
+      );
+      allow create: if isValidId(eventId) && isActiveMember() && isValidTimelineEvent(incoming());
+      allow update, delete: if false;
+    }
+
+    match /power_of_attorneys/{poaId} {
+      allow get: if isValidId(poaId) && (isLawyer() || isSecretary());
+      allow list: if (isLawyer() || isSecretary()) && resource.data.isDeleted is bool;
+      allow create: if isValidId(poaId) && (isOfficeWideLegal() || isSecretary()) && isValidPoa(incoming()) && incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(poaId) && isValidPoa(incoming()) && incoming().createdBy == existing().createdBy && (
+        isOwner() || isSeniorLawyer() || (isSecretary() && incoming().isDeleted == existing().isDeleted)
+      );
+      allow delete: if isValidId(poaId) && isOwner() && existing().isDeleted == true;
+    }
+
+    match /tasks/{taskId} {
+      allow get: if isValidId(taskId) && (
+        isOfficeWideLegal() || isSecretary() ||
+        (isActiveMember() && existing().assignedToUserId == request.auth.uid)
+      );
+      allow list: if (
+        ((isOfficeWideLegal() || isSecretary()) && resource.data.isDeleted is bool) ||
+        (isActiveMember() && resource.data.assignedToUserId == request.auth.uid)
+      );
+      allow create: if isValidId(taskId) && isActiveMember() && isValidTask(incoming()) && incoming().assignedByUserId == request.auth.uid;
+      allow update: if isValidId(taskId) && isValidTask(incoming()) && incoming().assignedByUserId == existing().assignedByUserId && (
+        isOwner() || isSeniorLawyer() || isSecretary() ||
+        (isActiveMember() && existing().assignedToUserId == request.auth.uid && incoming().isDeleted == existing().isDeleted && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'description', 'updatedAt']))
+      );
+      allow delete: if isValidId(taskId) && isOwner() && existing().isDeleted == true;
+    }
+
+    match /financial_entries/{entryId} {
+      allow get: if isValidId(entryId) && (isOwner() || isAccountant() || isSeniorLawyer() || (isSecretary() && existing().entryType == 'court_expense'));
+      allow list: if (
+        ((isOwner() || isAccountant() || isSeniorLawyer()) && resource.data.isDeleted is bool) ||
+        (isSecretary() && resource.data.entryType == 'court_expense')
+      );
+      allow create: if isValidId(entryId) && isValidFinancialEntry(incoming()) && incoming().createdBy == request.auth.uid && (
+        isOwner() || isAccountant() || (isSecretary() && incoming().entryType == 'court_expense')
+      );
+      allow update: if isValidId(entryId) && isValidFinancialEntry(incoming()) && incoming().createdBy == existing().createdBy && (
+        isOwner() || (isAccountant() && incoming().isDeleted == existing().isDeleted)
+      );
+      allow delete: if isValidId(entryId) && isOwner() && existing().isDeleted == true;
+    }
+
+    match /ai_interactions/{interactionId} {
+      allow get: if isValidId(interactionId) && (isOwner() || (isActiveMember() && existing().userId == request.auth.uid));
+      allow list: if (isOwner() && resource.data.explicitConsentConfirmed == true) || (isActiveMember() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(interactionId) && (isLawyer() || isSecretary()) && isValidAiInteraction(incoming());
+      allow update: if false;
+      allow delete: if isValidId(interactionId) && isOwner();
+    }
+
+    match /audit_logs/{auditId} {
+      allow get: if isValidId(auditId) && isOwner();
+      allow list: if isOwner() && resource.data.actorId is string;
+      allow create: if isValidId(auditId) && isActiveMember() && isValidAuditLog(incoming());
+      allow update, delete: if false;
+    }
+  }
+}

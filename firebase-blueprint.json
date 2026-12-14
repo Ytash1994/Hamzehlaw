@@ -1,0 +1,457 @@
+{
+  "entities": {
+    "OfficeSettings": {
+      "title": "OfficeSettings",
+      "description": "إعدادات مكتب المحامي حمزه الشرعة وسياسات الاحتفاظ والذكاء الاصطناعي والتخزين",
+      "type": "object",
+      "properties": {
+        "officeName": { "type": "string", "maxLength": 160 },
+        "appDisplayName": { "type": "string", "maxLength": 120 },
+        "barAssociationNumber": { "type": "string", "maxLength": 60 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 300 },
+        "city": { "type": "string", "maxLength": 80 },
+        "taxNumber": { "type": "string", "maxLength": 60 },
+        "currency": { "type": "string", "enum": ["JOD"] },
+        "trashRetentionDays": { "type": "number" },
+        "closedCaseArchiveYears": { "type": "number" },
+        "auditLogRetentionYears": { "type": "number" },
+        "aiEnabled": { "type": "boolean" },
+        "aiRequirePiiRedaction": { "type": "boolean" },
+        "aiAllowLegislationWebSearch": { "type": "boolean" },
+        "aiCrossBorderNoticeAccepted": { "type": "boolean" },
+        "storageMode": { "type": "string", "enum": ["spark_metadata_only", "firebase_storage"] },
+        "lastBackupAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["officeName", "appDisplayName", "currency", "storageMode", "aiEnabled", "aiRequirePiiRedaction"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "ملف مستخدم داخل مكتب المحاماة (بحد أقصى 5 مستخدمين)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "senior_lawyer", "associate_lawyer", "secretary", "accountant"] },
+        "scope": { "type": "string", "enum": ["all_office", "assigned_only"] },
+        "isActive": { "type": "boolean" },
+        "barNumber": { "type": "string", "maxLength": 60 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "canExport": { "type": "boolean" },
+        "canUseAi": { "type": "boolean" },
+        "canViewFinancials": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "role", "scope", "isActive"]
+    },
+    "UserInvite": {
+      "title": "UserInvite",
+      "description": "دعوة مصرح بها للانضمام إلى مكتب المحاماة (Allowlist)",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 160 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "senior_lawyer", "associate_lawyer", "secretary", "accountant"] },
+        "scope": { "type": "string", "enum": ["all_office", "assigned_only"] },
+        "isActive": { "type": "boolean" },
+        "invitedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "fullName", "role", "scope", "isActive", "invitedBy"]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "بيانات الموكل (فرد أو شركة أو جهة رسمية)",
+      "type": "object",
+      "properties": {
+        "clientCode": { "type": "string", "maxLength": 40 },
+        "clientType": { "type": "string", "enum": ["individual", "company", "government"] },
+        "fullName": { "type": "string", "maxLength": 160 },
+        "nationalOrCommercialId": { "type": "string", "maxLength": 60 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "secondaryPhone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 300 },
+        "city": { "type": "string", "maxLength": 80 },
+        "representativeName": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["active", "inactive", "archived"] },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 64 },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientCode", "clientType", "fullName", "phone", "status", "isDeleted", "createdBy"]
+    },
+    "Opponent": {
+      "title": "Opponent",
+      "description": "بيانات الخصوم لفحص تضارب المصالح وربطهم بالقضايا",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string", "maxLength": 160 },
+        "opponentType": { "type": "string", "enum": ["individual", "company", "government"] },
+        "nationalOrCommercialId": { "type": "string", "maxLength": 60 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 300 },
+        "opposingLawyerName": { "type": "string", "maxLength": 160 },
+        "opposingLawyerPhone": { "type": "string", "maxLength": 40 },
+        "isDeleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "opponentType", "isDeleted", "createdBy"]
+    },
+    "LegalCase": {
+      "title": "LegalCase",
+      "description": "ملف القضية المركزي المترابط",
+      "type": "object",
+      "properties": {
+        "caseNumber": { "type": "string", "maxLength": 60 },
+        "internalFileNumber": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "maxLength": 200 },
+        "caseType": { "type": "string", "enum": ["civil", "commercial", "criminal", "labor", "execution", "administrative", "sharia", "rent", "tax_customs", "arbitration", "consultation"] },
+        "courtLevel": { "type": "string", "enum": ["magistrate", "first_instance", "appeal", "cassation", "administrative", "high_admin", "execution", "major_felonies", "sharia", "arbitration"] },
+        "courtName": { "type": "string", "maxLength": 160 },
+        "chamberName": { "type": "string", "maxLength": 120 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientNameSnapshot": { "type": "string", "maxLength": 160 },
+        "clientRole": { "type": "string", "enum": ["plaintiff", "defendant", "appellant", "appellee", "creditor", "debtor", "complainant", "accused"] },
+        "opponentIds": { "type": "array" },
+        "opponentNamesSnapshot": { "type": "array" },
+        "assignedLawyerId": { "type": "string", "maxLength": 128 },
+        "assignedLawyerName": { "type": "string", "maxLength": 120 },
+        "collaboratorUserIds": { "type": "array" },
+        "poaId": { "type": "string", "maxLength": 128 },
+        "registrationDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["preparing", "active", "postponed", "reserved_for_judgment", "judgment_issued", "under_appeal", "in_execution", "closed", "archived"] },
+        "confidentialityLevel": { "type": "string", "enum": ["normal", "restricted", "owner_only"] },
+        "claimAmountJod": { "type": "number" },
+        "agreedFeesJod": { "type": "number" },
+        "factsSummary": { "type": "string", "maxLength": 4000 },
+        "nextHearingDate": { "type": "string", "maxLength": 64 },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 64 },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["caseNumber", "internalFileNumber", "title", "caseType", "courtLevel", "courtName", "clientId", "clientNameSnapshot", "clientRole", "assignedLawyerId", "assignedLawyerName", "registrationDate", "status", "confidentialityLevel", "isDeleted", "createdBy"]
+    },
+    "Hearing": {
+      "title": "Hearing",
+      "description": "جلسة قضائية مرتبطة بقضية",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string", "maxLength": 128 },
+        "caseNumberSnapshot": { "type": "string", "maxLength": 60 },
+        "caseTitleSnapshot": { "type": "string", "maxLength": 200 },
+        "clientNameSnapshot": { "type": "string", "maxLength": 160 },
+        "courtNameSnapshot": { "type": "string", "maxLength": 160 },
+        "assignedLawyerId": { "type": "string", "maxLength": 128 },
+        "hearingDate": { "type": "string", "maxLength": 32 },
+        "hearingTime": { "type": "string", "maxLength": 16 },
+        "hallOrJudge": { "type": "string", "maxLength": 120 },
+        "purpose": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["scheduled", "attended", "postponed", "cancelled"] },
+        "minutesSummary": { "type": "string", "maxLength": 4000 },
+        "nextHearingDate": { "type": "string", "maxLength": 32 },
+        "isDeleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["caseId", "assignedLawyerId", "hearingDate", "hearingTime", "purpose", "status", "isDeleted", "createdBy"]
+    },
+    "LegalProcedure": {
+      "title": "LegalProcedure",
+      "description": "إجراء قانوني أو موعد حتمي مرتبط بقضية",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string", "maxLength": 128 },
+        "caseNumberSnapshot": { "type": "string", "maxLength": 60 },
+        "assignedLawyerId": { "type": "string", "maxLength": 128 },
+        "procedureType": { "type": "string", "enum": ["filing", "notification", "memorandum", "evidence", "appeal_deadline", "execution_action", "police_prosecution", "other"] },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "isStatutoryDeadline": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "in_progress", "completed", "overdue", "cancelled"] },
+        "completedAt": { "type": "string", "maxLength": 64 },
+        "isDeleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["caseId", "assignedLawyerId", "procedureType", "title", "dueDate", "isStatutoryDeadline", "status", "isDeleted", "createdBy"]
+    },
+    "LegalDocument": {
+      "title": "LegalDocument",
+      "description": "مستند قانوني مفهرس مع مستويات السرية ووضع التخزين المرن",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string", "maxLength": 128 },
+        "caseNumberSnapshot": { "type": "string", "maxLength": 60 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "assignedLawyerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "enum": ["pleading", "evidence", "contract", "poa", "judgment", "notification", "correspondence", "id_document", "receipt", "ai_draft", "other"] },
+        "version": { "type": "number" },
+        "confidentialityLevel": { "type": "string", "enum": ["normal", "restricted", "owner_only"] },
+        "storageMode": { "type": "string", "enum": ["external_link", "physical_archive_ref", "firebase_storage"] },
+        "storagePathOrUrl": { "type": "string", "maxLength": 600 },
+        "fileName": { "type": "string", "maxLength": 240 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "extractedTextSummary": { "type": "string", "maxLength": 12000 },
+        "aiStatus": { "type": "string", "enum": ["never_sent", "analyzed_redacted", "analyzed_with_consent"] },
+        "retentionUntil": { "type": "string", "maxLength": 32 },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 64 },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "version", "confidentialityLevel", "storageMode", "aiStatus", "isDeleted", "createdBy"]
+    },
+    "Judgment": {
+      "title": "Judgment",
+      "description": "حكم قضائي صادر في قضية مع مواعيد الطعن",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string", "maxLength": 128 },
+        "assignedLawyerId": { "type": "string", "maxLength": 128 },
+        "judgmentNumber": { "type": "string", "maxLength": 60 },
+        "issueDate": { "type": "string", "maxLength": 32 },
+        "courtName": { "type": "string", "maxLength": 160 },
+        "rulingType": { "type": "string", "enum": ["final", "preliminary", "in_absentia", "contested", "settlement"] },
+        "outcome": { "type": "string", "enum": ["favorable", "partially_favorable", "unfavorable", "dismissed", "settled"] },
+        "rulingSummary": { "type": "string", "maxLength": 4000 },
+        "isAppealable": { "type": "boolean" },
+        "appealDeadline": { "type": "string", "maxLength": 32 },
+        "isDeleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["caseId", "assignedLawyerId", "judgmentNumber", "issueDate", "courtName", "rulingType", "outcome", "rulingSummary", "isAppealable", "isDeleted", "createdBy"]
+    },
+    "CaseNote": {
+      "title": "CaseNote",
+      "description": "ملاحظة قانونية أو سرية داخل ملف القضية",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string", "maxLength": 128 },
+        "assignedLawyerId": { "type": "string", "maxLength": 128 },
+        "content": { "type": "string", "maxLength": 4000 },
+        "visibility": { "type": "string", "enum": ["case_team", "lawyers_only", "owner_only"] },
+        "isPinned": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["caseId", "assignedLawyerId", "content", "visibility", "isPinned", "isDeleted", "createdBy"]
+    },
+    "CaseTimelineEvent": {
+      "title": "CaseTimelineEvent",
+      "description": "سجل زمني غير قابل للتعديل لأحداث القضية",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string", "maxLength": 128 },
+        "assignedLawyerId": { "type": "string", "maxLength": 128 },
+        "eventType": { "type": "string", "enum": ["case_created", "status_changed", "hearing_added", "hearing_completed", "procedure_added", "procedure_completed", "document_added", "judgment_issued", "financial_entry", "poa_linked", "note_added"] },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "summaryAr": { "type": "string", "maxLength": 400 },
+        "actorId": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "occurredAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["caseId", "assignedLawyerId", "eventType", "summaryAr", "actorId", "actorName"]
+    },
+    "PowerOfAttorney": {
+      "title": "PowerOfAttorney",
+      "description": "وكالة قانونية عامة أو خاصة مسجلة لدى كاتب العدل",
+      "type": "object",
+      "properties": {
+        "poaNumber": { "type": "string", "maxLength": 60 },
+        "poaType": { "type": "string", "enum": ["general", "special_case", "private_transaction"] },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientNameSnapshot": { "type": "string", "maxLength": 160 },
+        "notaryOffice": { "type": "string", "maxLength": 160 },
+        "issueDate": { "type": "string", "maxLength": 32 },
+        "expiryDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["active", "expired", "revoked"] },
+        "scopeSummary": { "type": "string", "maxLength": 1000 },
+        "linkedCaseIds": { "type": "array" },
+        "isDeleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["poaNumber", "poaType", "clientId", "clientNameSnapshot", "notaryOffice", "issueDate", "status", "isDeleted", "createdBy"]
+    },
+    "OfficeTask": {
+      "title": "OfficeTask",
+      "description": "مهمة عمل قانونية أو إدارية",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "caseId": { "type": "string", "maxLength": 128 },
+        "caseNumberSnapshot": { "type": "string", "maxLength": 60 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "assignedToUserId": { "type": "string", "maxLength": 128 },
+        "assignedToName": { "type": "string", "maxLength": 120 },
+        "assignedByUserId": { "type": "string", "maxLength": 128 },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["todo", "in_progress", "in_review", "done", "cancelled"] },
+        "isDeleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "assignedToUserId", "assignedByUserId", "priority", "dueDate", "status", "isDeleted"]
+    },
+    "FinancialEntry": {
+      "title": "FinancialEntry",
+      "description": "قيد مالي للأتعاب أو الدفعات أو مصاريف المحاكم بالدينار الأردني",
+      "type": "object",
+      "properties": {
+        "entryType": { "type": "string", "enum": ["fee_agreement", "fee_payment", "court_expense", "office_expense", "refund"] },
+        "caseId": { "type": "string", "maxLength": 128 },
+        "caseNumberSnapshot": { "type": "string", "maxLength": 60 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientNameSnapshot": { "type": "string", "maxLength": 160 },
+        "amountJod": { "type": "number" },
+        "entryDate": { "type": "string", "maxLength": 32 },
+        "paymentMethod": { "type": "string", "enum": ["cash", "bank_transfer", "cheque", "cliq", "other"] },
+        "receiptNumber": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 500 },
+        "isReimbursableByClient": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "deletedAt": { "type": "string", "maxLength": 64 },
+        "deletedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["entryType", "amountJod", "entryDate", "paymentMethod", "description", "isReimbursableByClient", "isDeleted", "createdBy"]
+    },
+    "AiInteraction": {
+      "title": "AiInteraction",
+      "description": "سجل استخدام المساعد القانوني الذكي مع توثيق الموافقة الصريحة وإخفاء الهوية",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "userRole": { "type": "string", "maxLength": 40 },
+        "taskType": { "type": "string", "enum": ["summarize_pdf", "extract_info", "analyze_facts", "draft_memo", "summarize_judgment", "office_search", "jordan_legislation", "admin_report"] },
+        "caseId": { "type": "string", "maxLength": 128 },
+        "piiRedacted": { "type": "boolean" },
+        "explicitConsentConfirmed": { "type": "boolean" },
+        "promptSummary": { "type": "string", "maxLength": 500 },
+        "responseDraftMarkdown": { "type": "string", "maxLength": 16000 },
+        "isUnverifiedDraft": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userRole", "taskType", "piiRedacted", "explicitConsentConfirmed", "promptSummary", "responseDraftMarkdown", "isUnverifiedDraft"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "سجل تدقيق غير قابل للتعديل أو الحذف لكافة العمليات الحساسة",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "action": { "type": "string", "enum": ["create", "update", "soft_delete", "restore", "permanent_purge", "export", "backup", "ai_send", "permission_change", "login", "conflict_check"] },
+        "resourceType": { "type": "string", "maxLength": 60 },
+        "resourceId": { "type": "string", "maxLength": 128 },
+        "summaryAr": { "type": "string", "maxLength": 400 },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "actorEmail", "actorRole", "action", "resourceType", "resourceId", "summaryAr"]
+    }
+  },
+  "firestore": {
+    "/office_settings/{officeId}": {
+      "schema": { "$ref": "#/entities/OfficeSettings" },
+      "description": "إعدادات المكتب الرئيسية"
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "ملفات مستخدمي المكتب وصلاحياتهم"
+    },
+    "/user_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/UserInvite" },
+      "description": "قائمة الدعوات المصرح بها للانضمام للمكتب"
+    },
+    "/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/Client" },
+      "description": "سجل موكلي المكتب"
+    },
+    "/opponents/{opponentId}": {
+      "schema": { "$ref": "#/entities/Opponent" },
+      "description": "سجل الخصوم لفحص تضارب المصالح"
+    },
+    "/cases/{caseId}": {
+      "schema": { "$ref": "#/entities/LegalCase" },
+      "description": "ملفات القضايا المركزية"
+    },
+    "/hearings/{hearingId}": {
+      "schema": { "$ref": "#/entities/Hearing" },
+      "description": "جدول الجلسات القضائية"
+    },
+    "/procedures/{procedureId}": {
+      "schema": { "$ref": "#/entities/LegalProcedure" },
+      "description": "الإجراءات القانونية والمدد الحتمية"
+    },
+    "/documents/{documentId}": {
+      "schema": { "$ref": "#/entities/LegalDocument" },
+      "description": "فهرس المستندات والسرية"
+    },
+    "/judgments/{judgmentId}": {
+      "schema": { "$ref": "#/entities/Judgment" },
+      "description": "الأحكام القضائية ومواعيد الطعن"
+    },
+    "/case_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/CaseNote" },
+      "description": "ملاحظات القضايا بمستويات الرؤية"
+    },
+    "/case_timeline/{eventId}": {
+      "schema": { "$ref": "#/entities/CaseTimelineEvent" },
+      "description": "السجل الزمني غير القابل للتعديل لأحداث القضايا"
+    },
+    "/power_of_attorneys/{poaId}": {
+      "schema": { "$ref": "#/entities/PowerOfAttorney" },
+      "description": "الوكالات القانونية العامة والخاصة"
+    },
+    "/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/OfficeTask" },
+      "description": "مهام العمل القانونية والإدارية"
+    },
+    "/financial_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/FinancialEntry" },
+      "description": "الأتعاب والمصاريف والسندات بالدينار الأردني"
+    },
+    "/ai_interactions/{interactionId}": {
+      "schema": { "$ref": "#/entities/AiInteraction" },
+      "description": "سجل استعلامات ومخرجات المساعد القانوني الذكي"
+    },
+    "/audit_logs/{auditId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "سجل التدقيق الأمني Append-Only"
+    }
+  }
+}

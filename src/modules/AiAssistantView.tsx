@@ -1,0 +1,925 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import {
+  Sparkles,
+  Upload,
+  ShieldAlert,
+  ShieldCheck,
+  Copy,
+  Check,
+  Save,
+  ExternalLink,
+  AlertTriangle,
+  History,
+  FileText,
+  X,
+} from 'lucide-react';
+import type {
+  AiInteraction,
+  AiTaskType,
+  LegalDocument,
+  OfficeDataBundle,
+  UserProfile,
+} from '../types/legal';
+import { auth, db } from '../lib/firebase';
+import {
+  AI_TASK_LABELS,
+  CASE_STATUS_LABELS,
+  formatTimestamp,
+  todayIso,
+} from '../lib/jordanCatalog';
+import {
+  addTimelineEvent,
+  cleanText,
+  logAudit,
+  makeSafeId,
+  saveEntity,
+} from '../lib/firestoreService';
+import { canUseAiTask } from '../lib/permissions';
+import { redactPiiText } from '../lib/piiRedactor';
+import { inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
+
+interface AiAssistantViewProps {
+  user: UserProfile;
+  data: OfficeDataBundle;
+  preloadedCaseId?: string | null;
+  preloadedDoc?: LegalDocument | null;
+  onClearPreload: () => void;
+  onRefresh: () => Promise<void>;
+}
+
+interface AiApiResult {
+  text: string;
+  sources: Array<{ title: string; uri: string }>;
+  model: string;
+  isUnverifiedDraft: boolean;
+  piiRedacted: boolean;
+}
+
+const ALL_TASKS: AiTaskType[] = [
+  'summarize_pdf',
+  'extract_info',
+  'analyze_facts',
+  'draft_memo',
+  'summarize_judgment',
+  'office_search',
+  'jordan_legislation',
+  'admin_report',
+];
+
+export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
+  user,
+  data,
+  preloadedCaseId,
+  preloadedDoc,
+  onClearPreload,
+  onRefresh,
+}) => {
+  const allowedTasks = useMemo(
+    () => ALL_TASKS.filter((t) => canUseAiTask(user, t)),
+    [user]
+  );
+
+  const [activeTab, setActiveTab] = useState<'workspace' | 'history'>('workspace');
+  const [taskType, setTaskType] = useState<AiTaskType>(allowedTasks[0] ?? 'admin_report');
+  const [selectedCaseId, setSelectedCaseId] = useState<string>('');
+  const [selectedDocId, setSelectedDocId] = useState<string>('');
+  const [prompt, setPrompt] = useState('');
+  const [manualSourceText, setManualSourceText] = useState('');
+
+  // RAM-only PDF upload
+  const [pdfFileName, setPdfFileName] = useState<string | null>(null);
+  const [pdfSizeBytes, setPdfSizeBytes] = useState<number>(0);
+  const [pdfBase64, setPdfBase64] = useState<string | null>(null);
+
+  // Privacy & Consent Gate
+  const requireRedactionByPolicy = data.settings?.aiRequirePiiRedaction !== false;
+  const [enablePiiRedaction, setEnablePiiRedaction] = useState<boolean>(true);
+  const [consentModalOpen, setConsentModalOpen] = useState(false);
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [crossBorderAck, setCrossBorderAck] = useState(false);
+
+  // Execution & Result
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [result, setResult] = useState<AiApiResult | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [savedDraftNotice, setSavedDraftNotice] = useState<string | null>(null);
+  const [viewingHistory, setViewingHistory] = useState<AiInteraction | null>(null);
+
+  const aiGloballyDisabled = data.settings?.aiEnabled === false;
+
+  const authorizedCases = useMemo(
+    () => data.cases.filter((c) => !c.isDeleted && c.confidentialityLevel !== 'owner_only'),
+    [data.cases]
+  );
+
+  const authorizedDocs = useMemo(
+    () =>
+      data.documents.filter(
+        (d) =>
+          !d.isDeleted &&
+          d.confidentialityLevel !== 'owner_only' &&
+          d.category !== 'id_document'
+      ),
+    [data.documents]
+  );
+
+  // Handle preload from CasesView or DocumentsView
+  useEffect(() => {
+    if (preloadedCaseId) {
+      setSelectedCaseId(preloadedCaseId);
+      if (canUseAiTask(user, 'analyze_facts')) {
+        setTaskType('analyze_facts');
+      }
+      onClearPreload();
+    }
+  }, [preloadedCaseId, onClearPreload, user]);
+
+  useEffect(() => {
+    if (preloadedDoc) {
+      setSelectedDocId(preloadedDoc.id);
+      if (preloadedDoc.caseId) setSelectedCaseId(preloadedDoc.caseId);
+      if (preloadedDoc.extractedTextSummary) {
+        setManualSourceText(preloadedDoc.extractedTextSummary);
+      }
+      if (canUseAiTask(user, 'extract_info')) {
+        setTaskType('extract_info');
+      }
+      onClearPreload();
+    }
+  }, [preloadedDoc, onClearPreload, user]);
+
+  useEffect(() => {
+    if (requireRedactionByPolicy) {
+      setEnablePiiRedaction(true);
+    }
+  }, [requireRedactionByPolicy]);
+
+  const handlePdfSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setErrorMsg(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.type !== 'application/pdf') {
+      setErrorMsg('يُسمح برفع ملفات PDF فقط للتحليل المؤقت بالذاكرة.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setErrorMsg('حجم ملف PDF يتجاوز الحد الأقصى المسموح به (10 ميجابايت).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result ?? '');
+      const base64Part = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      setPdfBase64(base64Part);
+      setPdfFileName(file.name);
+      setPdfSizeBytes(file.size);
+    };
+    reader.onerror = () => {
+      setErrorMsg('تعذّرت قراءة ملف PDF المحدد.');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const clearPdf = () => {
+    setPdfBase64(null);
+    setPdfFileName(null);
+    setPdfSizeBytes(0);
+  };
+
+  // Assemble authorized context based on selected task
+  const assembledRawContext = useMemo(() => {
+    const sections: string[] = [];
+
+    if (taskType === 'admin_report') {
+      const today = todayIso();
+      const activeCases = data.cases.filter((c) => !c.isDeleted);
+      const statusCounts: Record<string, number> = {};
+      for (const c of activeCases) {
+        const label = CASE_STATUS_LABELS[c.status];
+        statusCounts[label] = (statusCounts[label] ?? 0) + 1;
+      }
+      const upcomingHearings = data.hearings.filter(
+        (h) => !h.isDeleted && h.status === 'scheduled' && h.hearingDate >= today
+      ).length;
+      const overdueProcedures = data.procedures.filter(
+        (p) => !p.isDeleted && !['completed', 'cancelled'].includes(p.status) && p.dueDate < today
+      ).length;
+      const statutoryOpen = data.procedures.filter(
+        (p) => !p.isDeleted && !['completed', 'cancelled'].includes(p.status) && p.isStatutoryDeadline
+      ).length;
+      const openTasks = data.tasks.filter(
+        (t) => !t.isDeleted && !['done', 'cancelled'].includes(t.status)
+      ).length;
+
+      sections.push(
+        `إحصائيات تشغيلية مجمّعة لمكتب المحامي حمزه الشرعة (بتاريخ ${today} — بدون بيانات شخصية):\n` +
+          `- إجمالي القضايا ضمن النطاق المصرح به: ${activeCases.length}\n` +
+          `- توزيع القضايا حسب الحالة: ${Object.entries(statusCounts)
+            .map(([k, v]) => `${k}: ${v}`)
+            .join(' | ') || 'لا توجد قضايا'}\n` +
+          `- الجلسات القادمة المجدولة: ${upcomingHearings}\n` +
+          `- الإجراءات المتأخرة: ${overdueProcedures}\n` +
+          `- المدد القانونية الحتمية المفتوحة: ${statutoryOpen}\n` +
+          `- المهام المفتوحة: ${openTasks}`
+      );
+    }
+
+    if (taskType === 'office_search') {
+      const caseSnippets = authorizedCases.slice(0, 25).map(
+        (c) =>
+          `[قضية ${c.caseNumber}] العنوان: ${c.title} | المحكمة: ${c.courtName} | الحالة: ${CASE_STATUS_LABELS[c.status]} | ملخص الوقائع: ${c.factsSummary || 'غير مدوّن'}`
+      );
+      const docSnippets = authorizedDocs
+        .filter((d) => d.extractedTextSummary)
+        .slice(0, 25)
+        .map(
+          (d) =>
+            `[مستند: ${d.title} | قضية: ${d.caseNumberSnapshot || 'عام'}] ${d.extractedTextSummary?.slice(0, 600)}`
+        );
+      sections.push(
+        `فهرس ملفات ومستندات المكتب المصرح لك بالاطلاع عليها فقط:\n${[...caseSnippets, ...docSnippets].join('\n')}`
+      );
+    }
+
+    if (selectedCaseId) {
+      const c = authorizedCases.find((x) => x.id === selectedCaseId);
+      if (c) {
+        const caseJudgments = data.judgments
+          .filter((j) => !j.isDeleted && j.caseId === c.id)
+          .map((j) => `حكم رقم ${j.judgmentNumber} (${j.issueDate}): ${j.rulingSummary}`);
+        sections.push(
+          `بيانات القضية المحددة (${c.caseNumber}):\n` +
+            `العنوان: ${c.title}\nالمحكمة: ${c.courtName}\nالدائرة: ${c.chamberName || 'غير محددة'}\n` +
+            `ملخص الوقائع: ${c.factsSummary || 'غير مدوّن'}\n` +
+            (caseJudgments.length > 0 ? `الأحكام المسجّلة:\n${caseJudgments.join('\n')}` : '')
+        );
+      }
+    }
+
+    if (selectedDocId) {
+      const d = authorizedDocs.find((x) => x.id === selectedDocId);
+      if (d) {
+        sections.push(
+          `المستند المرفق من أرشيف المكتب (${d.title}):\n${d.extractedTextSummary || 'لا يوجد ملخص نصي مفهرس.'}`
+        );
+      }
+    }
+
+    if (manualSourceText.trim()) {
+      sections.push(`نص إضافي مرفق من المستخدم:\n${manualSourceText.trim()}`);
+    }
+
+    return sections.join('\n\n---\n\n');
+  }, [taskType, data, authorizedCases, authorizedDocs, selectedCaseId, selectedDocId, manualSourceText]);
+
+  const redactionPreview = useMemo(() => {
+    const combinedInput = [prompt.trim(), assembledRawContext].filter(Boolean).join('\n\n');
+    if (!enablePiiRedaction) {
+      return {
+        redactedPrompt: prompt.trim(),
+        redactedContext: assembledRawContext,
+        redactionCount: 0,
+        replacements: [] as Array<{ placeholder: string; category: string }>,
+        previewText: combinedInput,
+      };
+    }
+    const pRes = redactPiiText(prompt.trim(), data.clients, data.opponents);
+    const cRes = redactPiiText(assembledRawContext, data.clients, data.opponents);
+    return {
+      redactedPrompt: pRes.redactedText,
+      redactedContext: cRes.redactedText,
+      redactionCount: pRes.redactionCount + cRes.redactionCount,
+      replacements: [...pRes.replacements, ...cRes.replacements],
+      previewText: [pRes.redactedText, cRes.redactedText].filter(Boolean).join('\n\n'),
+    };
+  }, [prompt, assembledRawContext, enablePiiRedaction, data.clients, data.opponents]);
+
+  const openConsentGate = () => {
+    setErrorMsg(null);
+    if (aiGloballyDisabled) {
+      setErrorMsg('تم إيقاف المساعد القانوني الذكي حالياً من إعدادات المكتب.');
+      return;
+    }
+    if (!prompt.trim() && !pdfBase64 && !assembledRawContext.trim()) {
+      setErrorMsg('يُرجى كتابة طلب واضح أو إرفاق ملف PDF أو اختيار قضية/مستند قبل المتابعة.');
+      return;
+    }
+    setConsentChecked(false);
+    setCrossBorderAck(false);
+    setConsentModalOpen(true);
+  };
+
+  const handleConfirmSendToAi = async () => {
+    if (!consentChecked || !crossBorderAck) return;
+    setConsentModalOpen(false);
+    setLoading(true);
+    setErrorMsg(null);
+    setSavedDraftNotice(null);
+
+    try {
+      const currentFbUser = auth.currentUser;
+      if (!currentFbUser) {
+        throw new Error('انتهت جلسة المصادقة. يُرجى إعادة تسجيل الدخول.');
+      }
+      const idToken = await currentFbUser.getIdToken();
+
+      const res = await fetch('/api/ai/assist', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          taskType,
+          userRole: user.role,
+          prompt: redactionPreview.redactedPrompt,
+          contextText: redactionPreview.redactedContext,
+          pdfBase64: pdfBase64 || undefined,
+          pdfMimeType: pdfBase64 ? 'application/pdf' : undefined,
+          explicitConsentConfirmed: true,
+          piiRedacted: enablePiiRedaction,
+          allowWebSearch: data.settings?.aiAllowLegislationWebSearch !== false,
+        }),
+      });
+
+      const payload = (await res.json()) as Partial<AiApiResult> & { error?: string };
+      if (!res.ok) {
+        throw new Error(payload.error || 'تعذّر تنفيذ الطلب عبر خادم المساعد الذكي.');
+      }
+
+      const apiResult: AiApiResult = {
+        text: payload.text || 'لم يتم استلام مخرجات.',
+        sources: Array.isArray(payload.sources) ? payload.sources : [],
+        model: payload.model || 'gemini-4-hydrogen',
+        isUnverifiedDraft: true,
+        piiRedacted: Boolean(payload.piiRedacted),
+      };
+      setResult(apiResult);
+
+      // Persist interaction log to ai_interactions (without updatedAt to match firestore.rules)
+      const interactionId = makeSafeId('ai');
+      const interactionDoc: Record<string, unknown> = {
+        userId: user.uid,
+        userName: cleanText(user.fullName, 120),
+        userRole: user.role,
+        taskType,
+        piiRedacted: enablePiiRedaction,
+        explicitConsentConfirmed: true,
+        promptSummary: cleanText(
+          `${AI_TASK_LABELS[taskType].title}: ${redactionPreview.redactedPrompt || pdfFileName || 'تحليل سياق'}`,
+          500
+        ),
+        responseDraftMarkdown: cleanText(apiResult.text, 16000),
+        isUnverifiedDraft: true,
+        createdAt: serverTimestamp(),
+      };
+      if (selectedCaseId) {
+        interactionDoc.caseId = cleanText(selectedCaseId, 128);
+      }
+
+      await setDoc(doc(db, 'ai_interactions', interactionId), interactionDoc);
+      await logAudit(
+        user,
+        'ai_send',
+        'ai_interactions',
+        interactionId,
+        `استخدام المساعد الذكي (${AI_TASK_LABELS[taskType].title}) — إخفاء الهوية: ${enablePiiRedaction ? 'مفعّل' : 'غير مفعّل'}`
+      );
+      await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'حدث خطأ أثناء الاتصال بالمساعد القانوني الذكي.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCopyResult = async () => {
+    if (!result) return;
+    await navigator.clipboard.writeText(result.text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2500);
+  };
+
+  const handleSaveAsDraftDocument = async () => {
+    if (!result) return;
+    setSavingDraft(true);
+    try {
+      const linkedCase = authorizedCases.find((c) => c.id === selectedCaseId);
+      const docId = makeSafeId('doc');
+      const draftTitle = `مسودة ذكاء اصطناعي (غير معتمدة) — ${AI_TASK_LABELS[taskType].title} (${todayIso()})`;
+
+      await saveEntity(
+        user,
+        'documents',
+        docId,
+        {
+          caseId: linkedCase?.id || undefined,
+          caseNumberSnapshot: linkedCase?.caseNumber || undefined,
+          clientId: linkedCase?.clientId || undefined,
+          assignedLawyerId: linkedCase?.assignedLawyerId || user.uid,
+          title: cleanText(draftTitle, 200),
+          category: 'ai_draft',
+          version: 1,
+          confidentialityLevel: 'normal',
+          storageMode: 'physical_archive_ref',
+          storagePathOrUrl: 'مسودة نصية محفوظة داخل النظام — تتطلب مراجعة المحامي',
+          extractedTextSummary: cleanText(
+            `[تنبيه إلزامي: مسودة أولية مولّدة بالذكاء الاصطناعي وغير معتمدة قانونياً]\n\n${result.text}`,
+            12000
+          ),
+          aiStatus: result.piiRedacted ? 'analyzed_redacted' : 'analyzed_with_consent',
+          isDeleted: false,
+          createdBy: user.uid,
+        },
+        true,
+        `حفظ مسودة ذكاء اصطناعي غير معتمدة في المستندات: ${draftTitle}`
+      );
+
+      if (linkedCase) {
+        await addTimelineEvent(
+          user,
+          linkedCase.id,
+          linkedCase.assignedLawyerId,
+          'document_added',
+          `حفظ مسودة أولية من المساعد الذكي للمراجعة: ${AI_TASK_LABELS[taskType].title}`,
+          docId
+        );
+      }
+
+      setSavedDraftNotice('تم حفظ المسودة في وحدة المستندات بوسم «مسودة ذكاء اصطناعي غير معتمدة» لمراجعة المحامي.');
+      await onRefresh();
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
+  const sortedHistory = useMemo(
+    () => [...data.aiInteractions].reverse(),
+    [data.aiInteractions]
+  );
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <Sparkles className="w-5 h-5 text-[#1E3A5F] dark:text-sky-400" />
+            المساعد القانوني الذكي
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            مضبوط بالضوابط القانونية الأردنية: لا اختلاق للنصوص، لا إرسال تلقائي، ولا تعديل لبيانات المكتب دون موافقة المحامي.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-1 self-start">
+          <button
+            onClick={() => setActiveTab('workspace')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+              activeTab === 'workspace'
+                ? 'bg-[#1E3A5F] text-white'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            مساحة التحليل والصياغة
+          </button>
+          <button
+            onClick={() => setActiveTab('history')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+              activeTab === 'history'
+                ? 'bg-[#1E3A5F] text-white'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <History className="w-3.5 h-3.5" />
+            السجل ({sortedHistory.length})
+          </button>
+        </div>
+      </div>
+
+      {/* Permanent Mandatory Guardrails Strip */}
+      <div className="bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/60 rounded-xl p-4 flex items-start gap-3">
+        <ShieldAlert className="w-5 h-5 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+        <div className="text-xs text-amber-900 dark:text-amber-200 leading-relaxed space-y-1">
+          <div className="font-bold">ضوابط الحوكمة والخصوصية الإلزامية (قانون حماية البيانات الشخصية الأردني رقم 24 لسنة 2023):</div>
+          <div>
+            جميع مخرجات المساعد الذكي هي <strong>مسودات أولية غير معتمدة قانونياً</strong>. لا تُرسل أي بيانات أو ملفات PDF إلا بعد مراجعة إخفاء الهوية (PII Redaction) وتأكيد موافقتك الصريحة في بوابة التحقق.
+          </div>
+        </div>
+      </div>
+
+      {activeTab === 'workspace' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Task Selector Column */}
+          <div className="lg:col-span-4 space-y-3">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5">
+              <div className="text-xs font-bold text-slate-700 dark:text-slate-200">اختر المهمة القانونية</div>
+              <div className="space-y-1.5">
+                {allowedTasks.map((t) => {
+                  const active = taskType === t;
+                  return (
+                    <button
+                      key={t}
+                      onClick={() => setTaskType(t)}
+                      className={`w-full text-right p-3 rounded-lg border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#1E3A5F] text-white border-[#1E3A5F]'
+                          : 'bg-slate-50/60 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <div className="text-xs font-bold">{AI_TASK_LABELS[t].title}</div>
+                      <div
+                        className={`text-[11px] mt-1 leading-relaxed ${
+                          active ? 'text-slate-200' : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {AI_TASK_LABELS[t].description}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Composer & Result Column */}
+          <div className="lg:col-span-8 space-y-5">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                    {AI_TASK_LABELS[taskType].title}
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">{AI_TASK_LABELS[taskType].description}</p>
+                </div>
+                {taskType === 'jordan_legislation' && (
+                  <StatusLabel tone="info" text="مدعوم ببحث مصادر رسمية" />
+                )}
+              </div>
+
+              {errorMsg && (
+                <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+
+              {/* Optional Authorized Case & Document Context */}
+              {taskType !== 'admin_report' && taskType !== 'jordan_legislation' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className={labelClass}>ربط بقضية مصرح بها (اختياري)</label>
+                    <select
+                      value={selectedCaseId}
+                      onChange={(e) => setSelectedCaseId(e.target.value)}
+                      className={inputClass}
+                    >
+                      <option value="">— بدون ربط بقضية —</option>
+                      {authorizedCases.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.caseNumber} — {c.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={labelClass}>إرفاق ملخص مستند مصرح به (اختياري)</label>
+                    <select
+                      value={selectedDocId}
+                      onChange={(e) => setSelectedDocId(e.target.value)}
+                      className={inputClass}
+                    >
+                      <option value="">— بدون مستند من الأرشيف —</option>
+                      {authorizedDocs.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.title} {d.caseNumberSnapshot ? `(${d.caseNumberSnapshot})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {/* RAM-only PDF Uploader */}
+              {['summarize_pdf', 'extract_info', 'summarize_judgment', 'analyze_facts'].includes(taskType) && (
+                <div className="p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-2">
+                      <Upload className="w-4 h-4 text-[#1E3A5F] dark:text-sky-400" />
+                      رفع ملف PDF للتحليل بالذاكرة المؤقتة (حتى 10 ميجابايت)
+                    </div>
+                    {pdfFileName && (
+                      <button
+                        type="button"
+                        onClick={clearPdf}
+                        className="text-xs text-red-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        إزالة الملف
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    لا يُحفظ الملف في أي تخزين سحابي (Zero-Blaze) — يُرسل فقط عند تأكيد موافقتك ثم يُحذف من الذاكرة فوراً.
+                  </p>
+                  {pdfFileName ? (
+                    <div className="flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-400 pt-1">
+                      <FileText className="w-4 h-4" />
+                      <span>{pdfFileName}</span>
+                      <span className="text-slate-500 tabular-nums">
+                        ({(pdfSizeBytes / 1024 / 1024).toFixed(2)} MB)
+                      </span>
+                    </div>
+                  ) : (
+                    <input
+                      type="file"
+                      accept="application/pdf"
+                      onChange={handlePdfSelect}
+                      className="block w-full text-xs text-slate-600 dark:text-slate-300 file:ml-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#1E3A5F] file:text-white hover:file:bg-[#162C49] cursor-pointer"
+                    />
+                  )}
+                </div>
+              )}
+
+              {/* Prompt */}
+              <div>
+                <label className={labelClass}>تفاصيل الطلب القانوني / السؤال *</label>
+                <textarea
+                  rows={4}
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  placeholder={
+                    taskType === 'jordan_legislation'
+                      ? 'مثال: ما هي المدد القانونية لاستئناف الأحكام الصلحية الحقوقية في قانون أصول المحاكمات المدنية الأردني؟'
+                      : taskType === 'draft_memo'
+                        ? 'مثال: أعدّ مسودة لائحة جوابية في دعوى مطالبة عمالية تتضمن دفعاً بالتقادم وعدم استحقاق بدل الإشعار...'
+                        : 'اكتب التعليمات أو الأسئلة القانونية المحددة التي تريد معالجتها...'
+                  }
+                  className={inputClass}
+                />
+              </div>
+
+              {/* Optional Manual Text */}
+              {taskType !== 'admin_report' && taskType !== 'jordan_legislation' && (
+                <div>
+                  <label className={labelClass}>نص إضافي للتحليل أو التلخيص (اختياري)</label>
+                  <textarea
+                    rows={3}
+                    value={manualSourceText}
+                    onChange={(e) => setManualSourceText(e.target.value)}
+                    placeholder="يمكنك لصق مقتطفات من عقد أو حكم أو محضر جلسة لتحليلها مع إخفاء الهويات تلقائياً..."
+                    className={inputClass}
+                  />
+                </div>
+              )}
+
+              {/* PII Redaction Control */}
+              <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={enablePiiRedaction}
+                      disabled={requireRedactionByPolicy}
+                      onChange={(e) => setEnablePiiRedaction(e.target.checked)}
+                    />
+                    تفعيل إخفاء الهوية والبيانات الشخصية (PII Redaction) قبل الإرسال
+                  </label>
+                  <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
+                    عناصر ستُحجب تلقائياً: {redactionPreview.redactionCount}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  يستبدل المحرك أسماء الموكلين والخصوم المسجّلين، الأرقام الوطنية (10 خانات)، أرقام الهواتف الأردنية، البريد الإلكتروني، وأرقام IBAN برموز مستعارة قبل مغادرة المتصفح.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={openConsentGate}
+                  disabled={loading || aiGloballyDisabled}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  {loading ? 'جارٍ المعالجة القانونية...' : 'مراجعة الخصوصية والإرسال للمساعد الذكي'}
+                </button>
+              </div>
+            </div>
+
+            {/* Output Panel */}
+            {result && (
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                {/* Non-removable Watermark Banner */}
+                <div className="px-5 py-3 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-200">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    مسودة أولية غير معتمدة قانونياً — تتطلب مراجعة المحامي والتحقق من النصوص الرسمية
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => void handleCopyResult()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 cursor-pointer"
+                    >
+                      {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copied ? 'تم النسخ' : 'نسخ النص'}
+                    </button>
+                    {user.role !== 'accountant' && (
+                      <button
+                        onClick={() => void handleSaveAsDraftDocument()}
+                        disabled={savingDraft}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer disabled:opacity-50"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        {savingDraft ? 'جارٍ الحفظ...' : 'حفظ كمسودة في المستندات'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {savedDraftNotice && (
+                  <div className="px-5 py-2.5 bg-emerald-50 dark:bg-emerald-950/30 border-b border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-300">
+                    {savedDraftNotice}
+                  </div>
+                )}
+
+                <div className="p-5 whitespace-pre-wrap text-sm leading-7 text-slate-800 dark:text-slate-200">
+                  {result.text}
+                </div>
+
+                {result.sources.length > 0 && (
+                  <div className="px-5 py-4 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                    <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                      المصادر القابلة للتحقق المرتبطة بالرد:
+                    </div>
+                    <ul className="space-y-1.5">
+                      {result.sources.map((src, idx) => (
+                        <li key={`${src.uri}-${idx}`}>
+                          <a
+                            href={src.uri}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline break-all"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                            {src.title}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        /* History Tab */
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          {sortedHistory.length === 0 ? (
+            <div className="p-10 text-center text-xs text-slate-500">
+              لا توجد عمليات سابقة مسجّلة للمساعد القانوني الذكي حتى الآن.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {sortedHistory.map((item) => (
+                <div
+                  key={item.id}
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-slate-900 dark:text-white">
+                        {AI_TASK_LABELS[item.taskType]?.title ?? item.taskType}
+                      </span>
+                      <StatusLabel
+                        tone={item.piiRedacted ? 'success' : 'warning'}
+                        text={item.piiRedacted ? 'مع إخفاء الهوية' : 'بموافقة صريحة'}
+                      />
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300 truncate max-w-2xl">
+                      {item.promptSummary}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {item.userName || item.userRole} • {formatTimestamp(item.createdAt)}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setViewingHistory(item)}
+                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                  >
+                    عرض المسودة
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Mandatory Explicit Consent Gate Modal */}
+      <Modal
+        open={consentModalOpen}
+        onClose={() => setConsentModalOpen(false)}
+        title="بوابة التحقق والموافقة الصريحة قبل الإرسال"
+        subtitle="التزاماً بقانون حماية البيانات الشخصية الأردني رقم 24 لسنة 2023 (المادة 15)"
+      >
+        <div className="space-y-4">
+          <div className="p-3.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200 leading-relaxed space-y-1.5">
+            <div className="font-bold">تقييم مخاطر النقل عبر الحدود:</div>
+            <p>
+              سيُعالَج النص الموضح أدناه عبر خوادم مزود الذكاء الاصطناعي (Google Gemini API) خارج المملكة الأردنية الهاشمية. تأكد من خلوه من أسرار موكلين غير ضرورية أو وثائق هوية حساسة قبل التأكيد.
+            </p>
+            {pdfFileName && (
+              <p className="font-semibold">
+                ملاحظة ملف PDF: سيتم إرسال «{pdfFileName}» مباشرة للتحليل المؤقت — تأكد من عدم احتوائه على بيانات سرية غير مصرّح بمشاركتها.
+              </p>
+            )}
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1.5">
+              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                معاينة النص الفعلي الذي سيُرسل بعد إخفاء الهوية:
+              </span>
+              <span className="text-emerald-700 dark:text-emerald-400 tabular-nums">
+                تم حجب {redactionPreview.redactionCount} عنصر شخصي
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 max-h-48 overflow-y-auto whitespace-pre-wrap">
+              {redactionPreview.previewText || '(طلب مرفق بملف PDF فقط)'}
+            </div>
+          </div>
+
+          <div className="space-y-2.5 pt-1">
+            <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={consentChecked}
+                onChange={(e) => setConsentChecked(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                أُقرّ بمراجعتي للنص أعلاه وأمنح موافقة صريحة على إرساله إلى المساعد الذكي وفق صلاحيتي المهنية.
+              </span>
+            </label>
+            <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={crossBorderAck}
+                onChange={(e) => setCrossBorderAck(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                أُدرك أن المخرجات ستكون مسودة أولية غير معتمدة قانونياً وتتطلب تدقيقاً بشرياً والتحقق من النصوص الرسمية قبل الاعتماد.
+              </span>
+            </label>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setConsentModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer"
+            >
+              إلغاء
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleConfirmSendToAi()}
+              disabled={!consentChecked || !crossBorderAck}
+              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer disabled:opacity-40"
+            >
+              تأكيد الموافقة وإرسال الآن
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* History Viewer Modal */}
+      <Modal
+        open={Boolean(viewingHistory)}
+        onClose={() => setViewingHistory(null)}
+        title={viewingHistory ? AI_TASK_LABELS[viewingHistory.taskType]?.title ?? 'مسودة سابقة' : ''}
+        subtitle={viewingHistory ? formatTimestamp(viewingHistory.createdAt) : undefined}
+        maxWidthClass="max-w-3xl"
+      >
+        {viewingHistory && (
+          <div className="space-y-4">
+            <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs font-semibold text-amber-900 dark:text-amber-200">
+              مسودة ذكاء اصطناعي غير معتمدة قانونياً — للرجوع والمراجعة المهنية فقط.
+            </div>
+            <div className="text-xs text-slate-500">
+              ملخص الطلب: <span className="text-slate-800 dark:text-slate-200">{viewingHistory.promptSummary}</span>
+            </div>
+            <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm leading-7 whitespace-pre-wrap max-h-[55vh] overflow-y-auto">
+              {viewingHistory.responseDraftMarkdown}
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+};
