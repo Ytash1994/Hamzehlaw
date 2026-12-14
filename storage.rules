@@ -9,8 +9,11 @@ service firebase.storage {
       allow read, write: if false;
     }
 
-    function isVerifiedMember() {
-      return request.auth != null && request.auth.token.email_verified == true;
+    function isActiveOfficeMember() {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        firestore.exists(/databases/ai-studio-4453a344-1938-46d7-8f53-e622b67392a9/documents/users/$(request.auth.uid)) &&
+        firestore.get(/databases/ai-studio-4453a344-1938-46d7-8f53-e622b67392a9/documents/users/$(request.auth.uid)).data.isActive == true;
     }
 
     function isAllowedLegalFile() {
@@ -18,13 +21,14 @@ service firebase.storage {
         request.resource.contentType == 'application/pdf' ||
         request.resource.contentType == 'image/jpeg' ||
         request.resource.contentType == 'image/png' ||
+        request.resource.contentType == 'image/webp' ||
         request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
       );
     }
 
     match /offices/primary/cases/{caseId}/documents/{docFile} {
-      allow read: if isVerifiedMember();
-      allow write: if isVerifiedMember() && isAllowedLegalFile();
+      allow read: if isActiveOfficeMember();
+      allow write: if isActiveOfficeMember() && isAllowedLegalFile();
     }
   }
 }

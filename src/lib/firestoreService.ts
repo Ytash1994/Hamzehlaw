@@ -8,6 +8,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -15,7 +16,8 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from './firebase';
-import { normalizeArabic } from './jordanCatalog';
+import { normalizeArabic, timestampToMillis } from './jordanCatalog';
+import { deleteLocalAttachment, parseAttachmentsJson } from './localAttachmentsDb';
 import type {
   AiInteraction,
   AuditAction,
@@ -70,7 +72,7 @@ export async function logAudit(
   try {
     await setDoc(doc(db, 'audit_logs', id), {
       actorId: actor.uid,
-      actorEmail: cleanText(actor.email, 160),
+      actorEmail: cleanText(actor.email.toLowerCase(), 160),
       actorName: cleanText(actor.fullName, 120),
       actorRole: actor.role,
       action,
@@ -236,7 +238,7 @@ async function fetchCollection<T>(
   constraints: QueryConstraint[]
 ): Promise<T[]> {
   try {
-    const q = query(collection(db, collectionName), ...constraints, limit(250));
+    const q = query(collection(db, collectionName), ...constraints, limit(1000));
     const snap = await getDocs(q);
     return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
   } catch (err) {
@@ -266,19 +268,19 @@ export async function loadOfficeData(user: UserProfile): Promise<OfficeDataBundl
 
   const invitesPromise =
     role === 'owner'
-      ? fetchCollection<UserInvite>('user_invites', [where('invitedBy', '>=', '')])
+      ? fetchCollection<UserInvite>('user_invites', [])
       : Promise.resolve([]);
 
-  const clientsPromise = fetchCollection<Client>('clients', [where('isDeleted', 'in', [false, true])]);
+  const clientsPromise = fetchCollection<Client>('clients', []);
 
   const opponentsPromise =
     role !== 'accountant'
-      ? fetchCollection<Opponent>('opponents', [where('isDeleted', 'in', [false, true])])
+      ? fetchCollection<Opponent>('opponents', [])
       : Promise.resolve([]);
 
   const casesConstraints: QueryConstraint[] =
     role === 'owner'
-      ? [where('isDeleted', 'in', [false, true])]
+      ? []
       : role === 'associate_lawyer'
         ? [where('confidentialityLevel', 'in', ['normal', 'restricted']), where('assignedLawyerId', '==', uid)]
         : [where('confidentialityLevel', 'in', ['normal', 'restricted'])];
@@ -289,9 +291,7 @@ export async function loadOfficeData(user: UserProfile): Promise<OfficeDataBundl
       ? Promise.resolve([])
       : fetchCollection<Hearing>(
           'hearings',
-          role === 'associate_lawyer'
-            ? [where('assignedLawyerId', '==', uid)]
-            : [where('isDeleted', 'in', [false, true])]
+          role === 'associate_lawyer' ? [where('assignedLawyerId', '==', uid)] : []
         );
 
   const proceduresPromise =
@@ -299,14 +299,12 @@ export async function loadOfficeData(user: UserProfile): Promise<OfficeDataBundl
       ? Promise.resolve([])
       : fetchCollection<LegalProcedure>(
           'procedures',
-          role === 'associate_lawyer'
-            ? [where('assignedLawyerId', '==', uid)]
-            : [where('isDeleted', 'in', [false, true])]
+          role === 'associate_lawyer' ? [where('assignedLawyerId', '==', uid)] : []
         );
 
   const documentsConstraints: QueryConstraint[] =
     role === 'owner'
-      ? [where('isDeleted', 'in', [false, true])]
+      ? []
       : role === 'senior_lawyer'
         ? [where('confidentialityLevel', 'in', ['normal', 'restricted'])]
         : role === 'secretary'
@@ -321,14 +319,12 @@ export async function loadOfficeData(user: UserProfile): Promise<OfficeDataBundl
       ? Promise.resolve([])
       : fetchCollection<Judgment>(
           'judgments',
-          role === 'associate_lawyer'
-            ? [where('assignedLawyerId', '==', uid)]
-            : [where('isDeleted', 'in', [false, true])]
+          role === 'associate_lawyer' ? [where('assignedLawyerId', '==', uid)] : []
         );
 
   const notesConstraints: QueryConstraint[] =
     role === 'owner'
-      ? [where('isDeleted', 'in', [false, true])]
+      ? []
       : role === 'senior_lawyer'
         ? [where('visibility', 'in', ['case_team', 'lawyers_only'])]
         : role === 'secretary'
@@ -342,20 +338,18 @@ export async function loadOfficeData(user: UserProfile): Promise<OfficeDataBundl
       ? Promise.resolve([])
       : fetchCollection<CaseTimelineEvent>(
           'case_timeline',
-          role === 'associate_lawyer'
-            ? [where('assignedLawyerId', '==', uid)]
-            : [where('actorId', '>=', '')]
+          role === 'associate_lawyer' ? [where('assignedLawyerId', '==', uid)] : []
         );
 
   const poasPromise =
     role === 'accountant'
       ? Promise.resolve([])
-      : fetchCollection<PowerOfAttorney>('power_of_attorneys', [where('isDeleted', 'in', [false, true])]);
+      : fetchCollection<PowerOfAttorney>('power_of_attorneys', []);
 
   const tasksPromise = fetchCollection<OfficeTask>(
     'tasks',
     role === 'owner' || role === 'senior_lawyer' || role === 'secretary'
-      ? [where('isDeleted', 'in', [false, true])]
+      ? []
       : [where('assignedToUserId', '==', uid)]
   );
 
@@ -364,9 +358,7 @@ export async function loadOfficeData(user: UserProfile): Promise<OfficeDataBundl
       ? Promise.resolve([])
       : fetchCollection<FinancialEntry>(
           'financial_entries',
-          role === 'secretary'
-            ? [where('entryType', '==', 'court_expense')]
-            : [where('isDeleted', 'in', [false, true])]
+          role === 'secretary' ? [where('entryType', '==', 'court_expense')] : []
         );
 
   const aiInteractionsPromise =
@@ -374,15 +366,11 @@ export async function loadOfficeData(user: UserProfile): Promise<OfficeDataBundl
       ? Promise.resolve([])
       : fetchCollection<AiInteraction>(
           'ai_interactions',
-          role === 'owner'
-            ? [where('explicitConsentConfirmed', '==', true)]
-            : [where('userId', '==', uid)]
+          role === 'owner' ? [] : [where('userId', '==', uid)]
         );
 
   const auditLogsPromise =
-    role === 'owner'
-      ? fetchCollection<AuditLog>('audit_logs', [where('actorId', '>=', '')])
-      : Promise.resolve([]);
+    role === 'owner' ? fetchCollection<AuditLog>('audit_logs', []) : Promise.resolve([]);
 
   const [
     users,
@@ -420,6 +408,16 @@ export async function loadOfficeData(user: UserProfile): Promise<OfficeDataBundl
     auditLogsPromise,
   ]);
 
+  const sortedTimeline = [...timeline].sort(
+    (a, b) => timestampToMillis(b.occurredAt) - timestampToMillis(a.occurredAt)
+  );
+  const sortedAiInteractions = [...aiInteractions].sort(
+    (a, b) => timestampToMillis(b.createdAt) - timestampToMillis(a.createdAt)
+  );
+  const sortedAuditLogs = [...auditLogs].sort(
+    (a, b) => timestampToMillis(b.timestamp) - timestampToMillis(a.timestamp)
+  );
+
   return {
     settings,
     users,
@@ -432,12 +430,12 @@ export async function loadOfficeData(user: UserProfile): Promise<OfficeDataBundl
     documents,
     judgments,
     caseNotes,
-    timeline,
+    timeline: sortedTimeline,
     poas,
     tasks,
     financialEntries,
-    aiInteractions,
-    auditLogs,
+    aiInteractions: sortedAiInteractions,
+    auditLogs: sortedAuditLogs,
   };
 }
 
@@ -572,15 +570,36 @@ export async function restoreEntity(
   }
 }
 
+export async function syncCaseNextHearingDate(caseId: string, nextDate: string): Promise<void> {
+  if (!caseId) return;
+  try {
+    await updateDoc(doc(db, 'cases', caseId), {
+      nextHearingDate: nextDate,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('Could not sync case nextHearingDate:', err);
+  }
+}
+
 export async function purgeEntityPermanently(
   actor: UserProfile,
   collectionName: string,
   id: string,
-  label: string
+  label: string,
+  attachmentsJson?: string
 ): Promise<void> {
   const path = `${collectionName}/${id}`;
   try {
     await deleteDoc(doc(db, collectionName, id));
+    if (collectionName === 'documents' && attachmentsJson) {
+      const items = parseAttachmentsJson(attachmentsJson);
+      for (const att of items) {
+        if (att.storageKind === 'local_device') {
+          await deleteLocalAttachment(att.id).catch(() => {});
+        }
+      }
+    }
     await logAudit(actor, 'permanent_purge', collectionName, id, `حذف نهائي بصلاحية المالك: ${label}`);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
@@ -630,10 +649,12 @@ function fromBase64(b64: string): Uint8Array {
 }
 
 export interface BackupPayload {
-  schemaVersion: '1.0';
+  schemaVersion: '1.0' | '1.1';
   officeName: string;
   exportedAt: string;
   exportedBy: string;
+  officeSettings?: OfficeSettings | null;
+  caseTimelineSnapshot?: CaseTimelineEvent[];
   collections: {
     clients: Client[];
     opponents: Opponent[];
@@ -655,10 +676,12 @@ export async function buildBackupFile(
   passphrase?: string
 ): Promise<{ fileName: string; content: string; checksum: string }> {
   const payload: BackupPayload = {
-    schemaVersion: '1.0',
+    schemaVersion: '1.1',
     officeName: data.settings?.officeName || 'مكتب المحامي حمزه الشرعة',
     exportedAt: new Date().toISOString(),
     exportedBy: actor.email,
+    officeSettings: data.settings,
+    caseTimelineSnapshot: data.timeline,
     collections: {
       clients: data.clients,
       opponents: data.opponents,
@@ -775,6 +798,51 @@ export async function parseAndVerifyBackup(
   return { payload, checksumValid, totalRecords };
 }
 
+const RESTORABLE_COLLECTIONS = new Set([
+  'clients',
+  'opponents',
+  'cases',
+  'hearings',
+  'procedures',
+  'documents',
+  'judgments',
+  'case_notes',
+  'power_of_attorneys',
+  'tasks',
+  'financial_entries',
+]);
+
+function reviveSerializedTimestamps(record: Record<string, unknown>, actorUid: string): Record<string, unknown> {
+  const copy: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (key === 'id' || value === undefined) continue;
+    if (
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      'seconds' in value &&
+      typeof (value as { seconds: unknown }).seconds === 'number'
+    ) {
+      const secs = (value as { seconds: number }).seconds;
+      const nanos =
+        'nanoseconds' in value && typeof (value as { nanoseconds: unknown }).nanoseconds === 'number'
+          ? (value as { nanoseconds: number }).nanoseconds
+          : 0;
+      copy[key] = new Timestamp(secs, nanos);
+    } else {
+      copy[key] = value;
+    }
+  }
+  if (!copy.createdAt) {
+    copy.createdAt = serverTimestamp();
+  }
+  if (!copy.createdBy || typeof copy.createdBy !== 'string') {
+    copy.createdBy = actorUid;
+  }
+  copy.updatedAt = serverTimestamp();
+  return copy;
+}
+
 export async function restoreBackupPayload(actor: UserProfile, payload: BackupPayload): Promise<number> {
   let restoredCount = 0;
   const entries = Object.entries(payload.collections) as unknown as Array<
@@ -782,21 +850,31 @@ export async function restoreBackupPayload(actor: UserProfile, payload: BackupPa
   >;
 
   for (const [colName, docs] of entries) {
+    if (!RESTORABLE_COLLECTIONS.has(colName)) continue;
     if (!Array.isArray(docs) || docs.length === 0) continue;
     // Commit in safe batches of 200
     for (let i = 0; i < docs.length; i += 200) {
       const slice = docs.slice(i, i + 200);
       const batch = writeBatch(db);
       for (const item of slice) {
-        const docId = typeof item.id === 'string' && /^[a-zA-Z0-9_\-]+$/.test(item.id) ? item.id : makeSafeId(colName.slice(0, 3));
-        const copy = { ...item };
-        delete copy.id;
-        copy.updatedAt = serverTimestamp();
-        batch.set(doc(db, colName, docId), stripUndefined(copy), { merge: true });
+        const docId =
+          typeof item.id === 'string' && /^[a-zA-Z0-9_\-]+$/.test(item.id)
+            ? item.id
+            : makeSafeId(colName.slice(0, 3));
+        const revived = reviveSerializedTimestamps(item, actor.uid);
+        batch.set(doc(db, colName, docId), stripUndefined(revived), { merge: true });
         restoredCount += 1;
       }
       await batch.commit();
     }
+  }
+
+  if (payload.officeSettings && actor.role === 'owner') {
+    const settingsCopy: Record<string, unknown> = { ...payload.officeSettings };
+    delete settingsCopy.id;
+    settingsCopy.updatedAt = serverTimestamp();
+    settingsCopy.updatedBy = actor.uid;
+    await setDoc(doc(db, 'office_settings', 'primary'), stripUndefined(settingsCopy), { merge: true });
   }
 
   await logAudit(actor, 'backup', 'office_settings', 'primary', `استعادة نسخة احتياطية بإجمالي ${restoredCount} سجل`);

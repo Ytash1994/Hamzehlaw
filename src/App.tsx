@@ -271,8 +271,10 @@ function AppContent() {
     <AppShell
       activeModule={effectiveModule}
       onSelectModule={handleSelectModule}
+      onOpenCase={handleOpenCase}
       breadcrumbSub={effectiveModule === 'cases' && activeCase ? `قضية رقم ${activeCase.caseNumber}` : undefined}
       user={userProfile}
+      data={data}
       officeName={officeName}
       darkMode={darkMode}
       onToggleDark={() => setDarkMode((d) => !d)}

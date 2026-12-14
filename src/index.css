@@ -25,4 +25,30 @@
     background: #ffffff !important;
     color: #0f172a !important;
   }
+  /* Isolated modal/voucher/statement print mode */
+  body.printing-sheet * {
+    visibility: hidden !important;
+  }
+  body.printing-sheet .print-sheet-target,
+  body.printing-sheet .print-sheet-target * {
+    visibility: visible !important;
+  }
+  body.printing-sheet .print-sheet-target {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 20px !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: none !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    z-index: 99999 !important;
+  }
+  body.printing-sheet .print-sheet-target .no-print {
+    display: none !important;
+    visibility: hidden !important;
+  }
 }

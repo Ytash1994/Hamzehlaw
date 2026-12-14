@@ -210,6 +210,7 @@
         "storagePathOrUrl": { "type": "string", "maxLength": 600 },
         "fileName": { "type": "string", "maxLength": 240 },
         "mimeType": { "type": "string", "maxLength": 120 },
+        "attachmentsJson": { "type": "string", "maxLength": 6000 },
         "extractedTextSummary": { "type": "string", "maxLength": 12000 },
         "aiStatus": { "type": "string", "enum": ["never_sent", "analyzed_redacted", "analyzed_with_consent"] },
         "retentionUntil": { "type": "string", "maxLength": 32 },

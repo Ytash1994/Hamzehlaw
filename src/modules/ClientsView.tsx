@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Search, ShieldAlert, Trash2, Edit2, Eye, UserCheck } from 'lucide-react';
+import { Plus, Search, ShieldAlert, Trash2, Edit2, Eye, UserCheck, FileSpreadsheet } from 'lucide-react';
 import type { Client, ClientStatus, ClientType, OfficeDataBundle, Opponent, UserProfile } from '../types/legal';
 import {
   CLIENT_STATUS_LABELS,
@@ -17,7 +17,9 @@ import {
   softDeleteEntity,
   type ConflictMatch,
 } from '../lib/firestoreService';
+import { computeUnifiedFinancialTotals } from '../lib/exportUtils';
 import { canCreateClient, canEditClient, canSoftDelete } from '../lib/permissions';
+import { ClientStatementModal } from '../components/ClientStatementModal';
 import {
   ConfirmActionModal,
   EmptyState,
@@ -58,6 +60,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
 
   // Opponent Modal State
   const [oppModalOpen, setOppModalOpen] = useState(false);
+  const [editingOpponent, setEditingOpponent] = useState<Opponent | null>(null);
   const [oppName, setOppName] = useState('');
   const [oppType, setOppType] = useState<ClientType>('individual');
   const [oppNatId, setOppNatId] = useState('');
@@ -65,9 +68,11 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
   const [oppLawyer, setOppLawyer] = useState('');
   const [oppLawyerPhone, setOppLawyerPhone] = useState('');
 
-  // Profile Drawer & Delete Confirm
+  // Profile Drawer, Account Statement & Delete Confirm
   const [selectedClient, setSelectedClient] = useState<Client | null>(null);
+  const [statementClient, setStatementClient] = useState<Client | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Client | null>(null);
+  const [deleteOpponentTarget, setDeleteOpponentTarget] = useState<Opponent | null>(null);
 
   // Standalone Conflict Check Tool
   const [conflictQueryName, setConflictQueryName] = useState('');
@@ -192,12 +197,35 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
     }
   };
 
+  const openNewOpponentModal = () => {
+    setEditingOpponent(null);
+    setOppName('');
+    setOppType('individual');
+    setOppNatId('');
+    setOppPhone('');
+    setOppLawyer('');
+    setOppLawyerPhone('');
+    setOppModalOpen(true);
+  };
+
+  const openEditOpponentModal = (o: Opponent) => {
+    setEditingOpponent(o);
+    setOppName(o.fullName);
+    setOppType(o.opponentType);
+    setOppNatId(o.nationalOrCommercialId ?? '');
+    setOppPhone(o.phone ?? '');
+    setOppLawyer(o.opposingLawyerName ?? '');
+    setOppLawyerPhone(o.opposingLawyerPhone ?? '');
+    setOppModalOpen(true);
+  };
+
   const handleSaveOpponent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!oppName.trim()) return;
     setSaving(true);
     try {
-      const id = makeSafeId('opp');
+      const isNew = !editingOpponent;
+      const id = editingOpponent?.id ?? makeSafeId('opp');
       await saveEntity(
         user,
         'opponents',
@@ -209,18 +237,26 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
           phone: cleanText(oppPhone, 40),
           opposingLawyerName: cleanText(oppLawyer, 160),
           opposingLawyerPhone: cleanText(oppLawyerPhone, 40),
-          isDeleted: false,
-          createdBy: user.uid,
+          isDeleted: editingOpponent?.isDeleted ?? false,
+          createdBy: editingOpponent?.createdBy ?? user.uid,
         },
-        true,
-        `تسجيل خصم جديد: ${oppName}`
+        isNew,
+        isNew ? `تسجيل خصم جديد: ${oppName}` : `تحديث بيانات الخصم: ${oppName}`
       );
       setOppModalOpen(false);
-      setOppName('');
-      setOppNatId('');
-      setOppPhone('');
-      setOppLawyer('');
-      setOppLawyerPhone('');
+      setEditingOpponent(null);
+      await onRefresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteOpponent = async () => {
+    if (!deleteOpponentTarget) return;
+    setSaving(true);
+    try {
+      await softDeleteEntity(user, 'opponents', deleteOpponentTarget.id, deleteOpponentTarget.fullName);
+      setDeleteOpponentTarget(null);
       await onRefresh();
     } finally {
       setSaving(false);
@@ -256,11 +292,15 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
     if (!selectedClient) return null;
     const cases = data.cases.filter((c) => !c.isDeleted && c.clientId === selectedClient.id);
     const poas = data.poas.filter((p) => !p.isDeleted && p.clientId === selectedClient.id);
-    const fin = data.financialEntries.filter((f) => !f.isDeleted && f.clientId === selectedClient.id);
-    const agreed = fin.filter((f) => f.entryType === 'fee_agreement').reduce((s, f) => s + f.amountJod, 0);
-    const paid = fin.filter((f) => f.entryType === 'fee_payment').reduce((s, f) => s + f.amountJod, 0);
-    const expenses = fin.filter((f) => f.entryType === 'court_expense' && f.isReimbursableByClient).reduce((s, f) => s + f.amountJod, 0);
-    return { cases, poas, agreed, paid, expenses, balance: Math.max(0, agreed + expenses - paid) };
+    const totals = computeUnifiedFinancialTotals(data.financialEntries, data.cases, selectedClient.id);
+    return {
+      cases,
+      poas,
+      agreed: totals.agreed,
+      paid: totals.netCollected,
+      expenses: totals.reimbursableExpenses,
+      balance: totals.outstanding,
+    };
   }, [selectedClient, data]);
 
   return (
@@ -310,7 +350,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
           )}
           {tab === 'opponents' && user.role !== 'accountant' && (
             <button
-              onClick={() => setOppModalOpen(true)}
+              onClick={openNewOpponentModal}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
@@ -435,7 +475,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
             title="سجل الخصوم فارغ"
             description="يُستخدم سجل الخصوم لربط القضايا بالطرف المقابل وإجراء فحص تضارب المصالح التلقائي قبل قبول أي موكل جديد."
             actionLabel="تسجيل أول خصم"
-            onAction={() => setOppModalOpen(true)}
+            onAction={openNewOpponentModal}
           />
         ) : (
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
@@ -448,6 +488,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
                     <th className="py-3 px-4 font-medium">الرقم الوطني / التجاري</th>
                     <th className="py-3 px-4 font-medium">محامي الخصم</th>
                     <th className="py-3 px-4 font-medium">هاتف محامي الخصم</th>
+                    <th className="py-3 px-4 font-medium">إجراءات</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
@@ -458,6 +499,26 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
                       <td className="py-3 px-4 font-mono text-xs">{o.nationalOrCommercialId || '—'}</td>
                       <td className="py-3 px-4 text-xs text-slate-700 dark:text-slate-200">{o.opposingLawyerName || '—'}</td>
                       <td className="py-3 px-4 font-mono text-xs">{o.opposingLawyerPhone || '—'}</td>
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => openEditOpponentModal(o)}
+                            className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            title="تعديل بيانات الخصم"
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                          {canSoftDelete(user) && (
+                            <button
+                              onClick={() => setDeleteOpponentTarget(o)}
+                              className="p-1.5 rounded-md text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                              title="نقل إلى سلة المحذوفات"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -693,7 +754,12 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
       </Modal>
 
       {/* Opponent Modal */}
-      <Modal open={oppModalOpen} onClose={() => setOppModalOpen(false)} title="تسجيل خصم جديد" maxWidthClass="max-w-lg">
+      <Modal
+        open={oppModalOpen}
+        onClose={() => setOppModalOpen(false)}
+        title={editingOpponent ? 'تعديل بيانات الخصم' : 'تسجيل خصم جديد'}
+        maxWidthClass="max-w-lg"
+      >
         <form onSubmit={handleSaveOpponent} className="space-y-4">
           <div>
             <label className={labelClass}>اسم الخصم *</label>
@@ -713,10 +779,14 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
               <input type="text" maxLength={60} value={oppNatId} onChange={(e) => setOppNatId(e.target.value)} className={`${inputClass} font-mono`} />
             </div>
             <div>
+              <label className={labelClass}>هاتف الخصم</label>
+              <input type="text" maxLength={40} value={oppPhone} onChange={(e) => setOppPhone(e.target.value)} className={`${inputClass} font-mono`} />
+            </div>
+            <div>
               <label className={labelClass}>اسم محامي الخصم</label>
               <input type="text" maxLength={160} value={oppLawyer} onChange={(e) => setOppLawyer(e.target.value)} className={inputClass} />
             </div>
-            <div>
+            <div className="sm:col-span-2">
               <label className={labelClass}>هاتف محامي الخصم</label>
               <input type="text" maxLength={40} value={oppLawyerPhone} onChange={(e) => setOppLawyerPhone(e.target.value)} className={`${inputClass} font-mono`} />
             </div>
@@ -726,7 +796,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
               إلغاء
             </button>
             <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer disabled:opacity-50">
-              {saving ? 'جارٍ الحفظ...' : 'حفظ الخصم'}
+              {saving ? 'جارٍ الحفظ...' : editingOpponent ? 'حفظ التعديلات' : 'حفظ الخصم'}
             </button>
           </div>
         </form>
@@ -770,6 +840,23 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
               </div>
             </div>
 
+            {user.role !== 'associate_lawyer' && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = selectedClient;
+                    setSelectedClient(null);
+                    setStatementClient(target);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  إصدار كشف حساب الموكل الرسمي
+                </button>
+              </div>
+            )}
+
             <div>
               <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-2">القضايا المرتبطة</h4>
               {clientDetailsStats.cases.length === 0 ? (
@@ -796,12 +883,29 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
         )}
       </Modal>
 
+      <ClientStatementModal
+        client={statementClient}
+        data={data}
+        onClose={() => setStatementClient(null)}
+      />
+
       <ConfirmActionModal
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleDeleteClient}
         title="نقل الموكل إلى سلة المحذوفات"
         description={`سيتم نقل الموكل «${deleteTarget?.fullName}» إلى سلة المحذوفات (حذف ناعم قابل للاستعادة خلال 30 يوماً بصلاحية المالك).`}
+        confirmLabel="نقل إلى سلة المحذوفات"
+        danger
+        busy={saving}
+      />
+
+      <ConfirmActionModal
+        open={Boolean(deleteOpponentTarget)}
+        onClose={() => setDeleteOpponentTarget(null)}
+        onConfirm={handleDeleteOpponent}
+        title="نقل الخصم إلى سلة المحذوفات"
+        description={`سيتم نقل الخصم «${deleteOpponentTarget?.fullName}» إلى سلة المحذوفات بصلاحية قابلة للاستعادة.`}
         confirmLabel="نقل إلى سلة المحذوفات"
         danger
         busy={saving}

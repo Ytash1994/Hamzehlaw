@@ -295,6 +295,15 @@ export interface LegalProcedure {
   updatedAt?: unknown;
 }
 
+export interface DocumentAttachmentMeta {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  storageKind: 'local_device' | 'external_link';
+  externalUrl?: string;
+}
+
 export interface LegalDocument {
   id: string;
   caseId?: string;
@@ -309,6 +318,7 @@ export interface LegalDocument {
   storagePathOrUrl?: string;
   fileName?: string;
   mimeType?: string;
+  attachmentsJson?: string;
   extractedTextSummary?: string;
   aiStatus: DocumentAiStatus;
   retentionUntil?: string;

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Printer, Trash2, Edit2, Banknote, Search } from 'lucide-react';
+import { Plus, Printer, Trash2, Edit2, Banknote, Search, FileSpreadsheet } from 'lucide-react';
 import type {
+  Client,
   FinancialEntry,
   FinancialEntryType,
   OfficeDataBundle,
@@ -21,6 +22,7 @@ import {
   saveEntity,
   softDeleteEntity,
 } from '../lib/firestoreService';
+import { computeUnifiedFinancialTotals, triggerIsolatedPrint } from '../lib/exportUtils';
 import { canAddCourtExpense, canManageFinances } from '../lib/permissions';
 import {
   ConfirmActionModal,
@@ -30,6 +32,7 @@ import {
   Modal,
   StatusLabel,
 } from '../components/UiPrimitives';
+import { ClientStatementModal } from '../components/ClientStatementModal';
 
 interface FinancesViewProps {
   user: UserProfile;
@@ -46,6 +49,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
   const [editing, setEditing] = useState<FinancialEntry | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<FinancialEntry | null>(null);
   const [receiptEntry, setReceiptEntry] = useState<FinancialEntry | null>(null);
+  const [statementClient, setStatementClient] = useState<Client | null>(null);
 
   // Form
   const [entryType, setEntryType] = useState<FinancialEntryType>(
@@ -83,26 +87,20 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
       .sort((a, b) => b.entryDate.localeCompare(a.entryDate));
   }, [data.financialEntries, search, typeFilter, clientFilter]);
 
-  const summary = useMemo(() => {
-    const valid = data.financialEntries.filter((f) => !f.isDeleted);
-    const agreed = valid
-      .filter((f) => f.entryType === 'fee_agreement')
-      .reduce((s, f) => s + f.amountJod, 0);
-    const collected = valid
-      .filter((f) => f.entryType === 'fee_payment')
-      .reduce((s, f) => s + f.amountJod, 0);
-    const refunds = valid
-      .filter((f) => f.entryType === 'refund')
-      .reduce((s, f) => s + f.amountJod, 0);
-    const courtExpenses = valid
-      .filter((f) => f.entryType === 'court_expense')
-      .reduce((s, f) => s + f.amountJod, 0);
-    const officeExpenses = valid
-      .filter((f) => f.entryType === 'office_expense')
-      .reduce((s, f) => s + f.amountJod, 0);
-    const outstanding = Math.max(0, agreed - (collected - refunds));
-    return { agreed, collected, refunds, courtExpenses, officeExpenses, outstanding };
-  }, [data.financialEntries]);
+  const summary = useMemo(
+    () =>
+      computeUnifiedFinancialTotals(
+        data.financialEntries,
+        data.cases,
+        clientFilter === 'all' ? undefined : clientFilter
+      ),
+    [data.financialEntries, data.cases, clientFilter]
+  );
+
+  const selectedFilterClient = useMemo(
+    () => (clientFilter === 'all' ? null : activeClients.find((c) => c.id === clientFilter) ?? null),
+    [activeClients, clientFilter]
+  );
 
   const openNew = () => {
     setEditing(null);
@@ -213,7 +211,16 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
               : 'متابعة اتفاقيات الأتعاب، الدفعات المقبوضة، رسوم المحاكم، والمصاريف الإدارية بدقة 3 خانات عشرية (فلس).'}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {user.role !== 'secretary' && selectedFilterClient && (
+            <button
+              onClick={() => setStatementClient(selectedFilterClient)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/50 cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              كشف حساب الموكل
+            </button>
+          )}
           <button
             onClick={() => window.print()}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
@@ -389,6 +396,18 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
                         >
                           <Printer className="w-4 h-4" />
                         </button>
+                        {user.role !== 'secretary' && entry.clientId && (
+                          <button
+                            onClick={() => {
+                              const cl = activeClients.find((c) => c.id === entry.clientId);
+                              if (cl) setStatementClient(cl);
+                            }}
+                            className="p-1.5 rounded-lg text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
+                            title="كشف حساب الموكل الرسمي"
+                          >
+                            <FileSpreadsheet className="w-4 h-4" />
+                          </button>
+                        )}
                         {canFullFinance && (
                           <button
                             onClick={() => openEdit(entry)}
@@ -581,7 +600,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
       >
         {receiptEntry && (
           <div className="space-y-4">
-            <div className="p-5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 space-y-4">
+            <div className="print-sheet-target p-5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 space-y-4">
               <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
                 <div>
                   <div className="text-base font-bold text-slate-900 dark:text-white">
@@ -636,7 +655,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
                 إغلاق
               </button>
               <button
-                onClick={() => window.print()}
+                onClick={() => triggerIsolatedPrint()}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
@@ -646,6 +665,12 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
           </div>
         )}
       </Modal>
+
+      <ClientStatementModal
+        client={statementClient}
+        data={data}
+        onClose={() => setStatementClient(null)}
+      />
 
       <ConfirmActionModal
         open={Boolean(deleteTarget)}

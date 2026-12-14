@@ -12,7 +12,9 @@ import {
   AlertTriangle,
   History,
   FileText,
+  FileDown,
   X,
+  Paperclip,
 } from 'lucide-react';
 import type {
   AiInteraction,
@@ -26,6 +28,7 @@ import {
   AI_TASK_LABELS,
   CASE_STATUS_LABELS,
   formatTimestamp,
+  timestampToMillis,
   todayIso,
 } from '../lib/jordanCatalog';
 import {
@@ -35,6 +38,13 @@ import {
   makeSafeId,
   saveEntity,
 } from '../lib/firestoreService';
+import {
+  blobToBase64,
+  formatFileSize,
+  getLocalAttachment,
+  parseAttachmentsJson,
+} from '../lib/localAttachmentsDb';
+import { exportLegalDraftToWord, isSafeHttpUrl } from '../lib/exportUtils';
 import { canUseAiTask } from '../lib/permissions';
 import { redactPiiText } from '../lib/piiRedactor';
 import { inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
@@ -56,6 +66,14 @@ interface AiApiResult {
   piiRedacted: boolean;
 }
 
+interface AiAttachmentItem {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataBase64: string;
+}
+
 const ALL_TASKS: AiTaskType[] = [
   'summarize_pdf',
   'extract_info',
@@ -66,6 +84,17 @@ const ALL_TASKS: AiTaskType[] = [
   'jordan_legislation',
   'admin_report',
 ];
+
+const AI_SUPPORTED_MIMES = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'text/plain',
+]);
+
+const MAX_AI_FILES = 5;
+const MAX_AI_TOTAL_BYTES = 12 * 1024 * 1024;
 
 export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
   user,
@@ -87,10 +116,8 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
   const [prompt, setPrompt] = useState('');
   const [manualSourceText, setManualSourceText] = useState('');
 
-  // RAM-only PDF upload
-  const [pdfFileName, setPdfFileName] = useState<string | null>(null);
-  const [pdfSizeBytes, setPdfSizeBytes] = useState<number>(0);
-  const [pdfBase64, setPdfBase64] = useState<string | null>(null);
+  // RAM-only Multi-Attachment state (never persisted to cloud storage)
+  const [attachments, setAttachments] = useState<AiAttachmentItem[]>([]);
 
   // Privacy & Consent Gate
   const requireRedactionByPolicy = data.settings?.aiRequirePiiRedaction !== false;
@@ -126,7 +153,6 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
     [data.documents]
   );
 
-  // Handle preload from CasesView or DocumentsView
   useEffect(() => {
     if (preloadedCaseId) {
       setSelectedCaseId(preloadedCaseId);
@@ -138,17 +164,47 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
   }, [preloadedCaseId, onClearPreload, user]);
 
   useEffect(() => {
-    if (preloadedDoc) {
-      setSelectedDocId(preloadedDoc.id);
-      if (preloadedDoc.caseId) setSelectedCaseId(preloadedDoc.caseId);
-      if (preloadedDoc.extractedTextSummary) {
-        setManualSourceText(preloadedDoc.extractedTextSummary);
-      }
-      if (canUseAiTask(user, 'extract_info')) {
-        setTaskType('extract_info');
-      }
-      onClearPreload();
+    if (!preloadedDoc) return;
+    setSelectedDocId(preloadedDoc.id);
+    if (preloadedDoc.caseId) setSelectedCaseId(preloadedDoc.caseId);
+    if (preloadedDoc.extractedTextSummary) {
+      setManualSourceText(preloadedDoc.extractedTextSummary);
     }
+    if (canUseAiTask(user, 'extract_info')) {
+      setTaskType('extract_info');
+    }
+
+    // Load local attachments from IndexedDB into RAM if present (never auto-sent)
+    const docAtts = parseAttachmentsJson(preloadedDoc.attachmentsJson);
+    if (docAtts.length > 0) {
+      void (async () => {
+        const loaded: AiAttachmentItem[] = [];
+        let runningBytes = 0;
+        for (const meta of docAtts) {
+          if (loaded.length >= MAX_AI_FILES) break;
+          if (meta.storageKind !== 'local_device') continue;
+          if (!AI_SUPPORTED_MIMES.has(meta.mimeType)) continue;
+          const stored = await getLocalAttachment(meta.id).catch(() => null);
+          if (!stored) continue;
+          if (runningBytes + stored.sizeBytes > MAX_AI_TOTAL_BYTES) continue;
+          const base64 = await blobToBase64(stored.blob).catch(() => null);
+          if (!base64) continue;
+          runningBytes += stored.sizeBytes;
+          loaded.push({
+            id: meta.id,
+            name: meta.name,
+            mimeType: meta.mimeType,
+            sizeBytes: stored.sizeBytes,
+            dataBase64: base64,
+          });
+        }
+        if (loaded.length > 0) {
+          setAttachments(loaded);
+        }
+      })();
+    }
+
+    onClearPreload();
   }, [preloadedDoc, onClearPreload, user]);
 
   useEffect(() => {
@@ -157,36 +213,65 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
     }
   }, [requireRedactionByPolicy]);
 
-  const handlePdfSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const totalAttachmentsBytes = useMemo(
+    () => attachments.reduce((sum, a) => sum + a.sizeBytes, 0),
+    [attachments]
+  );
+
+  const handleFilesSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setErrorMsg(null);
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.type !== 'application/pdf') {
-      setErrorMsg('يُسمح برفع ملفات PDF فقط للتحليل المؤقت بالذاكرة.');
+    const selectedFiles = Array.from(e.target.files ?? []);
+    if (selectedFiles.length === 0) return;
+
+    if (attachments.length + selectedFiles.length > MAX_AI_FILES) {
+      setErrorMsg(`الحد الأقصى هو ${MAX_AI_FILES} مرفقات في الطلب الواحد.`);
+      e.target.value = '';
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      setErrorMsg('حجم ملف PDF يتجاوز الحد الأقصى المسموح به (10 ميجابايت).');
-      return;
+
+    let runningBytes = totalAttachmentsBytes;
+    const added: AiAttachmentItem[] = [];
+
+    for (const file of selectedFiles) {
+      const resolvedMime =
+        file.type || (file.name.toLowerCase().endsWith('.txt') ? 'text/plain' : 'application/pdf');
+      if (!AI_SUPPORTED_MIMES.has(resolvedMime)) {
+        setErrorMsg(
+          `الملف «${file.name}» غير مدعوم. الأنواع المدعومة للمساعد الذكي: PDF، صور (PNG/JPG/WebP)، وملفات نصية (TXT).`
+        );
+        continue;
+      }
+      if (runningBytes + file.size > MAX_AI_TOTAL_BYTES) {
+        setErrorMsg('إجمالي حجم المرفقات يتجاوز الحد المسموح به (12 ميجابايت للطلب الواحد).');
+        continue;
+      }
+      try {
+        const dataBase64 = await blobToBase64(file);
+        runningBytes += file.size;
+        added.push({
+          id: makeSafeId('aif'),
+          name: file.name,
+          mimeType: resolvedMime,
+          sizeBytes: file.size,
+          dataBase64,
+        });
+      } catch {
+        setErrorMsg(`تعذّرت قراءة الملف «${file.name}».`);
+      }
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result ?? '');
-      const base64Part = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-      setPdfBase64(base64Part);
-      setPdfFileName(file.name);
-      setPdfSizeBytes(file.size);
-    };
-    reader.onerror = () => {
-      setErrorMsg('تعذّرت قراءة ملف PDF المحدد.');
-    };
-    reader.readAsDataURL(file);
+
+    if (added.length > 0) {
+      setAttachments((prev) => [...prev, ...added]);
+    }
+    e.target.value = '';
   };
 
-  const clearPdf = () => {
-    setPdfBase64(null);
-    setPdfFileName(null);
-    setPdfSizeBytes(0);
+  const removeAttachment = (id: string) => {
+    setAttachments((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const clearAllAttachments = () => {
+    setAttachments([]);
   };
 
   // Assemble authorized context based on selected task
@@ -217,9 +302,11 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
       sections.push(
         `إحصائيات تشغيلية مجمّعة لمكتب المحامي حمزه الشرعة (بتاريخ ${today} — بدون بيانات شخصية):\n` +
           `- إجمالي القضايا ضمن النطاق المصرح به: ${activeCases.length}\n` +
-          `- توزيع القضايا حسب الحالة: ${Object.entries(statusCounts)
-            .map(([k, v]) => `${k}: ${v}`)
-            .join(' | ') || 'لا توجد قضايا'}\n` +
+          `- توزيع القضايا حسب الحالة: ${
+            Object.entries(statusCounts)
+              .map(([k, v]) => `${k}: ${v}`)
+              .join(' | ') || 'لا توجد قضايا'
+          }\n` +
           `- الجلسات القادمة المجدولة: ${upcomingHearings}\n` +
           `- الإجراءات المتأخرة: ${overdueProcedures}\n` +
           `- المدد القانونية الحتمية المفتوحة: ${statutoryOpen}\n` +
@@ -303,8 +390,8 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
       setErrorMsg('تم إيقاف المساعد القانوني الذكي حالياً من إعدادات المكتب.');
       return;
     }
-    if (!prompt.trim() && !pdfBase64 && !assembledRawContext.trim()) {
-      setErrorMsg('يُرجى كتابة طلب واضح أو إرفاق ملف PDF أو اختيار قضية/مستند قبل المتابعة.');
+    if (!prompt.trim() && attachments.length === 0 && !assembledRawContext.trim()) {
+      setErrorMsg('يُرجى كتابة طلب واضح أو إرفاق ملف/ملفات أو اختيار قضية/مستند قبل المتابعة.');
       return;
     }
     setConsentChecked(false);
@@ -334,11 +421,16 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         },
         body: JSON.stringify({
           taskType,
-          userRole: user.role,
           prompt: redactionPreview.redactedPrompt,
           contextText: redactionPreview.redactedContext,
-          pdfBase64: pdfBase64 || undefined,
-          pdfMimeType: pdfBase64 ? 'application/pdf' : undefined,
+          attachments:
+            attachments.length > 0
+              ? attachments.map((a) => ({
+                  name: a.name,
+                  mimeType: a.mimeType,
+                  dataBase64: a.dataBase64,
+                }))
+              : undefined,
           explicitConsentConfirmed: true,
           piiRedacted: enablePiiRedaction,
           allowWebSearch: data.settings?.aiAllowLegislationWebSearch !== false,
@@ -359,8 +451,9 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
       };
       setResult(apiResult);
 
-      // Persist interaction log to ai_interactions (without updatedAt to match firestore.rules)
       const interactionId = makeSafeId('ai');
+      const attSummary =
+        attachments.length > 0 ? ` [${attachments.length} مرفقات]` : '';
       const interactionDoc: Record<string, unknown> = {
         userId: user.uid,
         userName: cleanText(user.fullName, 120),
@@ -369,7 +462,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         piiRedacted: enablePiiRedaction,
         explicitConsentConfirmed: true,
         promptSummary: cleanText(
-          `${AI_TASK_LABELS[taskType].title}: ${redactionPreview.redactedPrompt || pdfFileName || 'تحليل سياق'}`,
+          `${AI_TASK_LABELS[taskType].title}${attSummary}: ${redactionPreview.redactedPrompt || attachments.map((a) => a.name).join('، ') || 'تحليل سياق'}`,
           500
         ),
         responseDraftMarkdown: cleanText(apiResult.text, 16000),
@@ -386,7 +479,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         'ai_send',
         'ai_interactions',
         interactionId,
-        `استخدام المساعد الذكي (${AI_TASK_LABELS[taskType].title}) — إخفاء الهوية: ${enablePiiRedaction ? 'مفعّل' : 'غير مفعّل'}`
+        `استخدام المساعد الذكي (${AI_TASK_LABELS[taskType].title} — ${attachments.length} مرفقات) — إخفاء الهوية: ${enablePiiRedaction ? 'مفعّل' : 'غير مفعّل'}`
       );
       await onRefresh();
     } catch (err) {
@@ -457,9 +550,22 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
   };
 
   const sortedHistory = useMemo(
-    () => [...data.aiInteractions].reverse(),
+    () => [...data.aiInteractions].sort((a, b) => timestampToMillis(b.createdAt) - timestampToMillis(a.createdAt)),
     [data.aiInteractions]
   );
+
+  const handleExportWord = (draftMarkdown: string, titleLabel: string, caseIdRef?: string) => {
+    const linkedCase = caseIdRef ? data.cases.find((c) => c.id === caseIdRef) : undefined;
+    exportLegalDraftToWord({
+      officeName: data.settings?.officeName || 'مكتب المحامي حمزه الشرعة',
+      officeAddress: data.settings?.address,
+      officePhone: data.settings?.phone,
+      title: titleLabel,
+      caseNumber: linkedCase?.caseNumber,
+      draftMarkdown,
+      dateIso: todayIso(),
+    });
+  };
 
   return (
     <div className="space-y-5">
@@ -470,7 +576,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
             المساعد القانوني الذكي
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            مضبوط بالضوابط القانونية الأردنية: لا اختلاق للنصوص، لا إرسال تلقائي، ولا تعديل لبيانات المكتب دون موافقة المحامي.
+            يدعم إرفاق حتى {MAX_AI_FILES} ملفات معاً (PDF، صور، نصوص) بالذاكرة المؤقتة، مع بوابة موافقة صريحة وإخفاء الهوية.
           </p>
         </div>
 
@@ -505,7 +611,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         <div className="text-xs text-amber-900 dark:text-amber-200 leading-relaxed space-y-1">
           <div className="font-bold">ضوابط الحوكمة والخصوصية الإلزامية (قانون حماية البيانات الشخصية الأردني رقم 24 لسنة 2023):</div>
           <div>
-            جميع مخرجات المساعد الذكي هي <strong>مسودات أولية غير معتمدة قانونياً</strong>. لا تُرسل أي بيانات أو ملفات PDF إلا بعد مراجعة إخفاء الهوية (PII Redaction) وتأكيد موافقتك الصريحة في بوابة التحقق.
+            جميع مخرجات المساعد الذكي هي <strong>مسودات أولية غير معتمدة قانونياً</strong>. لا تُرسل أي بيانات أو ملفات إلا بعد مراجعة إخفاء الهوية (PII Redaction) وتأكيد موافقتك الصريحة في بوابة التحقق.
           </div>
         </div>
       </div>
@@ -560,9 +666,9 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
               </div>
 
               {errorMsg && (
-                <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>{errorMsg}</span>
+                <div className="p-3.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-start gap-2 leading-relaxed overflow-hidden">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span className="break-words min-w-0">{errorMsg}</span>
                 </div>
               )}
 
@@ -602,43 +708,67 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                 </div>
               )}
 
-              {/* RAM-only PDF Uploader */}
-              {['summarize_pdf', 'extract_info', 'summarize_judgment', 'analyze_facts'].includes(taskType) && (
-                <div className="p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
+              {/* Multi-Attachment RAM-Only Uploader (Available on all tasks except admin_report) */}
+              {taskType !== 'admin_report' && (
+                <div className="p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-2">
                       <Upload className="w-4 h-4 text-[#1E3A5F] dark:text-sky-400" />
-                      رفع ملف PDF للتحليل بالذاكرة المؤقتة (حتى 10 ميجابايت)
+                      إرفاق ملف أو عدة ملفات للتحليل المؤقت بالذاكرة (حتى {MAX_AI_FILES} ملفات — إجمالي 12 ميجابايت)
                     </div>
-                    {pdfFileName && (
+                    {attachments.length > 0 && (
                       <button
                         type="button"
-                        onClick={clearPdf}
+                        onClick={clearAllAttachments}
                         className="text-xs text-red-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
-                        إزالة الملف
+                        إزالة الكل ({attachments.length})
                       </button>
                     )}
                   </div>
                   <p className="text-[11px] text-slate-500">
-                    لا يُحفظ الملف في أي تخزين سحابي (Zero-Blaze) — يُرسل فقط عند تأكيد موافقتك ثم يُحذف من الذاكرة فوراً.
+                    يدعم ملفات PDF وصور المستندات (PNG / JPG / WebP) والملفات النصية (TXT). لا تُحفظ الملفات في تخزين سحابي وتُحذف من الذاكرة بعد المعالجة.
                   </p>
-                  {pdfFileName ? (
-                    <div className="flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-400 pt-1">
-                      <FileText className="w-4 h-4" />
-                      <span>{pdfFileName}</span>
-                      <span className="text-slate-500 tabular-nums">
-                        ({(pdfSizeBytes / 1024 / 1024).toFixed(2)} MB)
-                      </span>
+                  <input
+                    type="file"
+                    multiple
+                    accept="application/pdf,image/png,image/jpeg,image/webp,text/plain"
+                    onChange={(e) => void handleFilesSelect(e)}
+                    disabled={attachments.length >= MAX_AI_FILES}
+                    className="block w-full text-xs text-slate-600 dark:text-slate-300 file:ml-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#1E3A5F] file:text-white hover:file:bg-[#162C49] cursor-pointer disabled:opacity-50"
+                  />
+
+                  {attachments.length > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      {attachments.map((att) => (
+                        <div
+                          key={att.id}
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <FileText className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                              {att.name}
+                            </span>
+                            <span className="text-[11px] text-slate-500 shrink-0 tabular-nums">
+                              ({formatFileSize(att.sizeBytes)})
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeAttachment(att.id)}
+                            className="p-1 rounded text-slate-400 hover:text-red-600 cursor-pointer shrink-0"
+                            title="إزالة المرفق"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                      <div className="text-[11px] text-slate-500 tabular-nums">
+                        الإجمالي: {attachments.length}/{MAX_AI_FILES} ملفات • {formatFileSize(totalAttachmentsBytes)} / 12 MB
+                      </div>
                     </div>
-                  ) : (
-                    <input
-                      type="file"
-                      accept="application/pdf"
-                      onChange={handlePdfSelect}
-                      className="block w-full text-xs text-slate-600 dark:text-slate-300 file:ml-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#1E3A5F] file:text-white hover:file:bg-[#162C49] cursor-pointer"
-                    />
                   )}
                 </div>
               )}
@@ -654,8 +784,8 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                     taskType === 'jordan_legislation'
                       ? 'مثال: ما هي المدد القانونية لاستئناف الأحكام الصلحية الحقوقية في قانون أصول المحاكمات المدنية الأردني؟'
                       : taskType === 'draft_memo'
-                        ? 'مثال: أعدّ مسودة لائحة جوابية في دعوى مطالبة عمالية تتضمن دفعاً بالتقادم وعدم استحقاق بدل الإشعار...'
-                        : 'اكتب التعليمات أو الأسئلة القانونية المحددة التي تريد معالجتها...'
+                        ? 'مثال: أعدّ مسودة لائحة جوابية اعتماداً على المرفقات المرفقة...'
+                        : 'اكتب التعليمات أو الأسئلة القانونية المحددة حول المرفقات أو القضية...'
                   }
                   className={inputClass}
                 />
@@ -712,19 +842,27 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
             {/* Output Panel */}
             {result && (
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-                {/* Non-removable Watermark Banner */}
                 <div className="px-5 py-3 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-200">
                     <AlertTriangle className="w-4 h-4 shrink-0" />
                     مسودة أولية غير معتمدة قانونياً — تتطلب مراجعة المحامي والتحقق من النصوص الرسمية
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       onClick={() => void handleCopyResult()}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 cursor-pointer"
                     >
                       {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                       {copied ? 'تم النسخ' : 'نسخ النص'}
+                    </button>
+                    <button
+                      onClick={() =>
+                        handleExportWord(result.text, AI_TASK_LABELS[taskType].title, selectedCaseId || undefined)
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[#1E3A5F] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <FileDown className="w-3.5 h-3.5" />
+                      تصدير Word
                     </button>
                     {user.role !== 'accountant' && (
                       <button
@@ -755,19 +893,21 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                       المصادر القابلة للتحقق المرتبطة بالرد:
                     </div>
                     <ul className="space-y-1.5">
-                      {result.sources.map((src, idx) => (
-                        <li key={`${src.uri}-${idx}`}>
-                          <a
-                            href={src.uri}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline break-all"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                            {src.title}
-                          </a>
-                        </li>
-                      ))}
+                      {result.sources
+                        .filter((src) => isSafeHttpUrl(src.uri))
+                        .map((src, idx) => (
+                          <li key={`${src.uri}-${idx}`}>
+                            <a
+                              href={src.uri}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline break-all"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                              {src.title}
+                            </a>
+                          </li>
+                        ))}
                     </ul>
                   </div>
                 )}
@@ -830,14 +970,36 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
           <div className="p-3.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200 leading-relaxed space-y-1.5">
             <div className="font-bold">تقييم مخاطر النقل عبر الحدود:</div>
             <p>
-              سيُعالَج النص الموضح أدناه عبر خوادم مزود الذكاء الاصطناعي (Google Gemini API) خارج المملكة الأردنية الهاشمية. تأكد من خلوه من أسرار موكلين غير ضرورية أو وثائق هوية حساسة قبل التأكيد.
+              سيُعالَج النص والمرفقات الموضحة أدناه عبر خوادم مزود الذكاء الاصطناعي (Google Gemini API) خارج المملكة الأردنية الهاشمية. تأكد من خلوها من أسرار موكلين غير ضرورية أو وثائق هوية حساسة قبل التأكيد.
             </p>
-            {pdfFileName && (
-              <p className="font-semibold">
-                ملاحظة ملف PDF: سيتم إرسال «{pdfFileName}» مباشرة للتحليل المؤقت — تأكد من عدم احتوائه على بيانات سرية غير مصرّح بمشاركتها.
-              </p>
-            )}
           </div>
+
+          {attachments.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                <Paperclip className="w-3.5 h-3.5" />
+                المرفقات التي سيتم إرسالها ({attachments.length}):
+              </div>
+              <div className="space-y-1 max-h-32 overflow-y-auto">
+                {attachments.map((att) => (
+                  <div
+                    key={att.id}
+                    className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs flex justify-between"
+                  >
+                    <span className="truncate">{att.name}</span>
+                    <span className="text-slate-500 tabular-nums shrink-0 mr-2">
+                      {formatFileSize(att.sizeBytes)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              {attachments.some((a) => a.mimeType !== 'text/plain') && (
+                <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-[11px] text-red-800 dark:text-red-300 leading-relaxed">
+                  <strong>تنبيه خاص بملفات PDF والصور:</strong> محرك إخفاء الهوية الآلي (PII Redaction) يحجب البيانات الشخصية في النصوص فقط ولا يحجب الأسماء أو الأرقام الوطنية داخل صور المستندات أو ملفات PDF المصوّرة؛ يُرجى التحقق منها بصرياً قبل التأكيد.
+                </div>
+              )}
+            </div>
+          )}
 
           <div>
             <div className="flex items-center justify-between text-xs mb-1.5">
@@ -848,8 +1010,8 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                 تم حجب {redactionPreview.redactionCount} عنصر شخصي
               </span>
             </div>
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 max-h-48 overflow-y-auto whitespace-pre-wrap">
-              {redactionPreview.previewText || '(طلب مرفق بملف PDF فقط)'}
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 max-h-44 overflow-y-auto whitespace-pre-wrap">
+              {redactionPreview.previewText || '(طلب مرفق بملفات فقط)'}
             </div>
           </div>
 
@@ -862,7 +1024,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                 className="mt-0.5"
               />
               <span>
-                أُقرّ بمراجعتي للنص أعلاه وأمنح موافقة صريحة على إرساله إلى المساعد الذكي وفق صلاحيتي المهنية.
+                أُقرّ بمراجعتي للنص والمرفقات أعلاه وأمنح موافقة صريحة على إرسالها إلى المساعد الذكي وفق صلاحيتي المهنية.
               </span>
             </label>
             <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
@@ -916,6 +1078,29 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
             </div>
             <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm leading-7 whitespace-pre-wrap max-h-[55vh] overflow-y-auto">
               {viewingHistory.responseDraftMarkdown}
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() =>
+                  handleExportWord(
+                    viewingHistory.responseDraftMarkdown,
+                    AI_TASK_LABELS[viewingHistory.taskType]?.title ?? 'مسودة قانونية',
+                    viewingHistory.caseId
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                تصدير إلى Word (.doc)
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewingHistory(null)}
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer"
+              >
+                إغلاق
+              </button>
             </div>
           </div>
         )}

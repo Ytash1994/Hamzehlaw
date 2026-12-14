@@ -318,6 +318,28 @@ export function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+export function timestampToMillis(ts: unknown): number {
+  if (!ts) return 0;
+  if (typeof ts === 'number') return Number.isFinite(ts) ? ts : 0;
+  if (typeof ts === 'string') {
+    const ms = Date.parse(ts);
+    return Number.isNaN(ms) ? 0 : ms;
+  }
+  if (typeof ts === 'object' && ts !== null) {
+    if ('toDate' in ts && typeof (ts as { toDate: () => Date }).toDate === 'function') {
+      return (ts as { toDate: () => Date }).toDate().getTime();
+    }
+    if ('seconds' in ts && typeof (ts as { seconds: unknown }).seconds === 'number') {
+      const secs = (ts as { seconds: number }).seconds;
+      const nanos = 'nanoseconds' in ts && typeof (ts as { nanoseconds: unknown }).nanoseconds === 'number'
+        ? (ts as { nanoseconds: number }).nanoseconds
+        : 0;
+      return secs * 1000 + Math.floor(nanos / 1_000_000);
+    }
+  }
+  return 0;
+}
+
 export function formatTimestamp(ts: unknown): string {
   if (!ts) return '—';
   if (typeof ts === 'string') {
@@ -327,5 +349,123 @@ export function formatTimestamp(ts: unknown): string {
   if (typeof ts === 'object' && ts !== null && 'toDate' in ts && typeof (ts as { toDate: () => Date }).toDate === 'function') {
     return (ts as { toDate: () => Date }).toDate().toLocaleString('ar-JO', { dateStyle: 'medium', timeStyle: 'short' });
   }
+  const ms = timestampToMillis(ts);
+  if (ms > 0) {
+    return new Date(ms).toLocaleString('ar-JO', { dateStyle: 'medium', timeStyle: 'short' });
+  }
   return '—';
 }
+
+export interface JordanDeadlinePreset {
+  id: string;
+  labelAr: string;
+  days: number;
+  basisAr: string;
+  defaultTitleAr: string;
+}
+
+export const JORDAN_STATUTORY_DEADLINES: JordanDeadlinePreset[] = [
+  {
+    id: 'magistrate_appeal_10',
+    labelAr: 'استئناف حكم محكمة صلح (10 أيام)',
+    days: 10,
+    basisAr: 'قانون محاكم الصلح الأردني — ميعاد الاستئناف 10 أيام من اليوم التالي للتفهيم أو التبليغ',
+    defaultTitleAr: 'موعد استئناف حكم محكمة الصلح',
+  },
+  {
+    id: 'in_absentia_objection_10',
+    labelAr: 'الاعتراض على حكم غيابي / بمثابة الوجاهي (10 أيام)',
+    days: 10,
+    basisAr: 'أصول المحاكمات — ميعاد الاعتراض 10 أيام من اليوم التالي للتبليغ',
+    defaultTitleAr: 'موعد الاعتراض على الحكم الغيابي',
+  },
+  {
+    id: 'first_instance_appeal_30',
+    labelAr: 'استئناف حكم محكمة بداية (30 يوماً)',
+    days: 30,
+    basisAr: 'أصول المحاكمات المدنية الأردني — ميعاد استئناف الأحكام البدائية 30 يوماً',
+    defaultTitleAr: 'موعد استئناف حكم محكمة البداية',
+  },
+  {
+    id: 'cassation_30',
+    labelAr: 'الطعن بالتمييز (30 يوماً)',
+    days: 30,
+    basisAr: 'أصول المحاكمات المدنية الأردني — ميعاد التمييز 30 يوماً من اليوم التالي للتفهيم أو التبليغ',
+    defaultTitleAr: 'موعد تقديم لائحة الطعن بالتمييز',
+  },
+  {
+    id: 'admin_court_60',
+    labelAr: 'الطعن أمام المحكمة الإدارية (60 يوماً)',
+    days: 60,
+    basisAr: 'قانون القضاء الإداري الأردني — ميعاد رفع دعوى الإلغاء 60 يوماً من اليوم التالي للتبليغ أو النشر',
+    defaultTitleAr: 'موعد رفع دعوى الطعن الإداري',
+  },
+  {
+    id: 'answer_pleading_15',
+    labelAr: 'تقديم اللائحة الجوابية - محكمة صلح (15 يوماً)',
+    days: 15,
+    basisAr: 'قانون محاكم الصلح الأردني — 15 يوماً من اليوم التالي لتبليغ لائحة الدعوى',
+    defaultTitleAr: 'تقديم اللائحة الجوابية والبينات الدفاعية',
+  },
+  {
+    id: 'answer_pleading_30',
+    labelAr: 'تقديم اللائحة الجوابية - محكمة بداية (30 يوماً)',
+    days: 30,
+    basisAr: 'أصول المحاكمات المدنية الأردني — 30 يوماً من اليوم التالي لتبليغ لائحة الدعوى',
+    defaultTitleAr: 'تقديم اللائحة الجوابية والبينات (بداية)',
+  },
+  {
+    id: 'execution_notice_7',
+    labelAr: 'مهلة إخطار تنفيذي / اعتراض تنفيذي (7 أيام)',
+    days: 7,
+    basisAr: 'قانون التنفيذ الأردني — 7 أيام من اليوم التالي لتبليغ الإخطار التنفيذي',
+    defaultTitleAr: 'انتهاء مهلة الإخطار التنفيذي',
+  },
+];
+
+const ARABIC_WEEKDAYS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+export interface CalculatedJordanDeadline {
+  dueDateIso: string;
+  rawDateIso: string;
+  shiftedForWeekend: boolean;
+  weekdayAr: string;
+}
+
+/**
+ * Computes a Jordanian statutory deadline starting from startDateIso + days.
+ * Under Jordanian procedural law, if the final day falls on an official weekend
+ * (Friday=5 or Saturday=6), the deadline rolls forward to the next working day (Sunday=0).
+ * Note: Official public holidays should still be verified manually by counsel.
+ */
+export function calculateJordanDeadline(startDateIso: string, days: number): CalculatedJordanDeadline | null {
+  if (!startDateIso || !/^\d{4}-\d{2}-\d{2}$/.test(startDateIso) || !Number.isFinite(days) || days < 1) {
+    return null;
+  }
+  const [y, m, d] = startDateIso.split('-').map(Number);
+  const baseUtc = new Date(Date.UTC(y, m - 1, d));
+  if (Number.isNaN(baseUtc.getTime())) return null;
+
+  baseUtc.setUTCDate(baseUtc.getUTCDate() + Math.floor(days));
+  const rawDateIso = baseUtc.toISOString().slice(0, 10);
+
+  let shiftedForWeekend = false;
+  const dow = baseUtc.getUTCDay();
+  if (dow === 5) {
+    // Friday -> roll +2 days to Sunday
+    baseUtc.setUTCDate(baseUtc.getUTCDate() + 2);
+    shiftedForWeekend = true;
+  } else if (dow === 6) {
+    // Saturday -> roll +1 day to Sunday
+    baseUtc.setUTCDate(baseUtc.getUTCDate() + 1);
+    shiftedForWeekend = true;
+  }
+
+  return {
+    dueDateIso: baseUtc.toISOString().slice(0, 10),
+    rawDateIso,
+    shiftedForWeekend,
+    weekdayAr: ARABIC_WEEKDAYS[baseUtc.getUTCDay()] ?? '',
+  };
+}
+

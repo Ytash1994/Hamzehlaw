@@ -13,16 +13,25 @@ import {
   Sparkles,
   Edit2,
   Trash2,
+  Upload,
+  Paperclip,
+  ExternalLink,
+  Download,
+  Calculator,
+  X,
 } from 'lucide-react';
 import type {
+  CaseNote,
   CaseStatus,
   CaseType,
   ClientRoleInCase,
   ConfidentialityLevel,
   CourtLevel,
+  DocumentAttachmentMeta,
   DocumentCategory,
   FinancialEntryType,
   HearingStatus,
+  Judgment,
   LegalCase,
   NoteVisibility,
   OfficeDataBundle,
@@ -33,6 +42,7 @@ import type {
   UserProfile,
 } from '../types/legal';
 import {
+  calculateJordanDeadline,
   CASE_STATUS_LABELS,
   CASE_TYPE_LABELS,
   CLIENT_ROLE_LABELS,
@@ -44,6 +54,7 @@ import {
   formatTimestamp,
   HEARING_STATUS_LABELS,
   JORDAN_COURTS,
+  JORDAN_STATUTORY_DEADLINES,
   normalizeArabic,
   NOTE_VISIBILITY_LABELS,
   PAYMENT_METHOD_LABELS,
@@ -51,6 +62,7 @@ import {
   PROCEDURE_TYPE_LABELS,
   RULING_OUTCOME_LABELS,
   RULING_TYPE_LABELS,
+  timestampToMillis,
   todayIso,
 } from '../lib/jordanCatalog';
 import {
@@ -59,7 +71,16 @@ import {
   makeSafeId,
   saveEntity,
   softDeleteEntity,
+  syncCaseNextHearingDate,
 } from '../lib/firestoreService';
+import {
+  formatFileSize,
+  getLocalAttachment,
+  parseAttachmentsJson,
+  saveLocalAttachment,
+  serializeAttachmentsMeta,
+} from '../lib/localAttachmentsDb';
+import { isSafeHttpUrl } from '../lib/exportUtils';
 import { canAddCourtExpense, canCreateCase, canManageFinances, canSoftDelete } from '../lib/permissions';
 import {
   ConfirmActionModal,
@@ -113,7 +134,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
   const [chamberName, setChamberName] = useState('');
   const [clientId, setClientId] = useState('');
   const [clientRole, setClientRole] = useState<ClientRoleInCase>('plaintiff');
-  const [opponentId, setOpponentId] = useState('');
+  const [selectedOpponentIds, setSelectedOpponentIds] = useState<string[]>([]);
   const [assignedLawyerId, setAssignedLawyerId] = useState(user.uid);
   const [poaId, setPoaId] = useState('');
   const [registrationDate, setRegistrationDate] = useState(todayIso());
@@ -124,6 +145,11 @@ export const CasesView: React.FC<CasesViewProps> = ({
   const [factsSummary, setFactsSummary] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<LegalCase | null>(null);
+  const [subDeleteTarget, setSubDeleteTarget] = useState<{
+    collection: 'hearings' | 'procedures' | 'documents' | 'judgments' | 'case_notes';
+    id: string;
+    label: string;
+  } | null>(null);
 
   // Sub-item modals inside Case Detail
   const [hearingModalOpen, setHearingModalOpen] = useState(false);
@@ -146,8 +172,11 @@ export const CasesView: React.FC<CasesViewProps> = ({
   const [dCategory, setDCategory] = useState<DocumentCategory>('pleading');
   const [dStorageRef, setDStorageRef] = useState('');
   const [dSummary, setDSummary] = useState('');
+  const [dPendingFiles, setDPendingFiles] = useState<File[]>([]);
+  const [docNotice, setDocNotice] = useState<string | null>(null);
 
   const [judgModalOpen, setJudgModalOpen] = useState(false);
+  const [editingJudgment, setEditingJudgment] = useState<Judgment | null>(null);
   const [jNum, setJNum] = useState('');
   const [jDate, setJDate] = useState(todayIso());
   const [jType, setJType] = useState<RulingType>('contested');
@@ -155,9 +184,12 @@ export const CasesView: React.FC<CasesViewProps> = ({
   const [jSummary, setJSummary] = useState('');
   const [jAppealable, setJAppealable] = useState(true);
   const [jDeadline, setJDeadline] = useState('');
+  const [jPresetId, setJPresetId] = useState(JORDAN_STATUTORY_DEADLINES[2].id);
+  const [jAutoCreateProc, setJAutoCreateProc] = useState(true);
 
   const [noteText, setNoteText] = useState('');
   const [noteVisibility, setNoteVisibility] = useState<NoteVisibility>('lawyers_only');
+  const [editingNote, setEditingNote] = useState<CaseNote | null>(null);
 
   const [finModalOpen, setFinModalOpen] = useState(false);
   const [fType, setFType] = useState<FinancialEntryType>('fee_payment');
@@ -210,10 +242,13 @@ export const CasesView: React.FC<CasesViewProps> = ({
     const judgments = data.judgments.filter((j) => !j.isDeleted && j.caseId === currentCase.id);
     const notes = data.caseNotes.filter((n) => !n.isDeleted && n.caseId === currentCase.id);
     const finances = data.financialEntries.filter((f) => !f.isDeleted && f.caseId === currentCase.id);
-    const timeline = data.timeline.filter((t) => t.caseId === currentCase.id);
+    const timeline = data.timeline
+      .filter((t) => t.caseId === currentCase.id)
+      .sort((a, b) => timestampToMillis(b.occurredAt) - timestampToMillis(a.occurredAt));
     const linkedPoa = currentCase.poaId ? data.poas.find((p) => p.id === currentCase.poaId) : null;
 
-    const agreed = finances.filter((f) => f.entryType === 'fee_agreement').reduce((s, f) => s + f.amountJod, 0) || (currentCase.agreedFeesJod ?? 0);
+    const agreedFromLedger = finances.filter((f) => f.entryType === 'fee_agreement').reduce((s, f) => s + f.amountJod, 0);
+    const agreed = agreedFromLedger > 0 ? agreedFromLedger : (currentCase.agreedFeesJod ?? 0);
     const paid = finances.filter((f) => f.entryType === 'fee_payment').reduce((s, f) => s + f.amountJod, 0);
     const expenses = finances.filter((f) => f.entryType === 'court_expense').reduce((s, f) => s + f.amountJod, 0);
 
@@ -230,7 +265,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
     setChamberName('');
     setClientId(activeClients[0]?.id ?? '');
     setClientRole('plaintiff');
-    setOpponentId('');
+    setSelectedOpponentIds([]);
     setAssignedLawyerId(lawyers[0]?.uid ?? user.uid);
     setPoaId('');
     setRegistrationDate(todayIso());
@@ -252,7 +287,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
     setChamberName(c.chamberName ?? '');
     setClientId(c.clientId);
     setClientRole(c.clientRole);
-    setOpponentId(c.opponentIds?.[0] ?? '');
+    setSelectedOpponentIds(c.opponentIds ?? []);
     setAssignedLawyerId(c.assignedLawyerId);
     setPoaId(c.poaId ?? '');
     setRegistrationDate(c.registrationDate);
@@ -262,6 +297,14 @@ export const CasesView: React.FC<CasesViewProps> = ({
     setAgreedFeesJod(c.agreedFeesJod != null ? String(c.agreedFeesJod) : '');
     setFactsSummary(c.factsSummary ?? '');
     setCaseModalOpen(true);
+  };
+
+  const toggleOpponentSelection = (oppId: string) => {
+    setSelectedOpponentIds((prev) => {
+      if (prev.includes(oppId)) return prev.filter((id) => id !== oppId);
+      if (prev.length >= 15) return prev;
+      return [...prev, oppId];
+    });
   };
 
   const handleSaveCase = async (e: React.FormEvent) => {
@@ -276,7 +319,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
         editingCase?.internalFileNumber ??
         `HS-${new Date().getFullYear()}-${String(data.cases.length + 1).padStart(4, '0')}`;
       const assigned = lawyers.find((l) => l.uid === assignedLawyerId) ?? user;
-      const opponent = activeOpponents.find((o) => o.id === opponentId);
+      const chosenOpponents = activeOpponents.filter((o) => selectedOpponentIds.includes(o.id)).slice(0, 15);
+      const parsedAgreedFees = agreedFeesJod ? Number(agreedFeesJod) : 0;
 
       await saveEntity(
         user,
@@ -293,8 +337,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
           clientId: client.id,
           clientNameSnapshot: cleanText(client.fullName, 160),
           clientRole,
-          opponentIds: opponent ? [opponent.id] : [],
-          opponentNamesSnapshot: opponent ? [cleanText(opponent.fullName, 160)] : [],
+          opponentIds: chosenOpponents.map((o) => o.id),
+          opponentNamesSnapshot: chosenOpponents.map((o) => cleanText(o.fullName, 160)),
           assignedLawyerId: assigned.uid,
           assignedLawyerName: cleanText(assigned.fullName, 120),
           collaboratorUserIds: [],
@@ -303,7 +347,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
           status,
           confidentialityLevel: user.role === 'owner' ? confidentialityLevel : confidentialityLevel === 'owner_only' ? 'restricted' : confidentialityLevel,
           claimAmountJod: claimAmountJod ? Number(claimAmountJod) : 0,
-          agreedFeesJod: agreedFeesJod ? Number(agreedFeesJod) : 0,
+          agreedFeesJod: parsedAgreedFees,
           factsSummary: cleanText(factsSummary, 4000),
           isDeleted: editingCase?.isDeleted ?? false,
           createdBy: editingCase?.createdBy ?? user.uid,
@@ -311,6 +355,33 @@ export const CasesView: React.FC<CasesViewProps> = ({
         isNew,
         isNew ? `فتح ملف قضية جديد رقم ${caseNumber}: ${title}` : `تحديث ملف القضية رقم ${caseNumber}`
       );
+
+      // Automatically record matching fee_agreement ledger entry when opening a case with agreed fees
+      if (isNew && parsedAgreedFees > 0 && canManageFinances(user)) {
+        const finId = makeSafeId('fin');
+        await saveEntity(
+          user,
+          'financial_entries',
+          finId,
+          {
+            entryType: 'fee_agreement' as FinancialEntryType,
+            caseId: id,
+            caseNumberSnapshot: cleanText(caseNumber, 60),
+            clientId: client.id,
+            clientNameSnapshot: cleanText(client.fullName, 160),
+            amountJod: parsedAgreedFees,
+            entryDate: registrationDate || todayIso(),
+            paymentMethod: 'other' as PaymentMethod,
+            receiptNumber: '',
+            description: cleanText(`اتفاقية أتعاب أولية عند فتح ملف القضية ${caseNumber}`, 500),
+            isReimbursableByClient: false,
+            isDeleted: false,
+            createdBy: user.uid,
+          },
+          true,
+          `تسجيل اتفاقية أتعاب تلقائية للقضية ${caseNumber} بمبلغ ${formatJod(parsedAgreedFees)}`
+        );
+      }
 
       await addTimelineEvent(
         user,
@@ -364,6 +435,9 @@ export const CasesView: React.FC<CasesViewProps> = ({
         true,
         `إضافة جلسة بتاريخ ${hDate} للقضية ${currentCase.caseNumber}`
       );
+      if (hStatus === 'scheduled' && hDate >= todayIso()) {
+        await syncCaseNextHearingDate(currentCase.id, hDate);
+      }
       await addTimelineEvent(
         user,
         currentCase.id,
@@ -424,12 +498,70 @@ export const CasesView: React.FC<CasesViewProps> = ({
     }
   };
 
+  const handleCaseFileSelection = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files ?? []);
+    if (picked.length === 0) return;
+    setDPendingFiles((prev) => {
+      const merged = [...prev];
+      for (const f of picked) {
+        if (merged.length >= 15) break;
+        if (!merged.some((x) => x.name === f.name && x.size === f.size)) {
+          merged.push(f);
+        }
+      }
+      return merged;
+    });
+    if (!dTitle.trim() && picked[0]) {
+      setDTitle(picked[0].name.replace(/\.[^.]+$/, ''));
+    }
+    e.target.value = '';
+  };
+
+  const handleOpenCaseAttachment = async (att: DocumentAttachmentMeta, download = false) => {
+    setDocNotice(null);
+    if (att.storageKind === 'external_link' && isSafeHttpUrl(att.externalUrl)) {
+      window.open(att.externalUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    const stored = await getLocalAttachment(att.id);
+    if (!stored) {
+      setDocNotice(`الملف «${att.name}» محفوظ محلياً على الجهاز الذي رُفع منه فقط.`);
+      return;
+    }
+    const url = URL.createObjectURL(stored.blob);
+    if (download) {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = stored.name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }
+  };
+
   const handleAddCaseDocument = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentCase || !dTitle.trim()) return;
     setSaving(true);
     try {
       const id = makeSafeId('doc');
+      const attachmentsMeta: DocumentAttachmentMeta[] = [];
+      for (const f of dPendingFiles.slice(0, 15)) {
+        const attId = makeSafeId('att');
+        await saveLocalAttachment(attId, f);
+        attachmentsMeta.push({
+          id: attId,
+          name: cleanText(f.name, 140),
+          mimeType: f.type || 'application/octet-stream',
+          sizeBytes: f.size,
+          storageKind: 'local_device',
+        });
+      }
+      const hasExternalUrl = isSafeHttpUrl(dStorageRef);
+      const primaryStorageMode = hasExternalUrl ? 'external_link' : 'physical_archive_ref';
+
       await saveEntity(
         user,
         'documents',
@@ -443,40 +575,84 @@ export const CasesView: React.FC<CasesViewProps> = ({
           category: dCategory,
           version: 1,
           confidentialityLevel: 'normal',
-          storageMode: dStorageRef.startsWith('http') ? 'external_link' : 'physical_archive_ref',
+          storageMode: primaryStorageMode,
           storagePathOrUrl: cleanText(dStorageRef, 600),
+          fileName: attachmentsMeta[0]?.name ? cleanText(attachmentsMeta[0].name, 240) : undefined,
+          attachmentsJson: serializeAttachmentsMeta(attachmentsMeta),
           extractedTextSummary: cleanText(dSummary, 12000),
           aiStatus: 'never_sent',
           isDeleted: false,
           createdBy: user.uid,
         },
         true,
-        `فهرسة مستند في القضية ${currentCase.caseNumber}: ${dTitle}`
+        `فهرسة مستند في القضية ${currentCase.caseNumber}: ${dTitle} (${attachmentsMeta.length} مرفق)`
       );
       await addTimelineEvent(
         user,
         currentCase.id,
         currentCase.assignedLawyerId,
         'document_added',
-        `إرفاق/فهرسة مستند: ${dTitle} (${DOCUMENT_CATEGORY_LABELS[dCategory]})`,
+        `إرفاق/فهرسة مستند: ${dTitle} (${DOCUMENT_CATEGORY_LABELS[dCategory]}${attachmentsMeta.length > 0 ? ` — ${attachmentsMeta.length} ملف` : ''})`,
         id
       );
       setDocModalOpen(false);
       setDTitle('');
       setDStorageRef('');
       setDSummary('');
+      setDPendingFiles([]);
       await onRefresh();
     } finally {
       setSaving(false);
     }
   };
 
-  const handleAddJudgment = async (e: React.FormEvent) => {
+  const openNewJudgment = () => {
+    setEditingJudgment(null);
+    setJNum('');
+    setJDate(todayIso());
+    setJType('contested');
+    setJOutcome('favorable');
+    setJSummary('');
+    setJAppealable(true);
+    setJDeadline('');
+    setJPresetId(
+      currentCase?.courtLevel === 'magistrate'
+        ? 'magistrate_appeal_10'
+        : currentCase?.courtLevel === 'administrative'
+          ? 'admin_court_60'
+          : 'first_instance_appeal_30'
+    );
+    setJAutoCreateProc(true);
+    setJudgModalOpen(true);
+  };
+
+  const openEditJudgment = (j: Judgment) => {
+    setEditingJudgment(j);
+    setJNum(j.judgmentNumber);
+    setJDate(j.issueDate);
+    setJType(j.rulingType);
+    setJOutcome(j.outcome);
+    setJSummary(j.rulingSummary);
+    setJAppealable(j.isAppealable);
+    setJDeadline(j.appealDeadline ?? '');
+    setJAutoCreateProc(false);
+    setJudgModalOpen(true);
+  };
+
+  const handleApplyJudgmentDeadline = () => {
+    const preset = JORDAN_STATUTORY_DEADLINES.find((p) => p.id === jPresetId);
+    if (!preset) return;
+    const calc = calculateJordanDeadline(jDate, preset.days);
+    if (calc) setJDeadline(calc.dueDateIso);
+  };
+
+  const handleSaveJudgment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentCase || !jNum.trim() || !jSummary.trim()) return;
     setSaving(true);
     try {
-      const id = makeSafeId('jdg');
+      const isNew = !editingJudgment;
+      const id = editingJudgment?.id ?? makeSafeId('jdg');
       await saveEntity(
         user,
         'judgments',
@@ -486,27 +662,59 @@ export const CasesView: React.FC<CasesViewProps> = ({
           assignedLawyerId: currentCase.assignedLawyerId,
           judgmentNumber: cleanText(jNum, 60),
           issueDate: jDate,
-          courtName: currentCase.courtName,
+          courtName: editingJudgment?.courtName || currentCase.courtName,
           rulingType: jType,
           outcome: jOutcome,
           rulingSummary: cleanText(jSummary, 4000),
           isAppealable: jAppealable,
-          appealDeadline: cleanText(jDeadline, 32),
-          isDeleted: false,
-          createdBy: user.uid,
+          appealDeadline: jAppealable ? cleanText(jDeadline, 32) : '',
+          isDeleted: editingJudgment?.isDeleted ?? false,
+          createdBy: editingJudgment?.createdBy ?? user.uid,
         },
-        true,
-        `تسجيل حكم رقم ${jNum} في القضية ${currentCase.caseNumber}`
+        isNew,
+        isNew
+          ? `تسجيل حكم رقم ${jNum} في القضية ${currentCase.caseNumber}`
+          : `تعديل حكم رقم ${jNum} في القضية ${currentCase.caseNumber}`
       );
-      await addTimelineEvent(
-        user,
-        currentCase.id,
-        currentCase.assignedLawyerId,
-        'judgment_issued',
-        `صدور حكم رقم ${jNum} (${RULING_OUTCOME_LABELS[jOutcome]})`,
-        id
-      );
+      if (isNew) {
+        await addTimelineEvent(
+          user,
+          currentCase.id,
+          currentCase.assignedLawyerId,
+          'judgment_issued',
+          `صدور حكم رقم ${jNum} (${RULING_OUTCOME_LABELS[jOutcome]})`,
+          id
+        );
+        if (jAppealable && jDeadline && jAutoCreateProc) {
+          const procId = makeSafeId('prc');
+          const preset = JORDAN_STATUTORY_DEADLINES.find((p) => p.id === jPresetId);
+          await saveEntity(
+            user,
+            'procedures',
+            procId,
+            {
+              caseId: currentCase.id,
+              caseNumberSnapshot: currentCase.caseNumber,
+              assignedLawyerId: currentCase.assignedLawyerId,
+              procedureType: 'appeal_deadline' as ProcedureType,
+              title: cleanText(`موعد طعن حتمي على الحكم رقم ${jNum}`, 200),
+              description: cleanText(
+                `تم إنشاؤه تلقائياً عند تسجيل الحكم رقم ${jNum} الصادر بتاريخ ${jDate}.${preset ? ` (${preset.basisAr})` : ''}`,
+                2000
+              ),
+              dueDate: jDeadline,
+              isStatutoryDeadline: true,
+              status: 'pending',
+              isDeleted: false,
+              createdBy: user.uid,
+            },
+            true,
+            `إنشاء موعد طعن حتمي تلقائي للحكم ${jNum} بتاريخ ${jDeadline}`
+          );
+        }
+      }
       setJudgModalOpen(false);
+      setEditingJudgment(null);
       setJNum('');
       setJSummary('');
       setJDeadline('');
@@ -516,12 +724,13 @@ export const CasesView: React.FC<CasesViewProps> = ({
     }
   };
 
-  const handleAddNote = async (e: React.FormEvent) => {
+  const handleSaveNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentCase || !noteText.trim()) return;
     setSaving(true);
     try {
-      const id = makeSafeId('note');
+      const isNew = !editingNote;
+      const id = editingNote?.id ?? makeSafeId('note');
       const allowedVis: NoteVisibility =
         user.role === 'secretary' ? 'case_team' : user.role === 'owner' ? noteVisibility : noteVisibility === 'owner_only' ? 'lawyers_only' : noteVisibility;
       await saveEntity(
@@ -533,23 +742,38 @@ export const CasesView: React.FC<CasesViewProps> = ({
           assignedLawyerId: currentCase.assignedLawyerId,
           content: cleanText(noteText, 4000),
           visibility: allowedVis,
-          isPinned: false,
-          isDeleted: false,
-          createdBy: user.uid,
-          createdByName: user.fullName,
+          isPinned: editingNote?.isPinned ?? false,
+          isDeleted: editingNote?.isDeleted ?? false,
+          createdBy: editingNote?.createdBy ?? user.uid,
+          createdByName: editingNote?.createdByName ?? user.fullName,
         },
-        true,
-        `إضافة ملاحظة على القضية ${currentCase.caseNumber}`
+        isNew,
+        isNew ? `إضافة ملاحظة على القضية ${currentCase.caseNumber}` : `تعديل ملاحظة على القضية ${currentCase.caseNumber}`
       );
-      await addTimelineEvent(
-        user,
-        currentCase.id,
-        currentCase.assignedLawyerId,
-        'note_added',
-        `إضافة ملاحظة جديدة (${NOTE_VISIBILITY_LABELS[allowedVis]})`,
-        id
-      );
+      if (isNew) {
+        await addTimelineEvent(
+          user,
+          currentCase.id,
+          currentCase.assignedLawyerId,
+          'note_added',
+          `إضافة ملاحظة جديدة (${NOTE_VISIBILITY_LABELS[allowedVis]})`,
+          id
+        );
+      }
       setNoteText('');
+      setEditingNote(null);
+      await onRefresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmSubDelete = async () => {
+    if (!subDeleteTarget) return;
+    setSaving(true);
+    try {
+      await softDeleteEntity(user, subDeleteTarget.collection, subDeleteTarget.id, subDeleteTarget.label);
+      setSubDeleteTarget(null);
       await onRefresh();
     } finally {
       setSaving(false);
@@ -775,7 +999,18 @@ export const CasesView: React.FC<CasesViewProps> = ({
                   <div key={h.id} className="py-3.5 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <div className="text-sm font-semibold">{h.purpose}</div>
-                      <StatusLabel tone={h.status === 'attended' ? 'success' : h.status === 'postponed' ? 'warning' : 'info'} text={HEARING_STATUS_LABELS[h.status]} />
+                      <div className="flex items-center gap-2">
+                        <StatusLabel tone={h.status === 'attended' ? 'success' : h.status === 'postponed' ? 'warning' : 'info'} text={HEARING_STATUS_LABELS[h.status]} />
+                        {canSoftDelete(user) && (
+                          <button
+                            onClick={() => setSubDeleteTarget({ collection: 'hearings', id: h.id, label: `جلسة ${h.hearingDate}` })}
+                            className="p-1 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                            title="نقل إلى سلة المحذوفات"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div className="text-xs text-slate-500 font-mono">
                       {h.hearingDate} · {h.hearingTime} {h.hallOrJudge ? `· ${h.hallOrJudge}` : ''}
@@ -813,7 +1048,18 @@ export const CasesView: React.FC<CasesViewProps> = ({
                       </div>
                       {p.description && <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">{p.description}</p>}
                     </div>
-                    <StatusLabel tone={p.status === 'completed' ? 'success' : p.dueDate < todayIso() ? 'danger' : 'warning'} text={PROCEDURE_STATUS_LABELS[p.status]} />
+                    <div className="flex items-center gap-2 shrink-0">
+                      <StatusLabel tone={p.status === 'completed' ? 'success' : p.dueDate < todayIso() ? 'danger' : 'warning'} text={PROCEDURE_STATUS_LABELS[p.status]} />
+                      {canSoftDelete(user) && (
+                        <button
+                          onClick={() => setSubDeleteTarget({ collection: 'procedures', id: p.id, label: p.title })}
+                          className="p-1 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                          title="نقل إلى سلة المحذوفات"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -825,27 +1071,96 @@ export const CasesView: React.FC<CasesViewProps> = ({
         {activeTab === 'documents' && (
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold">مستندات القضية</h3>
+              <h3 className="text-sm font-bold">مستندات ومرفقات القضية</h3>
               {user.role !== 'accountant' && (
-                <button onClick={() => setDocModalOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
-                  <Plus className="w-3.5 h-3.5" /> فهرسة مستند
+                <button
+                  onClick={() => {
+                    setDTitle('');
+                    setDStorageRef('');
+                    setDSummary('');
+                    setDPendingFiles([]);
+                    setDocModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" /> رفع ملفات / فهرسة مستند
                 </button>
               )}
             </div>
+            {docNotice && (
+              <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300">
+                {docNotice}
+              </div>
+            )}
             {caseRelated.documents.length === 0 ? (
               <p className="text-xs text-slate-500 py-4 text-center">لا توجد مستندات مفهرسة لهذه القضية.</p>
             ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {caseRelated.documents.map((d) => (
-                  <div key={d.id} className="py-3.5 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-semibold">{d.title}</span>
-                      <span className="text-xs text-slate-500">{DOCUMENT_CATEGORY_LABELS[d.category]} · v{d.version}</span>
+                {caseRelated.documents.map((d) => {
+                  const atts = parseAttachmentsJson(d.attachmentsJson);
+                  return (
+                    <div key={d.id} className="py-3.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold">{d.title}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-slate-500">{DOCUMENT_CATEGORY_LABELS[d.category]} · v{d.version}</span>
+                          {canSoftDelete(user) && (
+                            <button
+                              onClick={() => setSubDeleteTarget({ collection: 'documents', id: d.id, label: d.title })}
+                              className="p-1 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                              title="نقل إلى سلة المحذوفات"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {atts.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {atts.map((att) => (
+                            <div key={att.id} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-xs">
+                              <Paperclip className="w-3 h-3 text-slate-500" />
+                              <span className="max-w-[180px] truncate">{att.name}</span>
+                              <span className="text-[10px] font-mono text-slate-500">({formatFileSize(att.sizeBytes)})</span>
+                              <button
+                                type="button"
+                                onClick={() => void handleOpenCaseAttachment(att, false)}
+                                className="text-[#1E3A5F] dark:text-sky-400 hover:underline cursor-pointer"
+                                title="فتح"
+                              >
+                                فتح
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleOpenCaseAttachment(att, true)}
+                                className="text-slate-600 dark:text-slate-300 hover:text-slate-900 cursor-pointer"
+                                title="تحميل"
+                              >
+                                <Download className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {d.storagePathOrUrl && (
+                        isSafeHttpUrl(d.storagePathOrUrl) ? (
+                          <a
+                            href={d.storagePathOrUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-mono text-[#1E3A5F] dark:text-sky-400 hover:underline break-all"
+                          >
+                            <ExternalLink className="w-3 h-3 shrink-0" />
+                            {d.storagePathOrUrl}
+                          </a>
+                        ) : (
+                          <div className="text-xs font-mono text-slate-500 break-all">مرجع الأرشيف: {d.storagePathOrUrl}</div>
+                        )
+                      )}
+                      {d.extractedTextSummary && <p className="text-xs text-slate-600 dark:text-slate-300 pt-1">{d.extractedTextSummary}</p>}
                     </div>
-                    {d.storagePathOrUrl && <div className="text-xs font-mono text-slate-500 break-all">مرجع التخزين: {d.storagePathOrUrl}</div>}
-                    {d.extractedTextSummary && <p className="text-xs text-slate-600 dark:text-slate-300 pt-1">{d.extractedTextSummary}</p>}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -857,7 +1172,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold">الأحكام والقرارات القضائية</h3>
               {['owner', 'senior_lawyer', 'associate_lawyer'].includes(user.role) && (
-                <button onClick={() => setJudgModalOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
+                <button onClick={openNewJudgment} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
                   <Plus className="w-3.5 h-3.5" /> تسجيل حكم
                 </button>
               )}
@@ -868,9 +1183,29 @@ export const CasesView: React.FC<CasesViewProps> = ({
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
                 {caseRelated.judgments.map((j) => (
                   <div key={j.id} className="py-3.5 space-y-1.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-semibold">قرار رقم {j.judgmentNumber} — {RULING_TYPE_LABELS[j.rulingType]}</span>
-                      <StatusLabel tone={j.outcome === 'favorable' ? 'success' : j.outcome === 'unfavorable' ? 'danger' : 'warning'} text={RULING_OUTCOME_LABELS[j.outcome]} />
+                      <div className="flex items-center gap-2">
+                        <StatusLabel tone={j.outcome === 'favorable' ? 'success' : j.outcome === 'unfavorable' ? 'danger' : 'warning'} text={RULING_OUTCOME_LABELS[j.outcome]} />
+                        {['owner', 'senior_lawyer', 'associate_lawyer'].includes(user.role) && (
+                          <button
+                            onClick={() => openEditJudgment(j)}
+                            className="p-1 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            title="تعديل الحكم"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {canSoftDelete(user) && (
+                          <button
+                            onClick={() => setSubDeleteTarget({ collection: 'judgments', id: j.id, label: `حكم رقم ${j.judgmentNumber}` })}
+                            className="p-1 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                            title="نقل إلى سلة المحذوفات"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div className="text-xs text-slate-500 font-mono">
                       تاريخ الصدور: {j.issueDate} {j.isAppealable && j.appealDeadline ? `· آخر موعد للطعن: ${j.appealDeadline}` : ''}
@@ -888,7 +1223,22 @@ export const CasesView: React.FC<CasesViewProps> = ({
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
             <h3 className="text-sm font-bold">الملاحظات الداخلية والسرية</h3>
             {user.role !== 'accountant' && (
-              <form onSubmit={handleAddNote} className="space-y-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+              <form onSubmit={handleSaveNote} className="space-y-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+                {editingNote && (
+                  <div className="flex items-center justify-between text-xs text-[#1E3A5F] dark:text-sky-400 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 rounded-lg">
+                    <span>جارٍ تعديل ملاحظة مسجّلة...</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingNote(null);
+                        setNoteText('');
+                      }}
+                      className="underline cursor-pointer"
+                    >
+                      إلغاء التعديل
+                    </button>
+                  </div>
+                )}
                 <textarea
                   rows={3}
                   required
@@ -909,7 +1259,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                     {user.role === 'owner' && <option value="owner_only">سري — المالك فقط</option>}
                   </select>
                   <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
-                    إضافة ملاحظة
+                    {editingNote ? 'حفظ تعديل الملاحظة' : 'إضافة ملاحظة'}
                   </button>
                 </div>
               </form>
@@ -920,9 +1270,33 @@ export const CasesView: React.FC<CasesViewProps> = ({
               ) : (
                 caseRelated.notes.map((n) => (
                   <div key={n.id} className="py-3 space-y-1">
-                    <div className="flex items-center justify-between text-xs text-slate-500">
+                    <div className="flex items-center justify-between text-xs text-slate-500 gap-2">
                       <span className="font-semibold text-slate-700 dark:text-slate-300">{n.createdByName || 'محامٍ'}</span>
-                      <span>{NOTE_VISIBILITY_LABELS[n.visibility]} · {formatTimestamp(n.createdAt)}</span>
+                      <div className="flex items-center gap-2">
+                        <span>{NOTE_VISIBILITY_LABELS[n.visibility]} · {formatTimestamp(n.createdAt)}</span>
+                        {(user.role === 'owner' || n.createdBy === user.uid) && (
+                          <button
+                            onClick={() => {
+                              setEditingNote(n);
+                              setNoteText(n.content);
+                              setNoteVisibility(n.visibility);
+                            }}
+                            className="p-1 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            title="تعديل الملاحظة"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {canSoftDelete(user) && (
+                          <button
+                            onClick={() => setSubDeleteTarget({ collection: 'case_notes', id: n.id, label: 'ملاحظة على القضية' })}
+                            className="p-1 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                            title="نقل إلى سلة المحذوفات"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <p className="text-sm text-slate-800 dark:text-slate-200 whitespace-pre-wrap">{n.content}</p>
                   </div>
@@ -1024,7 +1398,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
           </form>
         </Modal>
 
-        <Modal open={docModalOpen} onClose={() => setDocModalOpen(false)} title="فهرسة مستند في القضية" maxWidthClass="max-w-lg">
+        <Modal open={docModalOpen} onClose={() => setDocModalOpen(false)} title="رفع ملفات وفهرسة مستند في القضية" maxWidthClass="max-w-lg">
           <form onSubmit={handleAddCaseDocument} className="space-y-4">
             <div><label className={labelClass}>عنوان المستند *</label><input type="text" required maxLength={200} value={dTitle} onChange={(e) => setDTitle(e.target.value)} className={inputClass} /></div>
             <div>
@@ -1033,14 +1407,34 @@ export const CasesView: React.FC<CasesViewProps> = ({
                 {Object.entries(DOCUMENT_CATEGORY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </div>
-            <div><label className={labelClass}>رابط الأرشيف الإلكتروني (Drive) أو رقم الملف الورقي</label><input type="text" maxLength={600} value={dStorageRef} onChange={(e) => setDStorageRef(e.target.value)} placeholder="https://... أو خزانة 2 / ملف 14" className={inputClass} /></div>
-            <div><label className={labelClass}>ملخص / نص مستخرج للبحث المكتبي</label><textarea rows={4} maxLength={12000} value={dSummary} onChange={(e) => setDSummary(e.target.value)} className={inputClass} /></div>
-            <div className="flex justify-end gap-2"><button type="button" onClick={() => setDocModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">حفظ المستند</button></div>
+            <div>
+              <label className={labelClass}>إرفاق ملفات من جهازك (PDF / Word / صور — حتى 15 ملفاً)</label>
+              <label className="flex flex-col items-center justify-center gap-1.5 p-4 border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-lg cursor-pointer hover:border-[#1E3A5F] text-xs text-slate-600 dark:text-slate-300">
+                <Upload className="w-5 h-5 text-[#1E3A5F] dark:text-sky-400" />
+                <span>اضغط لاختيار ملف أو عدة ملفات</span>
+                <input type="file" multiple accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp,.txt" onChange={handleCaseFileSelection} className="hidden" />
+              </label>
+              {dPendingFiles.length > 0 && (
+                <div className="mt-2 space-y-1.5">
+                  {dPendingFiles.map((f, idx) => (
+                    <div key={`${f.name}-${idx}`} className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                      <span className="truncate">{f.name} ({formatFileSize(f.size)})</span>
+                      <button type="button" onClick={() => setDPendingFiles((prev) => prev.filter((_, i) => i !== idx))} className="text-red-600 cursor-pointer">
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div><label className={labelClass}>رابط الأرشيف الإلكتروني (Drive) أو رقم الملف الورقي (اختياري)</label><input type="text" maxLength={600} value={dStorageRef} onChange={(e) => setDStorageRef(e.target.value)} placeholder="https://... أو خزانة 2 / ملف 14" className={inputClass} /></div>
+            <div><label className={labelClass}>ملخص / نص مستخرج للبحث المكتبي</label><textarea rows={3} maxLength={12000} value={dSummary} onChange={(e) => setDSummary(e.target.value)} className={inputClass} /></div>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setDocModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">{saving ? 'جارٍ الحفظ...' : 'حفظ المستند والمرفقات'}</button></div>
           </form>
         </Modal>
 
-        <Modal open={judgModalOpen} onClose={() => setJudgModalOpen(false)} title="تسجيل حكم قضائي" maxWidthClass="max-w-lg">
-          <form onSubmit={handleAddJudgment} className="space-y-4">
+        <Modal open={judgModalOpen} onClose={() => setJudgModalOpen(false)} title={editingJudgment ? 'تعديل الحكم القضائي' : 'تسجيل حكم قضائي'} maxWidthClass="max-w-lg">
+          <form onSubmit={handleSaveJudgment} className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
               <div><label className={labelClass}>رقم القرار / الحكم *</label><input type="text" required maxLength={60} value={jNum} onChange={(e) => setJNum(e.target.value)} className={`${inputClass} font-mono`} /></div>
               <div><label className={labelClass}>تاريخ الصدور *</label><input type="date" required value={jDate} onChange={(e) => setJDate(e.target.value)} className={`${inputClass} font-mono`} /></div>
@@ -1058,11 +1452,45 @@ export const CasesView: React.FC<CasesViewProps> = ({
               </div>
             </div>
             <div><label className={labelClass}>منطوق الحكم والملخص *</label><textarea rows={4} required maxLength={4000} value={jSummary} onChange={(e) => setJSummary(e.target.value)} className={inputClass} /></div>
-            <div className="grid grid-cols-2 gap-4 items-center">
-              <label className="flex items-center gap-2 text-xs cursor-pointer"><input type="checkbox" checked={jAppealable} onChange={(e) => setJAppealable(e.target.checked)} /> قابل للطعن</label>
-              {jAppealable && <div><label className={labelClass}>آخر موعد للطعن</label><input type="date" value={jDeadline} onChange={(e) => setJDeadline(e.target.value)} className={`${inputClass} font-mono`} /></div>}
+            <div className="space-y-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+              <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                <input type="checkbox" checked={jAppealable} onChange={(e) => setJAppealable(e.target.checked)} />
+                الحكم قابل للطعن (استئناف / تمييز / اعتراض)
+              </label>
+              {jAppealable && (
+                <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <div className="flex flex-col sm:flex-row gap-2 items-end">
+                    <div className="flex-1 w-full">
+                      <label className={labelClass}>حساب مدة الطعن الأردنية تلقائياً</label>
+                      <select value={jPresetId} onChange={(e) => setJPresetId(e.target.value)} className={inputClass}>
+                        {JORDAN_STATUTORY_DEADLINES.slice(0, 5).map((p) => (
+                          <option key={p.id} value={p.id}>{p.labelAr}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleApplyJudgmentDeadline}
+                      className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium border border-[#1E3A5F] text-[#1E3A5F] dark:text-sky-400 dark:border-sky-400 rounded-lg hover:bg-[#1E3A5F]/5 cursor-pointer whitespace-nowrap"
+                    >
+                      <Calculator className="w-3.5 h-3.5" />
+                      احتساب الموعد
+                    </button>
+                  </div>
+                  <div>
+                    <label className={labelClass}>آخر موعد للطعن</label>
+                    <input type="date" value={jDeadline} onChange={(e) => setJDeadline(e.target.value)} className={`${inputClass} font-mono`} />
+                  </div>
+                  {!editingJudgment && jDeadline && (
+                    <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <input type="checkbox" checked={jAutoCreateProc} onChange={(e) => setJAutoCreateProc(e.target.checked)} />
+                      إنشاء «موعد طعن حتمي» تلقائياً في الإجراءات القانونية والتنبيهات
+                    </label>
+                  )}
+                </div>
+              )}
             </div>
-            <div className="flex justify-end gap-2"><button type="button" onClick={() => setJudgModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">حفظ الحكم</button></div>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setJudgModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">{saving ? 'جارٍ الحفظ...' : editingJudgment ? 'حفظ التعديلات' : 'حفظ الحكم'}</button></div>
           </form>
         </Modal>
 
@@ -1091,6 +1519,17 @@ export const CasesView: React.FC<CasesViewProps> = ({
             <div className="flex justify-end gap-2"><button type="button" onClick={() => setFinModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">حفظ القيد</button></div>
           </form>
         </Modal>
+
+        <ConfirmActionModal
+          open={Boolean(subDeleteTarget)}
+          onClose={() => setSubDeleteTarget(null)}
+          onConfirm={handleConfirmSubDelete}
+          title="نقل السجل إلى سلة المحذوفات"
+          description={`هل تريد نقل «${subDeleteTarget?.label}» إلى سلة المحذوفات؟ يمكن للمالك استعادته لاحقاً.`}
+          confirmLabel="نقل للسلة"
+          danger
+          busy={saving}
+        />
       </div>
     );
   }
@@ -1238,12 +1677,34 @@ export const CasesView: React.FC<CasesViewProps> = ({
                 {Object.entries(CLIENT_ROLE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </div>
-            <div>
-              <label className={labelClass}>الخصم الرئيسي</label>
-              <select value={opponentId} onChange={(e) => setOpponentId(e.target.value)} className={inputClass}>
-                <option value="">بدون / يُضاف لاحقاً</option>
-                {activeOpponents.map((o) => <option key={o.id} value={o.id}>{o.fullName}</option>)}
-              </select>
+            <div className="sm:col-span-2">
+              <label className={labelClass}>الخصوم في القضية (يمكن اختيار حتى 15 خصماً)</label>
+              {activeOpponents.length === 0 ? (
+                <div className="text-xs text-slate-500 p-2.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700">
+                  لا يوجد خصوم مسجّلون بعد — يمكنك إضافتهم من قسم «الموكلين والخصوم».
+                </div>
+              ) : (
+                <div className="max-h-32 overflow-y-auto p-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {activeOpponents.map((o) => {
+                    const checked = selectedOpponentIds.includes(o.id);
+                    return (
+                      <label
+                        key={o.id}
+                        className={`flex items-center gap-2 text-xs px-2 py-1.5 rounded cursor-pointer ${
+                          checked ? 'bg-[#1E3A5F]/10 text-[#1E3A5F] dark:text-sky-300 font-semibold' : 'hover:bg-slate-50 dark:hover:bg-slate-900'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleOpponentSelection(o.id)}
+                        />
+                        <span className="truncate">{o.fullName}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
             </div>
             <div>
               <label className={labelClass}>الوكالة المرتبطة</label>

@@ -46,10 +46,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </div>
 
         {errorMessage && (
-          <div className="p-3.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 space-y-2 text-xs text-red-700 dark:text-red-300 leading-relaxed">
-            <div className="flex items-start gap-2">
+          <div className="p-3.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 space-y-2 text-xs text-red-700 dark:text-red-300 leading-relaxed overflow-hidden">
+            <div className="flex items-start gap-2 min-w-0">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorMessage}</span>
+              <span className="break-words min-w-0 overflow-x-auto">{errorMessage}</span>
             </div>
             {needsConsoleEnableHint && (
               <div className="pt-1.5 border-t border-red-200/70 dark:border-red-900 text-[11px] space-y-1">

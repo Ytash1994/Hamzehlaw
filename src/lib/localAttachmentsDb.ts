@@ -1,0 +1,120 @@
+import type { DocumentAttachmentMeta } from '../types/legal';
+
+const DB_NAME = 'maktabi_local_attachments_v1';
+const STORE_NAME = 'files';
+
+interface StoredLocalFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  blob: Blob;
+  savedAt: string;
+}
+
+function openAttachmentsDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('تعذّر فتح مخزن المرفقات المحلي في المتصفح.'));
+  });
+}
+
+export async function saveLocalAttachment(id: string, file: File): Promise<void> {
+  const db = await openAttachmentsDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const record: StoredLocalFile = {
+      id,
+      name: file.name,
+      mimeType: file.type || 'application/octet-stream',
+      sizeBytes: file.size,
+      blob: file,
+      savedAt: new Date().toISOString(),
+    };
+    tx.objectStore(STORE_NAME).put(record);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error('تعذّر حفظ الملف محلياً.'));
+    };
+  });
+}
+
+export async function getLocalAttachment(id: string): Promise<StoredLocalFile | null> {
+  const db = await openAttachmentsDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const req = tx.objectStore(STORE_NAME).get(id);
+    req.onsuccess = () => {
+      db.close();
+      resolve((req.result as StoredLocalFile | undefined) ?? null);
+    };
+    req.onerror = () => {
+      db.close();
+      reject(req.error ?? new Error('تعذّر استرجاع الملف المحلي.'));
+    };
+  });
+}
+
+export async function deleteLocalAttachment(id: string): Promise<void> {
+  const db = await openAttachmentsDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).delete(id);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error('تعذّر حذف الملف المحلي.'));
+    };
+  });
+}
+
+export function parseAttachmentsJson(raw: string | undefined): DocumentAttachmentMeta[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is DocumentAttachmentMeta =>
+        Boolean(item && typeof item.id === 'string' && typeof item.name === 'string')
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function serializeAttachmentsMeta(items: DocumentAttachmentMeta[]): string | undefined {
+  if (items.length === 0) return undefined;
+  return JSON.stringify(items.slice(0, 15)).slice(0, 5950);
+}
+
+export function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result ?? '');
+      resolve(dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl);
+    };
+    reader.onerror = () => reject(new Error('تعذّرت قراءة محتوى الملف.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export function formatFileSize(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}

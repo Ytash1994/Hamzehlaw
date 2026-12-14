@@ -16,8 +16,10 @@ import {
   formatTimestamp,
   PROCEDURE_TYPE_LABELS,
   TASK_PRIORITY_LABELS,
+  timestampToMillis,
   todayIso,
 } from '../lib/jordanCatalog';
+import { computeUnifiedFinancialTotals } from '../lib/exportUtils';
 import { StatusLabel } from '../components/UiPrimitives';
 
 interface DashboardViewProps {
@@ -61,17 +63,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       .filter((t) => !t.isDeleted && !['done', 'cancelled'].includes(t.status))
       .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 
-    const validFin = data.financialEntries.filter((f) => !f.isDeleted);
-    const totalAgreed = validFin
-      .filter((f) => f.entryType === 'fee_agreement')
-      .reduce((s, f) => s + f.amountJod, 0);
-    const totalPaid = validFin
-      .filter((f) => f.entryType === 'fee_payment')
-      .reduce((s, f) => s + f.amountJod, 0);
-    const totalRefunds = validFin
-      .filter((f) => f.entryType === 'refund')
-      .reduce((s, f) => s + f.amountJod, 0);
-    const outstandingFees = Math.max(0, totalAgreed - (totalPaid - totalRefunds));
+    const finTotals = computeUnifiedFinancialTotals(data.financialEntries, data.cases);
 
     return {
       activeCasesCount: activeCases.length,
@@ -81,8 +73,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       criticalProceduresCount: overdueProcedures.length,
       urgentProcedures: urgentProcedures.slice(0, 6),
       openTasks: openTasks.slice(0, 6),
-      totalPaid: totalPaid - totalRefunds,
-      outstandingFees,
+      totalPaid: finTotals.netCollected,
+      outstandingFees: finTotals.outstanding,
     };
   }, [data, today]);
 
@@ -369,6 +361,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 ))
             ) : (
               [...data.timeline]
+                .sort((a, b) => timestampToMillis(b.occurredAt) - timestampToMillis(a.occurredAt))
                 .slice(0, 6)
                 .map((ev) => (
                   <div

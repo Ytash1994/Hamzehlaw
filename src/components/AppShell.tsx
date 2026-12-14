@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   Users,
@@ -22,11 +22,14 @@ import {
   Download,
   WifiOff,
   RefreshCw,
+  Search,
 } from 'lucide-react';
-import type { ModuleId, UserProfile } from '../types/legal';
+import type { ModuleId, OfficeDataBundle, UserProfile } from '../types/legal';
 import { canAccessModule } from '../lib/permissions';
 import { USER_ROLE_LABELS } from '../lib/jordanCatalog';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
+import { GlobalSearchModal } from './GlobalSearchModal';
+import { NotificationsPopover } from './NotificationsPopover';
 
 interface NavGroup {
   label: string;
@@ -85,8 +88,10 @@ export const MODULE_TITLES: Record<ModuleId, string> = {
 interface AppShellProps {
   activeModule: ModuleId;
   onSelectModule: (m: ModuleId) => void;
+  onOpenCase: (caseId: string) => void;
   breadcrumbSub?: string;
   user: UserProfile;
+  data: OfficeDataBundle;
   officeName: string;
   darkMode: boolean;
   onToggleDark: () => void;
@@ -99,8 +104,10 @@ interface AppShellProps {
 export const AppShell: React.FC<AppShellProps> = ({
   activeModule,
   onSelectModule,
+  onOpenCase,
   breadcrumbSub,
   user,
+  data,
   officeName,
   darkMode,
   onToggleDark,
@@ -111,8 +118,20 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showIosGuide, setShowIosGuide] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const { canInstall, isInstalled, isIOS, installApp } = usePWAInstall();
   const isOnline = useOnlineStatus();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const renderSidebarContent = () => (
     <div className="flex flex-col h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800">
@@ -243,7 +262,26 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="inline-flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              title="بحث شامل (Ctrl+K)"
+              aria-label="بحث شامل"
+            >
+              <Search className="w-4 h-4" />
+              <span className="hidden sm:inline text-xs">بحث شامل...</span>
+              <kbd className="hidden md:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-500">
+                Ctrl+K
+              </kbd>
+            </button>
+            <NotificationsPopover
+              user={user}
+              data={data}
+              onSelectModule={onSelectModule}
+              onOpenCase={onOpenCase}
+            />
             <button
               onClick={onRefresh}
               disabled={refreshing}
@@ -294,6 +332,14 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         </div>
       )}
+      <GlobalSearchModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        user={user}
+        data={data}
+        onSelectModule={onSelectModule}
+        onOpenCase={onOpenCase}
+      />
     </div>
   );
 };

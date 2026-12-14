@@ -1,9 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, CheckCircle2 } from 'lucide-react';
+import { Plus, CheckCircle2, Edit2, Trash2, Calculator } from 'lucide-react';
 import type { LegalProcedure, OfficeDataBundle, ProcedureStatus, ProcedureType, UserProfile } from '../types/legal';
-import { PROCEDURE_STATUS_LABELS, PROCEDURE_TYPE_LABELS, todayIso } from '../lib/jordanCatalog';
-import { addTimelineEvent, cleanText, makeSafeId, saveEntity } from '../lib/firestoreService';
-import { EmptyState, inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
+import {
+  calculateJordanDeadline,
+  JORDAN_STATUTORY_DEADLINES,
+  PROCEDURE_STATUS_LABELS,
+  PROCEDURE_TYPE_LABELS,
+  todayIso,
+} from '../lib/jordanCatalog';
+import { addTimelineEvent, cleanText, makeSafeId, saveEntity, softDeleteEntity } from '../lib/firestoreService';
+import { canSoftDelete } from '../lib/permissions';
+import { ConfirmActionModal, EmptyState, inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
 
 interface ProceduresViewProps {
   user: UserProfile;
@@ -15,16 +22,34 @@ interface ProceduresViewProps {
 export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRefresh, onOpenCase }) => {
   const [filter, setFilter] = useState<'all' | 'open' | 'statutory' | 'completed'>('open');
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingProc, setEditingProc] = useState<LegalProcedure | null>(null);
   const [caseId, setCaseId] = useState('');
   const [procedureType, setProcedureType] = useState<ProcedureType>('memorandum');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [dueDate, setDueDate] = useState(todayIso());
+  const [status, setStatus] = useState<ProcedureStatus>('pending');
   const [isStatutoryDeadline, setIsStatutoryDeadline] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<LegalProcedure | null>(null);
+
+  // Jordanian Statutory Deadlines Calculator state
+  const [showCalc, setShowCalc] = useState(false);
+  const [calcPresetId, setCalcPresetId] = useState(JORDAN_STATUTORY_DEADLINES[0].id);
+  const [calcStartDate, setCalcStartDate] = useState(todayIso());
 
   const activeCases = useMemo(() => data.cases.filter((c) => !c.isDeleted), [data.cases]);
   const today = todayIso();
+
+  const selectedPreset = useMemo(
+    () => JORDAN_STATUTORY_DEADLINES.find((p) => p.id === calcPresetId) ?? JORDAN_STATUTORY_DEADLINES[0],
+    [calcPresetId]
+  );
+
+  const calcResult = useMemo(
+    () => calculateJordanDeadline(calcStartDate, selectedPreset.days),
+    [calcStartDate, selectedPreset]
+  );
 
   const items = useMemo(
     () =>
@@ -40,13 +65,70 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
     [data.procedures, filter]
   );
 
+  const openNew = () => {
+    setEditingProc(null);
+    setCaseId(activeCases[0]?.id ?? '');
+    setProcedureType('memorandum');
+    setTitle('');
+    setDescription('');
+    setDueDate(todayIso());
+    setStatus('pending');
+    setIsStatutoryDeadline(false);
+    setShowCalc(false);
+    setCalcStartDate(todayIso());
+    setModalOpen(true);
+  };
+
+  const openEdit = (p: LegalProcedure) => {
+    setEditingProc(p);
+    setCaseId(p.caseId);
+    setProcedureType(p.procedureType);
+    setTitle(p.title);
+    setDescription(p.description ?? '');
+    setDueDate(p.dueDate);
+    setStatus(p.status);
+    setIsStatutoryDeadline(p.isStatutoryDeadline);
+    setShowCalc(false);
+    setModalOpen(true);
+  };
+
+  const applyCalculatedDeadline = () => {
+    if (!calcResult) return;
+    setDueDate(calcResult.dueDateIso);
+    setIsStatutoryDeadline(true);
+    if (!title.trim()) {
+      setTitle(selectedPreset.defaultTitleAr);
+    }
+    if (
+      selectedPreset.id.includes('appeal') ||
+      selectedPreset.id.includes('cassation') ||
+      selectedPreset.id.includes('admin') ||
+      selectedPreset.id.includes('objection')
+    ) {
+      setProcedureType('appeal_deadline');
+    } else if (selectedPreset.id.includes('execution')) {
+      setProcedureType('execution_action');
+    } else {
+      setProcedureType('memorandum');
+    }
+    if (!description.trim()) {
+      setDescription(
+        `${selectedPreset.basisAr}. تاريخ البدء (التفهيم/التبليغ): ${calcStartDate}${
+          calcResult.shiftedForWeekend ? ` — تم ترحيل نهاية المدة تلقائياً من عطلة نهاية الأسبوع (${calcResult.rawDateIso}) إلى يوم ${calcResult.weekdayAr}.` : '.'
+        }`
+      );
+    }
+    setShowCalc(false);
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const legalCase = activeCases.find((c) => c.id === caseId);
     if (!legalCase || !title.trim()) return;
     setSaving(true);
     try {
-      const id = makeSafeId('prc');
+      const isNew = !editingProc;
+      const id = editingProc?.id ?? makeSafeId('prc');
       await saveEntity(
         user,
         'procedures',
@@ -60,24 +142,27 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
           description: cleanText(description, 2000),
           dueDate,
           isStatutoryDeadline,
-          status: 'pending' as ProcedureStatus,
-          isDeleted: false,
-          createdBy: user.uid,
+          status: isNew ? ('pending' as ProcedureStatus) : status,
+          completedAt: status === 'completed' ? editingProc?.completedAt || new Date().toISOString() : undefined,
+          isDeleted: editingProc?.isDeleted ?? false,
+          createdBy: editingProc?.createdBy ?? user.uid,
         },
-        true,
-        `إضافة إجراء قانوني للقضية ${legalCase.caseNumber}: ${title}`
+        isNew,
+        isNew
+          ? `إضافة إجراء قانوني للقضية ${legalCase.caseNumber}: ${title}`
+          : `تعديل إجراء قانوني في القضية ${legalCase.caseNumber}: ${title}`
       );
-      await addTimelineEvent(
-        user,
-        legalCase.id,
-        legalCase.assignedLawyerId,
-        'procedure_added',
-        `إضافة إجراء: ${title} — الموعد النهائي: ${dueDate}`,
-        id
-      );
+      if (isNew) {
+        await addTimelineEvent(
+          user,
+          legalCase.id,
+          legalCase.assignedLawyerId,
+          'procedure_added',
+          `إضافة إجراء: ${title} — الموعد النهائي: ${dueDate}`,
+          id
+        );
+      }
       setModalOpen(false);
-      setTitle('');
-      setDescription('');
       await onRefresh();
     } finally {
       setSaving(false);
@@ -113,6 +198,18 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
     }
   };
 
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setSaving(true);
+    try {
+      await softDeleteEntity(user, 'procedures', deleteTarget.id, deleteTarget.title);
+      setDeleteTarget(null);
+      await onRefresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -134,10 +231,7 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
         </div>
 
         <button
-          onClick={() => {
-            setCaseId(activeCases[0]?.id ?? '');
-            setModalOpen(true);
-          }}
+          onClick={openNew}
           disabled={activeCases.length === 0}
           className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer disabled:opacity-50 whitespace-nowrap"
         >
@@ -162,12 +256,12 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
                   <th className="py-3 px-4 font-medium">القضية</th>
                   <th className="py-3 px-4 font-medium">الموعد النهائي</th>
                   <th className="py-3 px-4 font-medium">الحالة</th>
-                  <th className="py-3 px-4 font-medium">تنفيذ</th>
+                  <th className="py-3 px-4 font-medium">إجراءات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
                 {items.map((p) => {
-                  const overdue = p.dueDate < today && p.status !== 'completed';
+                  const overdue = p.dueDate < today && p.status !== 'completed' && p.status !== 'cancelled';
                   return (
                     <tr key={p.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                       <td className="py-3 px-4">
@@ -188,16 +282,34 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
                         />
                       </td>
                       <td className="py-3 px-4">
-                        {p.status !== 'completed' && (
+                        <div className="flex items-center gap-1.5">
+                          {p.status !== 'completed' && (
+                            <button
+                              onClick={() => void markCompleted(p)}
+                              disabled={saving}
+                              className="inline-flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer whitespace-nowrap"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              تم الإنجاز
+                            </button>
+                          )}
                           <button
-                            onClick={() => void markCompleted(p)}
-                            disabled={saving}
-                            className="inline-flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                            onClick={() => openEdit(p)}
+                            className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            title="تعديل الإجراء"
                           >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            تم الإنجاز
+                            <Edit2 className="w-3.5 h-3.5" />
                           </button>
-                        )}
+                          {canSoftDelete(user) && (
+                            <button
+                              onClick={() => setDeleteTarget(p)}
+                              className="p-1.5 rounded-md text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                              title="نقل إلى سلة المحذوفات"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -208,12 +320,89 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
         </div>
       )}
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="إضافة إجراء قانوني أو موعد حتمي">
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editingProc ? 'تعديل الإجراء القانوني' : 'إضافة إجراء قانوني أو موعد حتمي'}
+      >
         <form onSubmit={handleSave} className="space-y-4">
+          {/* Jordanian Statutory Deadlines Calculator */}
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#1E3A5F] dark:text-sky-400">
+                <Calculator className="w-4 h-4" />
+                حاسبة المدد القانونية الأردنية (مع ترحيل عطلة الجمعة والسبت)
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCalc((v) => !v)}
+                className="text-xs font-medium text-[#1E3A5F] dark:text-sky-400 hover:underline cursor-pointer"
+              >
+                {showCalc ? 'إخفاء الحاسبة' : 'فتح الحاسبة'}
+              </button>
+            </div>
+            {showCalc && (
+              <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className={labelClass}>نوع المدة القانونية</label>
+                    <select value={calcPresetId} onChange={(e) => setCalcPresetId(e.target.value)} className={inputClass}>
+                      {JORDAN_STATUTORY_DEADLINES.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.labelAr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={labelClass}>تاريخ التفهيم أو التبليغ</label>
+                    <input
+                      type="date"
+                      value={calcStartDate}
+                      onChange={(e) => setCalcStartDate(e.target.value)}
+                      className={`${inputClass} font-mono`}
+                    />
+                  </div>
+                </div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-400">{selectedPreset.basisAr}</div>
+                {calcResult && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <div className="text-xs space-y-0.5">
+                      <div>
+                        آخر يوم للمدة:{' '}
+                        <strong className="font-mono text-[#1E3A5F] dark:text-sky-400">
+                          {calcResult.dueDateIso} ({calcResult.weekdayAr})
+                        </strong>
+                      </div>
+                      {calcResult.shiftedForWeekend && (
+                        <div className="text-[11px] text-amber-700 dark:text-amber-400">
+                          تم ترحيل الموعد من عطلة نهاية الأسبوع ({calcResult.rawDateIso}) إلى أول يوم عمل (الأحد). يُرجى التحقق من العطل الرسمية.
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={applyCalculatedDeadline}
+                      className="px-3 py-1.5 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer"
+                    >
+                      تطبيق الموعد
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
               <label className={labelClass}>القضية *</label>
-              <select required value={caseId} onChange={(e) => setCaseId(e.target.value)} className={inputClass}>
+              <select
+                required
+                value={caseId}
+                disabled={Boolean(editingProc)}
+                onChange={(e) => setCaseId(e.target.value)}
+                className={inputClass}
+              >
                 <option value="">اختر القضية...</option>
                 {activeCases.map((c) => <option key={c.id} value={c.id}>{c.caseNumber} — {c.title}</option>)}
               </select>
@@ -225,19 +414,40 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
               </select>
             </div>
             <div><label className={labelClass}>الموعد النهائي *</label><input type="date" required value={dueDate} onChange={(e) => setDueDate(e.target.value)} className={`${inputClass} font-mono`} /></div>
+            {editingProc && (
+              <div className="sm:col-span-2">
+                <label className={labelClass}>حالة الإجراء</label>
+                <select value={status} onChange={(e) => setStatus(e.target.value as ProcedureStatus)} className={inputClass}>
+                  {Object.entries(PROCEDURE_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </div>
+            )}
             <div className="sm:col-span-2"><label className={labelClass}>عنوان الإجراء *</label><input type="text" required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} /></div>
             <div className="sm:col-span-2"><label className={labelClass}>تفاصيل إضافية</label><textarea rows={3} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} className={inputClass} /></div>
             <label className="sm:col-span-2 flex items-center gap-2 text-xs cursor-pointer">
               <input type="checkbox" checked={isStatutoryDeadline} onChange={(e) => setIsStatutoryDeadline(e.target.checked)} />
-              تحديد كموعد قانوني حتمي (يظهر في تنبيهات لوحة التحكم الحرجة)
+              تحديد كموعد قانوني حتمي (يظهر في تنبيهات لوحة التحكم وجرس التنبيهات الحرجة)
             </label>
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
             <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button>
-            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">حفظ الإجراء</button>
+            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
+              {saving ? 'جارٍ الحفظ...' : editingProc ? 'حفظ التعديلات' : 'حفظ الإجراء'}
+            </button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmActionModal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDelete}
+        title="نقل الإجراء إلى سلة المحذوفات"
+        description={`سيتم نقل الإجراء «${deleteTarget?.title}» إلى سلة المحذوفات بصلاحية قابلة للاستعادة.`}
+        confirmLabel="نقل إلى سلة المحذوفات"
+        danger
+        busy={saving}
+      />
     </div>
   );
 };

@@ -12,6 +12,7 @@ import {
   todayIso,
 } from '../lib/jordanCatalog';
 import { logAudit } from '../lib/firestoreService';
+import { computeUnifiedFinancialTotals, downloadSafeCsv } from '../lib/exportUtils';
 import { inputClass, labelClass, StatusLabel } from '../components/UiPrimitives';
 
 interface ReportsViewProps {
@@ -20,22 +21,6 @@ interface ReportsViewProps {
 }
 
 type ReportKind = 'cases' | 'hearings' | 'deadlines' | 'finances' | 'workload';
-
-function downloadCsv(filename: string, headers: string[], rows: Array<Array<string | number>>) {
-  const escapeCell = (cell: string | number) => {
-    const str = String(cell ?? '').replace(/"/g, '""');
-    return `"${str}"`;
-  };
-  const csvContent =
-    '\uFEFF' + [headers.map(escapeCell).join(','), ...rows.map((r) => r.map(escapeCell).join(','))].join('\n');
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
   const [reportKind, setReportKind] = useState<ReportKind>('cases');
@@ -86,6 +71,21 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
       .filter((f) => !f.isDeleted)
       .filter((f) => (!fromDate || f.entryDate >= fromDate) && (!toDate || f.entryDate <= toDate))
       .sort((a, b) => b.entryDate.localeCompare(a.entryDate));
+
+    if (!fromDate && !toDate) {
+      const unified = computeUnifiedFinancialTotals(data.financialEntries, data.cases);
+      return {
+        rows,
+        totals: {
+          agreed: unified.agreed,
+          collected: unified.collected,
+          court: unified.courtExpenses,
+          office: unified.officeExpenses,
+          refunds: unified.refunds,
+        },
+      };
+    }
+
     const totals = {
       agreed: rows.filter((r) => r.entryType === 'fee_agreement').reduce((s, r) => s + r.amountJod, 0),
       collected: rows.filter((r) => r.entryType === 'fee_payment').reduce((s, r) => s + r.amountJod, 0),
@@ -94,7 +94,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
       refunds: rows.filter((r) => r.entryType === 'refund').reduce((s, r) => s + r.amountJod, 0),
     };
     return { rows, totals };
-  }, [data.financialEntries, fromDate, toDate]);
+  }, [data.financialEntries, data.cases, fromDate, toDate]);
 
   const workloadReport = useMemo(() => {
     const map = new Map<
@@ -130,7 +130,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
     const stamp = todayIso();
 
     if (reportKind === 'cases') {
-      downloadCsv(
+      downloadSafeCsv(
         `report-cases-${stamp}.csv`,
         ['رقم القضية', 'العنوان', 'النوع', 'المحكمة', 'الموكل', 'المحامي المسؤول', 'تاريخ التسجيل', 'الحالة'],
         activeCases.map((c) => [
@@ -145,7 +145,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
         ])
       );
     } else if (reportKind === 'hearings') {
-      downloadCsv(
+      downloadSafeCsv(
         `report-hearings-${stamp}.csv`,
         ['التاريخ', 'الوقت', 'رقم القضية', 'الموكل', 'المحكمة', 'الغرض', 'الحالة'],
         hearingsReport.map((h) => [
@@ -159,7 +159,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
         ])
       );
     } else if (reportKind === 'deadlines') {
-      downloadCsv(
+      downloadSafeCsv(
         `report-deadlines-${stamp}.csv`,
         ['تاريخ الاستحقاق', 'رقم القضية', 'نوع الإجراء', 'العنوان', 'مدة حتمية', 'الحالة'],
         deadlinesReport.map((p) => [
@@ -172,7 +172,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
         ])
       );
     } else if (reportKind === 'finances' && canViewFinances) {
-      downloadCsv(
+      downloadSafeCsv(
         `report-finances-${stamp}.csv`,
         ['التاريخ', 'النوع', 'الموكل', 'رقم القضية', 'المبلغ (د.أ)', 'رقم السند', 'البيان'],
         financeReport.rows.map((f) => [
@@ -186,7 +186,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
         ])
       );
     } else if (reportKind === 'workload') {
-      downloadCsv(
+      downloadSafeCsv(
         `report-workload-${stamp}.csv`,
         ['العضو', 'القضايا النشطة', 'الجلسات القادمة', 'المهام المفتوحة'],
         workloadReport.map((w) => [w.name, w.activeCases, w.upcomingHearings, w.openTasks])

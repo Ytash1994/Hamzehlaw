@@ -38,6 +38,7 @@ interface TrashItem {
   id: string;
   label: string;
   deletedAt?: string;
+  attachmentsJson?: string;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefresh }) => {
@@ -105,7 +106,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
       });
     }
     for (const d of data.documents.filter((x) => x.isDeleted)) {
-      list.push({ collectionName: 'documents', collectionLabel: 'مستند', id: d.id, label: d.title, deletedAt: d.deletedAt });
+      list.push({
+        collectionName: 'documents',
+        collectionLabel: 'مستند',
+        id: d.id,
+        label: d.title,
+        deletedAt: d.deletedAt,
+        attachmentsJson: d.attachmentsJson,
+      });
     }
     for (const f of data.financialEntries.filter((x) => x.isDeleted)) {
       list.push({
@@ -198,7 +206,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
     if (!purgeTarget) return;
     setTrashBusy(true);
     try {
-      await purgeEntityPermanently(user, purgeTarget.collectionName, purgeTarget.id, purgeTarget.label);
+      await purgeEntityPermanently(
+        user,
+        purgeTarget.collectionName,
+        purgeTarget.id,
+        purgeTarget.label,
+        purgeTarget.attachmentsJson
+      );
       setStatusBanner(`تم الحذف النهائي للسجل: ${purgeTarget.label}`);
       setPurgeTarget(null);
       await onRefresh();
@@ -206,6 +220,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
       setTrashBusy(false);
     }
   };
+
+  const isTrashRetentionOverdue = (deletedAt?: string) => {
+    if (!deletedAt) return false;
+    const ms = new Date(deletedAt).getTime();
+    if (Number.isNaN(ms)) return false;
+    const ageDays = (Date.now() - ms) / (1000 * 60 * 60 * 24);
+    return ageDays >= (s?.trashRetentionDays ?? 30);
+  };
+
+  const backupRecent = useMemo(() => {
+    if (!s?.lastBackupAt) return false;
+    const diffDays = (Date.now() - new Date(s.lastBackupAt).getTime()) / (1000 * 60 * 60 * 24);
+    return diffDays <= 7;
+  }, [s?.lastBackupAt]);
 
   const handleCreateBackup = async () => {
     setBackupBusy(true);
@@ -482,6 +510,65 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
               </button>
             </div>
           </div>
+
+          {/* Production Readiness Checklist */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2.5">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#1E3A5F] dark:text-sky-400" />
+                قائمة جاهزية الإطلاق الإنتاجي للمكتب
+              </h2>
+              <span className="text-[11px] text-slate-500">مراجعة أمنية وتشغيلية سريعة</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="p-3 rounded-lg bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/60 flex items-start justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-amber-900 dark:text-amber-200">حساب التجربة المؤقت (Admin)</div>
+                  <div className="text-[11px] text-amber-800/90 dark:text-amber-300 mt-0.5">
+                    يُنصح بإلغاء تفعيله أو حذفه بعد انتهاء التجربة والاعتماد على حسابك الرسمي عبر Google.
+                  </div>
+                </div>
+                <StatusLabel tone="warning" text="مرحلة تجربة" />
+              </div>
+
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-slate-900 dark:text-white">إقرار نقل البيانات (PDPL م.15)</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {aiCrossBorderNoticeAccepted
+                      ? 'تم توثيق مراجعة ضوابط حماية البيانات الشخصية الأردنية.'
+                      : 'فعّل خيار الإقرار أعلاه واحفظ الإعدادات لتوثيق الامتثال.'}
+                  </div>
+                </div>
+                <StatusLabel
+                  tone={aiCrossBorderNoticeAccepted ? 'success' : 'warning'}
+                  text={aiCrossBorderNoticeAccepted ? 'موثّق' : 'بانتظار التأكيد'}
+                />
+              </div>
+
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-slate-900 dark:text-white">النسخة الاحتياطية المشفّرة</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {backupRecent
+                      ? `آخر نسخة خلال 7 أيام (${formatTimestamp(s?.lastBackupAt)})`
+                      : 'يُوصى بأخذ نسخة مشفّرة AES-256 أسبوعياً من تبويب النسخ الاحتياطي.'}
+                  </div>
+                </div>
+                <StatusLabel tone={backupRecent ? 'success' : 'warning'} text={backupRecent ? 'محدّثة' : 'مطلوبة'} />
+              </div>
+
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-slate-900 dark:text-white">وضع الاستضافة (Zero-Blaze)</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    قاعدة البيانات تعمل على خطة Spark المجانية دون تفعيل تخزين مدفوع.
+                  </div>
+                </div>
+                <StatusLabel tone="success" text="آمن ومجاني" />
+              </div>
+            </div>
+          </div>
         </form>
       )}
 
@@ -502,10 +589,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
             <div className="p-10 text-center text-xs text-slate-500">سلة المحذوفات فارغة حالياً.</div>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {trashItems.map((item) => (
+              {trashItems.map((item) => {
+                const overdue = isTrashRetentionOverdue(item.deletedAt);
+                return (
                 <div key={`${item.collectionName}-${item.id}`} className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="text-sm font-semibold text-slate-900 dark:text-white">{item.label}</div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-semibold text-slate-900 dark:text-white">{item.label}</span>
+                      {overdue && <StatusLabel tone="danger" text="تجاوز مدة الاحتفاظ" />}
+                    </div>
                     <div className="text-xs text-slate-500 mt-0.5">
                       النوع: {item.collectionLabel}
                       {item.deletedAt ? ` • تاريخ الحذف: ${formatTimestamp(item.deletedAt)}` : ''}
@@ -530,7 +622,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

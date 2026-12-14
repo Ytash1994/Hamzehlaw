@@ -1,9 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, ChevronRight, ChevronLeft, CheckCircle2 } from 'lucide-react';
+import { Plus, ChevronRight, ChevronLeft, CheckCircle2, Trash2 } from 'lucide-react';
 import type { Hearing, HearingStatus, OfficeDataBundle, UserProfile } from '../types/legal';
 import { HEARING_STATUS_LABELS, todayIso } from '../lib/jordanCatalog';
-import { addTimelineEvent, cleanText, makeSafeId, saveEntity } from '../lib/firestoreService';
-import { EmptyState, inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
+import {
+  addTimelineEvent,
+  cleanText,
+  makeSafeId,
+  saveEntity,
+  softDeleteEntity,
+  syncCaseNextHearingDate,
+} from '../lib/firestoreService';
+import { canSoftDelete } from '../lib/permissions';
+import { ConfirmActionModal, EmptyState, inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
 
 interface HearingsViewProps {
   user: UserProfile;
@@ -34,6 +42,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
   const [minutesSummary, setMinutesSummary] = useState('');
   const [scheduleNextDate, setScheduleNextDate] = useState('');
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Hearing | null>(null);
 
   const activeCases = useMemo(() => data.cases.filter((c) => !c.isDeleted), [data.cases]);
 
@@ -114,8 +123,25 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
         id
       );
 
-      // Auto-create postponed follow-up hearing if user specified next hearing date
-      if (scheduleNextDate && scheduleNextDate > hearingDate && status !== 'scheduled') {
+      // Auto-create postponed follow-up hearing ONLY if date changed and no scheduled hearing already exists on that date
+      const previousNextDate = editingHearing?.nextHearingDate ?? '';
+      const alreadyHasNextHearing =
+        Boolean(scheduleNextDate) &&
+        data.hearings.some(
+          (h) =>
+            !h.isDeleted &&
+            h.caseId === legalCase.id &&
+            h.hearingDate === scheduleNextDate &&
+            h.status === 'scheduled'
+        );
+
+      if (
+        scheduleNextDate &&
+        scheduleNextDate > hearingDate &&
+        status !== 'scheduled' &&
+        scheduleNextDate !== previousNextDate &&
+        !alreadyHasNextHearing
+      ) {
         const nextId = makeSafeId('hrg');
         await saveEntity(
           user,
@@ -140,9 +166,29 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
           true,
           `ترحيل تلقائي لجلسة قادمة بتاريخ ${scheduleNextDate} للقضية ${legalCase.caseNumber}`
         );
+        await syncCaseNextHearingDate(legalCase.id, scheduleNextDate);
+      } else if (status === 'scheduled' && hearingDate >= todayIso()) {
+        await syncCaseNextHearingDate(legalCase.id, hearingDate);
       }
 
       setModalOpen(false);
+      await onRefresh();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteHearing = async () => {
+    if (!deleteTarget) return;
+    setSaving(true);
+    try {
+      await softDeleteEntity(
+        user,
+        'hearings',
+        deleteTarget.id,
+        `جلسة ${deleteTarget.hearingDate} (${deleteTarget.caseNumberSnapshot || ''})`
+      );
+      setDeleteTarget(null);
       await onRefresh();
     } finally {
       setSaving(false);
@@ -248,13 +294,24 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
                         />
                       </td>
                       <td className="py-3 px-4">
-                        <button
-                          onClick={() => openEdit(h)}
-                          className="inline-flex items-center gap-1 text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline cursor-pointer whitespace-nowrap"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          المحضر / التحديث
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => openEdit(h)}
+                            className="inline-flex items-center gap-1 text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline cursor-pointer whitespace-nowrap"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            المحضر / التحديث
+                          </button>
+                          {canSoftDelete(user) && (
+                            <button
+                              onClick={() => setDeleteTarget(h)}
+                              className="p-1.5 rounded-md text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                              title="نقل إلى سلة المحذوفات"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -361,6 +418,17 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
           </div>
         </form>
       </Modal>
+
+      <ConfirmActionModal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteHearing}
+        title="نقل الجلسة إلى سلة المحذوفات"
+        description={`هل تريد نقل جلسة تاريخ ${deleteTarget?.hearingDate} (${deleteTarget?.purpose}) إلى سلة المحذوفات؟ يمكن للمالك استعادتها لاحقاً.`}
+        confirmLabel="نقل إلى سلة المحذوفات"
+        danger
+        busy={saving}
+      />
     </div>
   );
 };
