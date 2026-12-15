@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   documentId,
   getDoc,
@@ -570,6 +571,16 @@ export function checkConflictOfInterest(
 // Generic Create / Update / SoftDelete / Restore / HardDelete Helpers
 // ---------------------------------------------------------------------------
 
+const COORDINATED_ONLY_COLLECTIONS = new Set(['cases', 'party_assignment_ledgers']);
+
+function assertNotCoordinatedOnlyCollection(collectionName: string, operation: string): void {
+  if (COORDINATED_ONLY_COLLECTIONS.has(collectionName)) {
+    throw new Error(
+      `SEC-02: Direct ${operation} on "${collectionName}" is forbidden; use the atomic coordinated case-party mutation helpers.`
+    );
+  }
+}
+
 export async function saveEntity(
   actor: UserProfile,
   collectionName: string,
@@ -578,6 +589,7 @@ export async function saveEntity(
   isNew: boolean,
   auditSummaryAr: string
 ): Promise<void> {
+  assertNotCoordinatedOnlyCollection(collectionName, isNew ? 'create' : 'update');
   const path = `${collectionName}/${id}`;
   const sanitized = stripUndefined({
     ...payload,
@@ -604,6 +616,7 @@ export async function softDeleteEntity(
   id: string,
   label: string
 ): Promise<void> {
+  assertNotCoordinatedOnlyCollection(collectionName, 'soft_delete');
   const path = `${collectionName}/${id}`;
   const patch: Record<string, unknown> = {
     isDeleted: true,
@@ -627,6 +640,7 @@ export async function restoreEntity(
   id: string,
   label: string
 ): Promise<void> {
+  assertNotCoordinatedOnlyCollection(collectionName, 'restore');
   const path = `${collectionName}/${id}`;
   const patch: Record<string, unknown> = {
     isDeleted: false,
@@ -723,6 +737,27 @@ export function buildFirestoreCoordinatedPartyStore(
         .map((c) => c.id);
     },
 
+    ...(actor.role === 'owner'
+      ? {
+          async findActiveOwnerOnlyCaseIdsForParty({
+            party,
+            excludedCaseId,
+          }: {
+            party: PartyRef;
+            excludedCaseId: string;
+          }): Promise<string[]> {
+            const ownerOnlyCases = await fetchCollectionFromDb<LegalCase>(
+              firestoreInstance,
+              'cases',
+              [where('confidentialityLevel', '==', 'owner_only')]
+            );
+            return ownerOnlyCases
+              .filter((c) => !c.isDeleted && c.id !== excludedCaseId && caseReferencesParty(c, party))
+              .map((c) => c.id);
+          },
+        }
+      : {}),
+
     async runCoordinatedTransaction<T>(
       updateFn: (tx: CoordinatedTransactionContext) => Promise<T>
     ): Promise<T> {
@@ -762,6 +797,7 @@ export function buildFirestoreCoordinatedPartyStore(
                 partyId: party.id,
                 version: 0,
                 activeCaseLawyers: {},
+                ownerOnlyVerified: false,
               };
             }
             const data = snap.data();
@@ -780,6 +816,8 @@ export function buildFirestoreCoordinatedPartyStore(
               partyId: party.id,
               version: typeof data?.version === 'number' ? data.version : 0,
               activeCaseLawyers,
+              lastCaseId: typeof data?.lastCaseId === 'string' ? data.lastCaseId : undefined,
+              ownerOnlyVerified: Boolean(data?.ownerOnlyVerified),
             };
           },
 
@@ -815,11 +853,22 @@ export function buildFirestoreCoordinatedPartyStore(
               makePartyLedgerId(party)
             );
             if (nextLedger.exists) {
+              if (!/^[a-zA-Z0-9_-]+$/.test(nextLedger.lastCaseId)) {
+                throw new Error('SEC-02: Invalid caseId format for ledger field update.');
+              }
+              const hasEntry = Object.prototype.hasOwnProperty.call(
+                nextLedger.activeCaseLawyers,
+                nextLedger.lastCaseId
+              );
               tx.update(ledgerRef, {
                 partyCollection: nextLedger.partyCollection,
                 partyId: nextLedger.partyId,
                 version: increment(1),
-                activeCaseLawyers: nextLedger.activeCaseLawyers,
+                [`activeCaseLawyers.${nextLedger.lastCaseId}`]: hasEntry
+                  ? nextLedger.activeCaseLawyers[nextLedger.lastCaseId]
+                  : deleteField(),
+                lastCaseId: nextLedger.lastCaseId,
+                ownerOnlyVerified: nextLedger.ownerOnlyVerified,
                 updatedBy: nextLedger.updatedBy,
                 updatedAt: serverTimestamp(),
               });
@@ -829,6 +878,8 @@ export function buildFirestoreCoordinatedPartyStore(
                 partyId: nextLedger.partyId,
                 version: 1,
                 activeCaseLawyers: nextLedger.activeCaseLawyers,
+                lastCaseId: nextLedger.lastCaseId,
+                ownerOnlyVerified: nextLedger.ownerOnlyVerified,
                 updatedBy: nextLedger.updatedBy,
                 updatedAt: serverTimestamp(),
               });
@@ -866,6 +917,7 @@ export async function saveCaseWithPartySync(params: {
     {
       caseId,
       actorUid: actor.uid,
+      actorIsOwner: actor.role === 'owner',
       previousCaseHint,
       nextCase: nextCaseSnapshot,
       caseWrite: {
@@ -907,6 +959,7 @@ export async function softDeleteCaseWithPartySync(params: {
     {
       caseId: targetCase.id,
       actorUid: actor.uid,
+      actorIsOwner: actor.role === 'owner',
       previousCaseHint: targetCase,
       nextCase: { ...targetCase, isDeleted: true },
       caseWrite: {
@@ -947,6 +1000,7 @@ export async function restoreCaseWithPartySync(params: {
     {
       caseId: targetCase.id,
       actorUid: actor.uid,
+      actorIsOwner: actor.role === 'owner',
       previousCaseHint: { ...targetCase, isDeleted: true },
       nextCase: { ...targetCase, isDeleted: false },
       caseWrite: {
@@ -980,6 +1034,7 @@ export async function purgeCaseWithPartySync(params: {
     {
       caseId: targetCase.id,
       actorUid: actor.uid,
+      actorIsOwner: actor.role === 'owner',
       previousCaseHint: targetCase,
       nextCase: null,
       caseWrite: {
@@ -1019,6 +1074,7 @@ export async function syncCasePartyAssignments(params: {
     {
       caseId,
       actorUid: actor.uid,
+      actorIsOwner: actor.role === 'owner',
       previousCaseHint: previousCase,
       nextCase,
       canSyncParties: canSync,
@@ -1035,6 +1091,7 @@ export async function purgeEntityPermanently(
   label: string,
   attachmentsJson?: string
 ): Promise<void> {
+  assertNotCoordinatedOnlyCollection(collectionName, 'permanent_purge');
   const path = `${collectionName}/${id}`;
   try {
     await deleteDoc(doc(db, collectionName, id));
@@ -1289,16 +1346,21 @@ function reviveSerializedTimestamps(record: Record<string, unknown>, actorUid: s
   return copy;
 }
 
+const PARTY_COLLECTIONS_FOR_BACKUP = new Set(['clients', 'opponents', 'power_of_attorneys']);
+
 export async function restoreBackupPayload(actor: UserProfile, payload: BackupPayload): Promise<number> {
   let restoredCount = 0;
   const entries = Object.entries(payload.collections) as unknown as Array<
     [string, Array<Record<string, unknown>>]
   >;
 
+  // Phase 1: Restore all non-case collections first (clients, opponents, POAs, etc.).
+  // For party collections, omit/empty `assignedLawyerIds` so Firestore Rules `create`/`update`
+  // invariants stay intact; coordinated case restore in Phase 2 authoritatively derives
+  // both `party_assignment_ledgers` and `assignedLawyerIds` via atomic transactions.
   for (const [colName, docs] of entries) {
-    if (!RESTORABLE_COLLECTIONS.has(colName)) continue;
+    if (!RESTORABLE_COLLECTIONS.has(colName) || colName === 'cases') continue;
     if (!Array.isArray(docs) || docs.length === 0) continue;
-    // Commit in safe batches of 200
     for (let i = 0; i < docs.length; i += 200) {
       const slice = docs.slice(i, i + 200);
       const batch = writeBatch(db);
@@ -1308,11 +1370,50 @@ export async function restoreBackupPayload(actor: UserProfile, payload: BackupPa
             ? item.id
             : makeSafeId(colName.slice(0, 3));
         const revived = reviveSerializedTimestamps(item, actor.uid);
+        if (PARTY_COLLECTIONS_FOR_BACKUP.has(colName)) {
+          const existingSnap = await getDoc(doc(db, colName, docId));
+          if (existingSnap.exists()) {
+            delete revived.assignedLawyerIds;
+          } else {
+            revived.assignedLawyerIds = [];
+          }
+        }
         batch.set(doc(db, colName, docId), stripUndefined(revived), { merge: true });
         restoredCount += 1;
       }
       await batch.commit();
     }
+  }
+
+  // Phase 2: Restore every case through the atomic coordinated case+ledger+party transaction engine.
+  const caseDocs = Array.isArray(payload.collections.cases)
+    ? (payload.collections.cases as unknown as Array<Record<string, unknown>>)
+    : [];
+  for (const item of caseDocs) {
+    const docId =
+      typeof item.id === 'string' && /^[a-zA-Z0-9_\-]+$/.test(item.id)
+        ? item.id
+        : makeSafeId('cas');
+    const revived = reviveSerializedTimestamps(item, actor.uid);
+    const existingCaseSnap = await getDoc(doc(db, 'cases', docId));
+    const isNew = !existingCaseSnap.exists();
+    const prevHint = isNew ? null : docDataToCaseSnapshot(docId, existingCaseSnap.data());
+    const nextSnap = docDataToCaseSnapshot(docId, revived) ?? { id: docId, isDeleted: false };
+    const syncRes = await saveCaseWithPartySync({
+      actor,
+      caseId: docId,
+      casePayload: revived,
+      isNew,
+      previousCaseHint: prevHint,
+      nextCaseSnapshot: nextSnap,
+      auditSummaryAr: `استعادة قضية من النسخة الاحتياطية: ${String(revived.caseNumber ?? docId)}`,
+    });
+    if (!syncRes.ok) {
+      throw new Error(
+        syncRes.errorMessageAr || `تعذّرت استعادة القضية (${docId}) بشكل متناسق مع سجلات التنسيق.`
+      );
+    }
+    restoredCount += 1;
   }
 
   if (payload.officeSettings && actor.role === 'owner') {

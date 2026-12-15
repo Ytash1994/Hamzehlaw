@@ -61,6 +61,8 @@ export interface PartyAssignmentLedger {
   partyId: string;
   version: number;
   activeCaseLawyers: Record<string, string>;
+  lastCaseId?: string;
+  ownerOnlyVerified?: boolean;
 }
 
 export type CoordinatedCaseWrite =
@@ -79,7 +81,8 @@ export interface PartySyncFailure {
     | 'WRITE_FAILED'
     | 'TRANSACTION_CONFLICT'
     | 'LIMIT_EXCEEDED'
-    | 'UNAUTHORIZED_ACTOR';
+    | 'UNAUTHORIZED_ACTOR'
+    | 'OWNER_ONLY_VERIFICATION_REQUIRED';
   message: string;
 }
 
@@ -159,6 +162,8 @@ export interface CoordinatedTransactionContext {
       partyId: string;
       version: number;
       activeCaseLawyers: Record<string, string>;
+      lastCaseId: string;
+      ownerOnlyVerified: boolean;
       updatedBy: string;
     }
   ): Promise<void>;
@@ -183,6 +188,16 @@ export interface CoordinatedPartyStore {
   }): Promise<string[]>;
 
   /**
+   * Owner-only complete paginated query discovering all active (non-deleted) `owner_only`
+   * case IDs referencing `party` (excluding `excludedCaseId`) so the owner can verify
+   * whether any legacy un-ledgered `owner_only` case exists before sealing `ownerOnlyVerified`.
+   */
+  findActiveOwnerOnlyCaseIdsForParty?(params: {
+    party: PartyRef;
+    excludedCaseId: string;
+  }): Promise<string[]>;
+
+  /**
    * Executes ONE atomic Firestore `runTransaction` covering case reads/writes,
    * coordination ledger reads/writes, and party `assignedLawyerIds` reads/writes.
    */
@@ -194,6 +209,11 @@ export interface CoordinatedPartyStore {
 export interface CoordinatedCaseMutationParams {
   caseId: string;
   actorUid: string;
+  /**
+   * True ONLY when the authenticated caller has role `owner` (the sole role authorized
+   * to read `confidentialityLevel == 'owner_only'` cases). Defaults to false (fail-closed).
+   */
+  actorIsOwner?: boolean;
   /**
    * Authoritative target case state after the mutation (or null for permanent purge).
    */
@@ -524,6 +544,9 @@ export function buildPartySyncErrorMessageAr(failures: PartySyncFailure[]): stri
   const labels = Array.from(
     new Set(failures.map((f) => COLLECTION_LABELS_AR[f.collection]))
   ).join(' / ');
+  if (failures.some((f) => f.reasonCode === 'OWNER_ONLY_VERIFICATION_REQUIRED')) {
+    return `تعذّر إتمام سحب إسناد المحامي عن (${labels}) لأن التحقق من عدم وجود قضايا سرية سابقة يتطلب صلاحية مالك المكتب. لم يتم حفظ التعديل أو سحب الصلاحية — يُرجى تنفيذ العملية عبر حساب المالك.`;
+  }
   if (failures.some((f) => f.reasonCode === 'LIMIT_EXCEEDED')) {
     return `تعذّر مزامنة صلاحيات الوصول على (${labels}) لتجاوز الحد الأقصى للمحامين المعيّنين (${MAX_ASSIGNED_LAWYERS_PER_PARTY}). يُرجى مراجعة المالك.`;
   }
@@ -566,7 +589,9 @@ export async function executeCoordinatedCasePartyMutation(
 ): Promise<PartySyncResult> {
   const caseId = cleanId(params.caseId);
   const actorUid = cleanId(params.actorUid);
+  const actorIsOwner = params.actorIsOwner === true;
   const canSyncParties = params.canSyncParties !== false;
+  const isPurge = params.caseWrite?.kind === 'delete';
   const maxConflictRetries = params.maxConflictRetries ?? DEFAULT_TRANSACTION_CONFLICT_RETRIES;
   const retryBaseDelayMs = params.retryBaseDelayMs ?? 20;
 
@@ -574,14 +599,21 @@ export async function executeCoordinatedCasePartyMutation(
 
   for (let attempt = 0; attempt <= maxConflictRetries; attempt += 1) {
     // -----------------------------------------------------------------------
-    // PHASE 0 (Pre-TX Discovery for Removal Candidates):
+    // PHASE 0 (Pre-TX Discovery for Removal Candidates & Owner Legacy Check):
     // 1. Read each candidate party's ledger epoch `version` BEFORE querying cases.
     // 2. Query active cases via complete pagination (discovers legacy un-ledgered cases).
+    // 3. When `actorIsOwner`, optionally query active `owner_only` cases for affected
+    //    parties so the owner can seal `ownerOnlyVerified: true` ONLY when zero
+    //    un-ledgered legacy `owner_only` cases exist.
     // If ANY lookup fails, FAIL CLOSED immediately without writing anything.
     // -----------------------------------------------------------------------
     const preQueryMap = new Map<
       string,
-      { preVersion: number; otherCaseIdsByLawyer: Map<string, string[]> }
+      {
+        preVersion: number;
+        otherCaseIdsByLawyer: Map<string, string[]>;
+        ownerOnlyCaseIds?: string[];
+      }
     >();
 
     if (canSyncParties) {
@@ -589,17 +621,35 @@ export async function executeCoordinatedCasePartyMutation(
         deferActiveCaseCheck: true,
       });
 
-      for (const diff of preDiffs) {
-        if (diff.removeLawyerIds.length === 0) continue;
-        const pKey = partyKey(diff.party);
+      const prePartyMap = new Map<string, PartyRef>();
+      for (const d of preDiffs) {
+        if (d.removeLawyerIds.length > 0) {
+          prePartyMap.set(partyKey(d.party), d.party);
+        }
+      }
+      if (actorIsOwner && store.findActiveOwnerOnlyCaseIdsForParty) {
+        for (const p of extractCaseParties(knownPreviousCase)) {
+          prePartyMap.set(partyKey(p), p);
+        }
+        for (const p of extractCaseParties(params.nextCase)) {
+          prePartyMap.set(partyKey(p), p);
+        }
+      }
 
+      const preDiffByKey = new Map<string, PartyAssignmentDiff>();
+      for (const d of preDiffs) {
+        preDiffByKey.set(partyKey(d.party), d);
+      }
+
+      for (const [pKey, party] of prePartyMap.entries()) {
+        const diff = preDiffByKey.get(pKey);
         let preVersion: number;
         try {
-          preVersion = await store.getPartyLedgerVersion(diff.party);
+          preVersion = await store.getPartyLedgerVersion(party);
         } catch (err) {
           const failure: PartySyncFailure = {
-            collection: diff.party.collection,
-            id: diff.party.id,
+            collection: party.collection,
+            id: party.id,
             stage: 'verify_cases',
             reasonCode: 'VERIFY_CASES_FAILED',
             message: err instanceof Error ? err.message : 'Failed to read party ledger version',
@@ -614,11 +664,11 @@ export async function executeCoordinatedCasePartyMutation(
         }
 
         const otherCaseIdsByLawyer = new Map<string, string[]>();
-        for (const lawyerId of diff.removeLawyerIds) {
+        for (const lawyerId of diff?.removeLawyerIds ?? []) {
           try {
             const ids = await store.findOtherActiveCaseIdsForLawyer({
               lawyerId,
-              party: diff.party,
+              party,
               excludedCaseId: caseId,
             });
             otherCaseIdsByLawyer.set(
@@ -627,8 +677,8 @@ export async function executeCoordinatedCasePartyMutation(
             );
           } catch (err) {
             const failure: PartySyncFailure = {
-              collection: diff.party.collection,
-              id: diff.party.id,
+              collection: party.collection,
+              id: party.id,
               stage: 'verify_cases',
               reasonCode: 'VERIFY_CASES_FAILED',
               message: err instanceof Error ? err.message : 'Failed to query active cases',
@@ -643,7 +693,35 @@ export async function executeCoordinatedCasePartyMutation(
           }
         }
 
-        preQueryMap.set(pKey, { preVersion, otherCaseIdsByLawyer });
+        let ownerOnlyCaseIds: string[] | undefined;
+        if (actorIsOwner && store.findActiveOwnerOnlyCaseIdsForParty) {
+          try {
+            const ids = await store.findActiveOwnerOnlyCaseIdsForParty({
+              party,
+              excludedCaseId: caseId,
+            });
+            ownerOnlyCaseIds = Array.from(
+              new Set(ids.map((id) => cleanId(id)).filter((id) => id && id !== caseId))
+            );
+          } catch (err) {
+            const failure: PartySyncFailure = {
+              collection: party.collection,
+              id: party.id,
+              stage: 'verify_cases',
+              reasonCode: 'VERIFY_CASES_FAILED',
+              message: err instanceof Error ? err.message : 'Failed to verify legacy owner_only cases',
+            };
+            return {
+              ok: false,
+              updatedCount: 0,
+              skippedCount: 0,
+              failures: [failure],
+              errorMessageAr: buildPartySyncErrorMessageAr([failure]),
+            };
+          }
+        }
+
+        preQueryMap.set(pKey, { preVersion, otherCaseIdsByLawyer, ownerOnlyCaseIds });
       }
     }
 
@@ -667,7 +745,7 @@ export async function executeCoordinatedCasePartyMutation(
         const structureChanged = hasAssignmentStructureChanged(authoritativePrevCase, params.nextCase);
 
         if (!canSyncParties) {
-          if (params.allowCaseOnlyWhenUnchanged && !structureChanged) {
+          if (params.allowCaseOnlyWhenUnchanged && !structureChanged && !isPurge) {
             if (params.caseWrite && tx.writeCase) {
               await tx.writeCase(params.caseWrite);
             }
@@ -685,9 +763,9 @@ export async function executeCoordinatedCasePartyMutation(
         }
 
         // If editing non-assignment case fields (e.g., title/notes/courtName) without
-        // altering lawyer, parties, or isDeleted, commit the case write cleanly with zero
-        // unnecessary ledger/party contention.
-        if (!structureChanged) {
+        // altering lawyer, parties, or isDeleted (and not permanently purging), commit
+        // the case write cleanly with zero unnecessary ledger/party contention.
+        if (!structureChanged && !isPurge) {
           if (params.caseWrite && tx.writeCase) {
             await tx.writeCase(params.caseWrite);
           }
@@ -739,12 +817,14 @@ export async function executeCoordinatedCasePartyMutation(
           ledgerSnaps.set(pKey, {
             ...lSnap,
             activeCaseLawyers: sanitizeLedgerMap(lSnap.activeCaseLawyers),
+            ownerOnlyVerified: Boolean(lSnap.ownerOnlyVerified),
           });
         }
 
-        // Gather all otherCaseIds that need live in-TX `tx.getCase` verification for removal candidates.
-        // Reading them inside the TX adds them to Firestore's MVCC read-set so concurrent deletes/edits
-        // to those cases automatically serialize with this transaction.
+        // Gather Phase-0 discovered legacy otherCaseIds for in-TX `tx.getCase` MVCC verification.
+        // Note: Cases ALREADY inside `ledgerSnap.activeCaseLawyers` are authoritatively enforced
+        // by Firestore Rules `getAfter()`, so non-owners do NOT call `tx.getCase` on them
+        // (preventing permission errors when an `owner_only` case is recorded in the ledger).
         const otherCaseIdsToVerify = new Set<string>();
         for (const party of affectedParties) {
           const pKey = partyKey(party);
@@ -752,22 +832,11 @@ export async function executeCoordinatedCasePartyMutation(
           if (!diff || diff.removeLawyerIds.length === 0) continue;
 
           const preEntry = preQueryMap.get(pKey);
-          const ledgerSnap = ledgerSnaps.get(pKey)!;
-
           for (const lawyerId of diff.removeLawyerIds) {
             const queriedIds = preEntry?.otherCaseIdsByLawyer.get(lawyerId) ?? [];
             for (const oid of queriedIds) {
               if (otherCaseIdsToVerify.size < MAX_IN_TX_ACTIVE_CASE_CHECKS) {
                 otherCaseIdsToVerify.add(oid);
-              }
-            }
-            for (const [ledgerCaseId, ledgerLawyerId] of Object.entries(ledgerSnap.activeCaseLawyers)) {
-              if (
-                ledgerCaseId !== caseId &&
-                ledgerLawyerId === lawyerId &&
-                otherCaseIdsToVerify.size < MAX_IN_TX_ACTIVE_CASE_CHECKS
-              ) {
-                otherCaseIdsToVerify.add(ledgerCaseId);
               }
             }
           }
@@ -792,7 +861,7 @@ export async function executeCoordinatedCasePartyMutation(
           }
         }
 
-        // ---- PHASE B: EPOCH CHECKS & PURE COMPUTATION (zero writes yet) ----
+        // ---- PHASE B: EPOCH CHECKS, LEGACY OWNER_ONLY GUARD & PURE COMPUTATION ----
         const nextActive = Boolean(params.nextCase && !params.nextCase.isDeleted);
         const nextLawyer = nextActive ? cleanId(params.nextCase?.assignedLawyerId) : '';
 
@@ -804,6 +873,8 @@ export async function executeCoordinatedCasePartyMutation(
             partyId: string;
             version: number;
             activeCaseLawyers: Record<string, string>;
+            lastCaseId: string;
+            ownerOnlyVerified: boolean;
             updatedBy: string;
           };
           partyChanged: boolean;
@@ -820,7 +891,7 @@ export async function executeCoordinatedCasePartyMutation(
             removeLawyerIds: [],
           };
 
-          if (!pSnap.exists) {
+          if (!pSnap.exists && !isPurge) {
             throw new SyncStageError(
               'read',
               'NOT_FOUND',
@@ -830,31 +901,38 @@ export async function executeCoordinatedCasePartyMutation(
             );
           }
 
-          // Reconcile ledger map with verified live cases + this case's own mutation
+          // Strict single-case diff on `activeCaseLawyers`: ONLY modify `[caseId]`
+          // to satisfy Firestore Rules anti-forgery `affectedKeys().hasOnly([lastCaseId])`.
           const nextActiveCaseLawyers: Record<string, string> = { ...lSnap.activeCaseLawyers };
-
-          for (const [oid, snap] of verifiedOtherCases.entries()) {
-            const c = snap.exists ? snap.caseSnapshot : null;
-            const liveLawyer = c && !c.isDeleted ? cleanId(c.assignedLawyerId) : '';
-            if (c && !c.isDeleted && liveLawyer && caseReferencesParty(c, party)) {
-              nextActiveCaseLawyers[oid] = liveLawyer;
-            } else if (oid in nextActiveCaseLawyers) {
-              delete nextActiveCaseLawyers[oid];
-            }
-          }
-
           if (nextActive && nextLawyer && caseReferencesParty(params.nextCase, party)) {
             nextActiveCaseLawyers[caseId] = nextLawyer;
           } else {
             delete nextActiveCaseLawyers[caseId];
           }
 
-          // Decide authoritative verified removals for this party
-          const verifiedRemoveLawyerIds: string[] = [];
           const preEntry = preQueryMap.get(pKey);
 
+          // Compute `ownerOnlyVerified` for the next ledger state:
+          // - Non-owners NEVER flip `ownerOnlyVerified` to `true` (enforced by firestore.rules).
+          // - Owner may seal `ownerOnlyVerified: true` ONLY when Phase 0 verified zero
+          //   un-ledgered active `owner_only` cases exist for this party AND epoch didn't move.
+          let nextOwnerOnlyVerified = lSnap.exists ? Boolean(lSnap.ownerOnlyVerified) : false;
+          if (actorIsOwner && !nextOwnerOnlyVerified && preEntry?.ownerOnlyCaseIds !== undefined) {
+            if (lSnap.version === preEntry.preVersion) {
+              const hasUnledgeredOwnerOnly = preEntry.ownerOnlyCaseIds.some(
+                (oid) => !(oid in nextActiveCaseLawyers)
+              );
+              if (!hasUnledgeredOwnerOnly) {
+                nextOwnerOnlyVerified = true;
+              }
+            }
+          }
+
+          // Decide authoritative verified removals for this party
+          const verifiedRemoveLawyerIds: string[] = [];
+
           for (const lawyerId of diff.removeLawyerIds) {
-            // 1. Check whether ANY other active case in the reconciled in-TX ledger keeps this lawyer
+            // 1. Check whether ANY other active case in the ledger keeps this lawyer
             const keptByLedger = Object.entries(nextActiveCaseLawyers).some(
               ([cid, lid]) => cid !== caseId && lid === lawyerId
             );
@@ -862,10 +940,9 @@ export async function executeCoordinatedCasePartyMutation(
               continue;
             }
 
-            // 2. Check whether Phase 0 discovered more active cases than we could tx.get
+            // 2. Ensure Phase 0 ran for this removal candidate
             const preQueriedForLawyer = preEntry?.otherCaseIdsByLawyer.get(lawyerId);
             if (preQueriedForLawyer === undefined) {
-              // Live case in Firestore differed from our initial hint -> retry with Phase 0 covering it
               throw new SyncStageError(
                 'transaction',
                 'TRANSACTION_CONFLICT',
@@ -875,18 +952,24 @@ export async function executeCoordinatedCasePartyMutation(
               );
             }
 
-            const unverifiedPreQueriedExists = preQueriedForLawyer.some(
-              (oid) => !verifiedOtherCases.has(oid)
-            );
-            if (unverifiedPreQueriedExists) {
-              // Over MAX_IN_TX_ACTIVE_CASE_CHECKS active cases exist -> lawyer clearly stays active
+            // 3. Check whether ANY Phase-0 discovered legacy case verified via `tx.getCase` is still active
+            const keptByVerifiedLiveLegacy = preQueriedForLawyer.some((oid) => {
+              const snap = verifiedOtherCases.get(oid);
+              if (!snap) return true; // Over MAX_IN_TX_ACTIVE_CASE_CHECKS -> conservatively keep
+              const c = snap.exists ? snap.caseSnapshot : null;
+              return Boolean(
+                c &&
+                  !c.isDeleted &&
+                  cleanId(c.assignedLawyerId) === lawyerId &&
+                  caseReferencesParty(c, party)
+              );
+            });
+            if (keptByVerifiedLiveLegacy) {
               continue;
             }
 
-            // 3. CRITICAL ATOMIC EPOCH GUARD:
+            // 4. CRITICAL ATOMIC EPOCH GUARD:
             // Confirm NO concurrent case mutation committed on this party since Phase 0 started.
-            // If `lSnap.version !== preEntry.preVersion`, a concurrent add/edit/restore/delete
-            // happened after our Phase 0 query -> ABORT TX & RETRY from Phase 0!
             if (lSnap.version !== preEntry!.preVersion) {
               throw new SyncStageError(
                 'transaction',
@@ -897,7 +980,21 @@ export async function executeCoordinatedCasePartyMutation(
               );
             }
 
-            // Safe to revoke! Both in-TX verified cases AND monotonic epoch prove no other active case exists.
+            // 5. FAIL-CLOSED LEGACY `owner_only` GUARD:
+            // Non-owner roles cannot read `owner_only` cases; absence from their query NEVER proves
+            // absence of an un-ledgered legacy `owner_only` case. Refuse revocation unless `owner`
+            // is performing it OR `ownerOnlyVerified === true` on the party's ledger.
+            const lawyerCurrentlyAssigned = pSnap.assignedLawyerIds.includes(lawyerId);
+            if (lawyerCurrentlyAssigned && !actorIsOwner && !nextOwnerOnlyVerified) {
+              throw new SyncStageError(
+                'authorization',
+                'OWNER_ONLY_VERIFICATION_REQUIRED',
+                'Cannot safely revoke lawyer access on a party without owner verification of legacy owner_only cases',
+                false,
+                party
+              );
+            }
+
             verifiedRemoveLawyerIds.push(lawyerId);
           }
 
@@ -911,14 +1008,20 @@ export async function executeCoordinatedCasePartyMutation(
             );
           }
 
-          const computed = computeNextAssignedLawyerIds(
-            pSnap.assignedLawyerIds,
-            diff.addLawyerIds,
-            verifiedRemoveLawyerIds
-          );
+          let partyChanged = false;
+          let nextAssignedLawyerIds = pSnap.assignedLawyerIds;
 
-          if (!computed.ok) {
-            throw new SyncStageError('validate', computed.reasonCode, computed.message, false, party);
+          if (pSnap.exists) {
+            const computed = computeNextAssignedLawyerIds(
+              pSnap.assignedLawyerIds,
+              diff.addLawyerIds,
+              verifiedRemoveLawyerIds
+            );
+            if (!computed.ok) {
+              throw new SyncStageError('validate', computed.reasonCode, computed.message, false, party);
+            }
+            partyChanged = computed.changed;
+            nextAssignedLawyerIds = computed.nextIds;
           }
 
           stagedWrites.push({
@@ -929,10 +1032,12 @@ export async function executeCoordinatedCasePartyMutation(
               partyId: party.id,
               version: lSnap.version + 1,
               activeCaseLawyers: nextActiveCaseLawyers,
+              lastCaseId: caseId,
+              ownerOnlyVerified: nextOwnerOnlyVerified,
               updatedBy: actorUid,
             },
-            partyChanged: computed.changed,
-            nextAssignedLawyerIds: computed.nextIds,
+            partyChanged,
+            nextAssignedLawyerIds,
           });
         }
 

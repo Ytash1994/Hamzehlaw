@@ -609,7 +609,7 @@ describe('SEC-02: Concurrency, Race Conditions & Transactional Recovery', () => 
  * commits between Phase 0 discovery and Phase 1 transaction commit!
  */
 class CoordinatedMvccStore implements CoordinatedPartyStore {
-  cases = new Map<string, { version: number; data: CasePartySnapshot }>();
+  cases = new Map<string, { version: number; data: CasePartySnapshot; confidentialityLevel?: 'normal' | 'restricted' | 'owner_only' }>();
   parties = new Map<string, { version: number; assignedLawyerIds: string[] }>();
   ledgers = new Map<string, { version: number; data: PartyAssignmentLedger }>();
   failVerifyCases = false;
@@ -617,16 +617,27 @@ class CoordinatedMvccStore implements CoordinatedPartyStore {
   conflictAbortCount = 0;
   epochRetryHook?: (callIndex: number) => Promise<void>;
   findCalls = 0;
+  /** When set to true, simulates non-owner view: hides owner_only cases from queries & throws PERMISSION_DENIED on tx.getCase for owner_only */
+  simulateNonOwnerVisibility = false;
 
-  seedCase(c: CasePartySnapshot) {
-    this.cases.set(c.id, { version: 1, data: { ...c, opponentIds: [...(c.opponentIds ?? [])] } });
+  seedCase(c: CasePartySnapshot, confidentialityLevel: 'normal' | 'restricted' | 'owner_only' = 'normal') {
+    this.cases.set(c.id, {
+      version: 1,
+      data: { ...c, opponentIds: [...(c.opponentIds ?? [])] },
+      confidentialityLevel,
+    });
   }
 
   seedParty(collection: PartyCollection, id: string, assignedLawyerIds: string[]) {
     this.parties.set(`${collection}:${id}`, { version: 1, assignedLawyerIds: [...assignedLawyerIds] });
   }
 
-  seedLedger(party: PartyRef, version: number, activeCaseLawyers: Record<string, string>) {
+  seedLedger(
+    party: PartyRef,
+    version: number,
+    activeCaseLawyers: Record<string, string>,
+    options: { lastCaseId?: string; ownerOnlyVerified?: boolean } = {}
+  ) {
     const ledgerId = makePartyLedgerId(party);
     this.ledgers.set(ledgerId, {
       version,
@@ -636,6 +647,8 @@ class CoordinatedMvccStore implements CoordinatedPartyStore {
         partyId: party.id,
         version,
         activeCaseLawyers: { ...activeCaseLawyers },
+        lastCaseId: options.lastCaseId,
+        ownerOnlyVerified: Boolean(options.ownerOnlyVerified),
       },
     });
   }
@@ -675,6 +688,7 @@ class CoordinatedMvccStore implements CoordinatedPartyStore {
     const callIdx = this.findCalls;
     const matched: string[] = [];
     for (const entry of this.cases.values()) {
+      if (this.simulateNonOwnerVisibility && entry.confidentialityLevel === 'owner_only') continue;
       const c = entry.data;
       if (c.isDeleted || c.id === excludedCaseId) continue;
       if (c.assignedLawyerId !== lawyerId) continue;
@@ -685,6 +699,25 @@ class CoordinatedMvccStore implements CoordinatedPartyStore {
     // Inject deterministic concurrent mutation RIGHT AFTER Phase 0 query returns
     if (this.epochRetryHook) {
       await this.epochRetryHook(callIdx);
+    }
+    return matched;
+  }
+
+  async findActiveOwnerOnlyCaseIdsForParty({
+    party,
+    excludedCaseId,
+  }: {
+    party: PartyRef;
+    excludedCaseId: string;
+  }): Promise<string[]> {
+    const matched: string[] = [];
+    for (const entry of this.cases.values()) {
+      if (entry.confidentialityLevel !== 'owner_only') continue;
+      const c = entry.data;
+      if (c.isDeleted || c.id === excludedCaseId) continue;
+      if (party.collection === 'clients' && c.clientId === party.id) matched.push(c.id);
+      if (party.collection === 'opponents' && (c.opponentIds ?? []).includes(party.id)) matched.push(c.id);
+      if (party.collection === 'power_of_attorneys' && c.poaId === party.id) matched.push(c.id);
     }
     return matched;
   }
@@ -706,6 +739,8 @@ class CoordinatedMvccStore implements CoordinatedPartyStore {
         partyId: string;
         version: number;
         activeCaseLawyers: Record<string, string>;
+        lastCaseId: string;
+        ownerOnlyVerified: boolean;
         updatedBy: string;
       }
     >();
@@ -713,6 +748,11 @@ class CoordinatedMvccStore implements CoordinatedPartyStore {
     const result = await updateFn({
       getCase: async (caseId: string) => {
         const entry = this.cases.get(caseId);
+        if (entry && this.simulateNonOwnerVisibility && entry.confidentialityLevel === 'owner_only') {
+          const permErr = new Error(`PERMISSION_DENIED reading owner_only case ${caseId}`) as Error & { code: string };
+          permErr.code = 'permission-denied';
+          throw permErr;
+        }
         readCaseVersions.set(caseId, entry?.version ?? 0);
         if (!entry) return { exists: false, caseSnapshot: null };
         return {
@@ -738,11 +778,13 @@ class CoordinatedMvccStore implements CoordinatedPartyStore {
             partyId: party.id,
             version: 0,
             activeCaseLawyers: {},
+            ownerOnlyVerified: false,
           };
         }
         return {
           ...entry.data,
           activeCaseLawyers: { ...entry.data.activeCaseLawyers },
+          ownerOnlyVerified: Boolean(entry.data.ownerOnlyVerified),
         };
       },
       writeCase: async (mutation: CoordinatedCaseWrite) => {
@@ -807,7 +849,11 @@ class CoordinatedMvccStore implements CoordinatedPartyStore {
           ...(w.payload as Partial<CasePartySnapshot>),
           id: w.caseId,
         };
-        this.cases.set(w.caseId, { version: (prev?.version ?? 0) + 1, data: mergedData });
+        this.cases.set(w.caseId, {
+          version: (prev?.version ?? 0) + 1,
+          data: mergedData,
+          confidentialityLevel: prev?.confidentialityLevel ?? 'normal',
+        });
       }
     }
 
@@ -824,6 +870,7 @@ class CoordinatedMvccStore implements CoordinatedPartyStore {
       // Enforce firestore.rules monotonic epoch invariant in the mock store too!
       const expectedVersion = (prev?.data.version ?? 0) + 1;
       assert.equal(nextLedger.version, expectedVersion, 'Ledger version must increment by exactly +1');
+      assert.ok(nextLedger.lastCaseId.length > 0, 'Ledger lastCaseId must be non-empty');
       this.ledgers.set(lId, {
         version: nextLedger.version,
         data: {
@@ -832,6 +879,8 @@ class CoordinatedMvccStore implements CoordinatedPartyStore {
           partyId: nextLedger.partyId,
           version: nextLedger.version,
           activeCaseLawyers: { ...nextLedger.activeCaseLawyers },
+          lastCaseId: nextLedger.lastCaseId,
+          ownerOnlyVerified: nextLedger.ownerOnlyVerified,
         },
       });
     }
@@ -866,6 +915,7 @@ describe('SEC-02: Atomic Coordinated Engine (Zero TOCTOU Race Window)', () => {
           {
             caseId: case2.id,
             actorUid: 'owner_uid',
+            actorIsOwner: true,
             previousCaseHint: null,
             nextCase: case2,
             caseWrite: { kind: 'create', caseId: case2.id, payload: { ...case2 } },
@@ -882,6 +932,7 @@ describe('SEC-02: Atomic Coordinated Engine (Zero TOCTOU Race Window)', () => {
       {
         caseId: 'case_1',
         actorUid: 'owner_uid',
+        actorIsOwner: true,
         previousCaseHint: case1,
         nextCase: nextCase1,
         caseWrite: { kind: 'update', caseId: 'case_1', payload: { assignedLawyerId: 'assoc_2' } },
@@ -913,6 +964,7 @@ describe('SEC-02: Atomic Coordinated Engine (Zero TOCTOU Race Window)', () => {
     store.seedCase(case1);
     store.seedCase(case2);
     store.seedParty('clients', 'client_1', ['assoc_1', 'assoc_other']);
+    store.seedLedger({ collection: 'clients', id: 'client_1' }, 1, { case_1: 'assoc_1', case_2: 'assoc_other' }, { lastCaseId: 'case_2', ownerOnlyVerified: true });
 
     // Right after case_1's Phase 0 query sees NO other case for assoc_1,
     // case_2 is edited to reassign assoc_1 onto client_1!
@@ -923,6 +975,7 @@ describe('SEC-02: Atomic Coordinated Engine (Zero TOCTOU Race Window)', () => {
           {
             caseId: 'case_2',
             actorUid: 'senior_uid',
+            actorIsOwner: false,
             previousCaseHint: case2,
             nextCase: editedCase2,
             caseWrite: { kind: 'update', caseId: 'case_2', payload: { assignedLawyerId: 'assoc_1' } },
@@ -938,6 +991,7 @@ describe('SEC-02: Atomic Coordinated Engine (Zero TOCTOU Race Window)', () => {
       {
         caseId: 'case_1',
         actorUid: 'owner_uid',
+        actorIsOwner: true,
         previousCaseHint: case1,
         nextCase: { ...case1, assignedLawyerId: 'assoc_2' },
         caseWrite: { kind: 'update', caseId: 'case_1', payload: { assignedLawyerId: 'assoc_2' } },
@@ -964,6 +1018,7 @@ describe('SEC-02: Atomic Coordinated Engine (Zero TOCTOU Race Window)', () => {
         {
           caseId: 'case_1',
           actorUid: 'owner_uid',
+          actorIsOwner: true,
           previousCaseHint: c1,
           nextCase: { ...c1, assignedLawyerId: 'assoc_2' },
           caseWrite: { kind: 'update', caseId: 'case_1', payload: { assignedLawyerId: 'assoc_2' } },
@@ -975,6 +1030,7 @@ describe('SEC-02: Atomic Coordinated Engine (Zero TOCTOU Race Window)', () => {
         {
           caseId: 'case_2',
           actorUid: 'owner_uid',
+          actorIsOwner: true,
           previousCaseHint: c2,
           nextCase: { ...c2, isDeleted: true },
           caseWrite: { kind: 'update', caseId: 'case_2', payload: { isDeleted: true } },
@@ -1000,6 +1056,7 @@ describe('SEC-02: Atomic Coordinated Engine (Zero TOCTOU Race Window)', () => {
         {
           caseId: 'case_1',
           actorUid: 'owner_uid',
+          actorIsOwner: true,
           previousCaseHint: c1,
           nextCase: { ...c1, assignedLawyerId: 'assoc_2' },
           caseWrite: { kind: 'update', caseId: 'case_1', payload: { assignedLawyerId: 'assoc_2' } },
@@ -1011,6 +1068,7 @@ describe('SEC-02: Atomic Coordinated Engine (Zero TOCTOU Race Window)', () => {
         {
           caseId: 'case_2',
           actorUid: 'owner_uid',
+          actorIsOwner: true,
           previousCaseHint: c2,
           nextCase: { ...c2, status: 'closed' },
           caseWrite: { kind: 'update', caseId: 'case_2', payload: { status: 'closed' } },
@@ -1038,6 +1096,7 @@ describe('SEC-02: Atomic Coordinated Engine (Zero TOCTOU Race Window)', () => {
         {
           caseId: 'case_a',
           actorUid: 'owner_uid',
+          actorIsOwner: true,
           previousCaseHint: null,
           nextCase: caseA,
           caseWrite: { kind: 'create', caseId: 'case_a', payload: { ...caseA } },
@@ -1049,6 +1108,7 @@ describe('SEC-02: Atomic Coordinated Engine (Zero TOCTOU Race Window)', () => {
         {
           caseId: 'case_b',
           actorUid: 'owner_uid',
+          actorIsOwner: true,
           previousCaseHint: null,
           nextCase: caseB,
           caseWrite: { kind: 'create', caseId: 'case_b', payload: { ...caseB } },
@@ -1068,6 +1128,7 @@ describe('SEC-02: Atomic Coordinated Engine (Zero TOCTOU Race Window)', () => {
       {
         caseId: 'case_a',
         actorUid: 'owner_uid',
+        actorIsOwner: true,
         previousCaseHint: caseA,
         nextCase: caseA,
         caseWrite: { kind: 'update', caseId: 'case_a', payload: { ...caseA } },
@@ -1091,6 +1152,7 @@ describe('SEC-02: Atomic Coordinated Engine (Zero TOCTOU Race Window)', () => {
       {
         caseId: 'case_overflow',
         actorUid: 'owner_uid',
+        actorIsOwner: true,
         previousCaseHint: null,
         nextCase: overflowCase,
         caseWrite: { kind: 'create', caseId: 'case_overflow', payload: { ...overflowCase } },
@@ -1108,6 +1170,7 @@ describe('SEC-02: Atomic Coordinated Engine (Zero TOCTOU Race Window)', () => {
       {
         caseId: 'case_a',
         actorUid: 'owner_uid',
+        actorIsOwner: true,
         previousCaseHint: caseA,
         nextCase: { ...caseA, assignedLawyerId: 'lawyer_Z' },
         caseWrite: { kind: 'update', caseId: 'case_a', payload: { assignedLawyerId: 'lawyer_Z' } },
@@ -1119,6 +1182,136 @@ describe('SEC-02: Atomic Coordinated Engine (Zero TOCTOU Race Window)', () => {
     assert.equal(store.readCase('case_a')?.assignedLawyerId, 'lawyer_A', 'Case must NOT be mutated when verification fails');
     assert.equal(store.readParty('clients', 'c_shared')?.includes('lawyer_A'), true, 'lawyer_A must NOT be revoked');
   });
+
+  it('FAIL-CLOSED legacy owner_only guard: blocks non-owner revocation when ownerOnlyVerified is false, preserves lawyer when owner sees legacy owner_only, and unlocks non-owner once owner seals ledger', async () => {
+    const store = new CoordinatedMvccStore();
+    const normalCase: CasePartySnapshot = {
+      id: 'case_norm_1',
+      clientId: 'client_secret',
+      assignedLawyerId: 'assoc_1',
+      isDeleted: false,
+    };
+    const legacyOwnerOnlyCase: CasePartySnapshot = {
+      id: 'case_legacy_secret',
+      clientId: 'client_secret',
+      assignedLawyerId: 'assoc_1',
+      isDeleted: false,
+    };
+    store.seedCase(normalCase, 'normal');
+    store.seedCase(legacyOwnerOnlyCase, 'owner_only');
+    store.seedParty('clients', 'client_secret', ['assoc_1']);
+
+    // 1. Non-owner (senior_lawyer) cannot see legacyOwnerOnlyCase -> MUST FAIL CLOSED with OWNER_ONLY_VERIFICATION_REQUIRED!
+    store.simulateNonOwnerVisibility = true;
+    const nonOwnerAttempt = await executeCoordinatedCasePartyMutation(
+      {
+        caseId: 'case_norm_1',
+        actorUid: 'senior_uid',
+        actorIsOwner: false,
+        previousCaseHint: normalCase,
+        nextCase: { ...normalCase, assignedLawyerId: 'assoc_2' },
+        caseWrite: { kind: 'update', caseId: 'case_norm_1', payload: { assignedLawyerId: 'assoc_2' } },
+      },
+      store
+    );
+    assert.equal(nonOwnerAttempt.ok, false);
+    assert.equal(nonOwnerAttempt.failures[0]?.reasonCode, 'OWNER_ONLY_VERIFICATION_REQUIRED');
+    assert.equal(store.readCase('case_norm_1')?.assignedLawyerId, 'assoc_1', 'Case must stay unchanged');
+    assert.deepEqual(store.readParty('clients', 'client_secret'), ['assoc_1'], 'assoc_1 must NOT be revoked');
+    assert.ok(nonOwnerAttempt.errorMessageAr && !nonOwnerAttempt.errorMessageAr.includes('case_legacy_secret'), 'Message must NOT leak confidential case details');
+
+    // 2. Owner executes the same reassignment -> sees legacyOwnerOnlyCase, keeps assoc_1 assigned, AND keeps ownerOnlyVerified=false because legacyOwnerOnlyCase is un-ledgered!
+    store.simulateNonOwnerVisibility = false;
+    const ownerReassign = await executeCoordinatedCasePartyMutation(
+      {
+        caseId: 'case_norm_1',
+        actorUid: 'owner_uid',
+        actorIsOwner: true,
+        previousCaseHint: normalCase,
+        nextCase: { ...normalCase, assignedLawyerId: 'assoc_2' },
+        caseWrite: { kind: 'update', caseId: 'case_norm_1', payload: { assignedLawyerId: 'assoc_2' } },
+      },
+      store
+    );
+    assert.equal(ownerReassign.ok, true);
+    assert.deepEqual(new Set(store.readParty('clients', 'client_secret')), new Set(['assoc_1', 'assoc_2']));
+    assert.equal(store.readLedger({ collection: 'clients', id: 'client_secret' })?.ownerOnlyVerified, false);
+
+    // 3. Owner soft-deletes legacyOwnerOnlyCase -> zero un-ledgered owner_only cases remain -> ownerOnlyVerified becomes true AND assoc_1 is cleanly revoked!
+    const ownerDeleteSecret = await executeCoordinatedCasePartyMutation(
+      {
+        caseId: 'case_legacy_secret',
+        actorUid: 'owner_uid',
+        actorIsOwner: true,
+        previousCaseHint: legacyOwnerOnlyCase,
+        nextCase: { ...legacyOwnerOnlyCase, isDeleted: true },
+        caseWrite: { kind: 'update', caseId: 'case_legacy_secret', payload: { isDeleted: true } },
+      },
+      store
+    );
+    assert.equal(ownerDeleteSecret.ok, true);
+    assert.deepEqual(store.readParty('clients', 'client_secret'), ['assoc_2']);
+    assert.equal(store.readLedger({ collection: 'clients', id: 'client_secret' })?.ownerOnlyVerified, true);
+
+    // 4. Now that ownerOnlyVerified is true, non-owner CAN safely revoke assoc_2 on case_norm_1!
+    store.simulateNonOwnerVisibility = true;
+    const nonOwnerAfterSeal = await executeCoordinatedCasePartyMutation(
+      {
+        caseId: 'case_norm_1',
+        actorUid: 'senior_uid',
+        actorIsOwner: false,
+        previousCaseHint: { ...normalCase, assignedLawyerId: 'assoc_2' },
+        nextCase: { ...normalCase, assignedLawyerId: 'assoc_3' },
+        caseWrite: { kind: 'update', caseId: 'case_norm_1', payload: { assignedLawyerId: 'assoc_3' } },
+      },
+      store
+    );
+    assert.equal(nonOwnerAfterSeal.ok, true);
+    assert.deepEqual(store.readParty('clients', 'client_secret'), ['assoc_3']);
+
+    // 5. If owner later creates a NEW owner_only case assigned to assoc_3 (recorded in ledger!),
+    //    non-owner reassigning case_norm_1 from assoc_3 -> assoc_4 MUST STILL keep assoc_3
+    //    WITHOUT calling tx.getCase on the owner_only case (zero permission error)!
+    store.simulateNonOwnerVisibility = false;
+    const newSecretCase: CasePartySnapshot = {
+      id: 'case_new_secret',
+      clientId: 'client_secret',
+      assignedLawyerId: 'assoc_3',
+      isDeleted: false,
+    };
+    store.seedCase(newSecretCase, 'owner_only');
+    store.cases.delete('case_new_secret'); // let coordinated create write it
+    const createNewSecret = await executeCoordinatedCasePartyMutation(
+      {
+        caseId: 'case_new_secret',
+        actorUid: 'owner_uid',
+        actorIsOwner: true,
+        previousCaseHint: null,
+        nextCase: newSecretCase,
+        caseWrite: { kind: 'create', caseId: 'case_new_secret', payload: { ...newSecretCase } },
+      },
+      store
+    );
+    assert.equal(createNewSecret.ok, true);
+    // Tag stored case confidentiality as owner_only
+    store.cases.get('case_new_secret')!.confidentialityLevel = 'owner_only';
+
+    store.simulateNonOwnerVisibility = true;
+    const nonOwnerPreserveSecret = await executeCoordinatedCasePartyMutation(
+      {
+        caseId: 'case_norm_1',
+        actorUid: 'senior_uid',
+        actorIsOwner: false,
+        previousCaseHint: { ...normalCase, assignedLawyerId: 'assoc_3' },
+        nextCase: { ...normalCase, assignedLawyerId: 'assoc_4' },
+        caseWrite: { kind: 'update', caseId: 'case_norm_1', payload: { assignedLawyerId: 'assoc_4' } },
+      },
+      store
+    );
+    assert.equal(nonOwnerPreserveSecret.ok, true);
+    assert.deepEqual(new Set(store.readParty('clients', 'client_secret')), new Set(['assoc_3', 'assoc_4']));
+  });
 });
+
 
 
