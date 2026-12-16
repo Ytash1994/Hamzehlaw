@@ -1056,6 +1056,27 @@ export function createApiApp(deps: ApiAppDependencies = {}): Express {
     }
   });
 
+  // Authoritative server clock endpoint (Asia/Amman) — read-only, no secrets, Zero-Blaze
+  app.get('/api/server-time', (_req: Request, res: Response) => {
+    const now = new Date();
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Amman',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(now);
+    const y = parts.find((p) => p.type === 'year')?.value ?? '1970';
+    const m = parts.find((p) => p.type === 'month')?.value ?? '01';
+    const d = parts.find((p) => p.type === 'day')?.value ?? '01';
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.json({
+      serverIso: now.toISOString(),
+      serverEpochMs: now.getTime(),
+      ammanDate: `${y}-${m}-${d}`,
+      timezone: 'Asia/Amman',
+    });
+  });
+
   return app;
 }
 

@@ -730,6 +730,7 @@ export async function executeCoordinatedCasePartyMutation(
     // Strict Firestore order: ALL tx.get() reads -> validation -> ALL tx writes.
     // -----------------------------------------------------------------------
     let observedLivePrevCase: CasePartySnapshot | null = knownPreviousCase;
+    const observedLedgerVersions = new Map<string, { party: PartyRef; version: number }>();
 
     try {
       const txResult = await store.runCoordinatedTransaction(async (tx) => {
@@ -814,11 +815,13 @@ export async function executeCoordinatedCasePartyMutation(
             );
           }
           partySnaps.set(pKey, pSnap);
-          ledgerSnaps.set(pKey, {
+          const sanitizedLedger: PartyAssignmentLedger = {
             ...lSnap,
             activeCaseLawyers: sanitizeLedgerMap(lSnap.activeCaseLawyers),
             ownerOnlyVerified: Boolean(lSnap.ownerOnlyVerified),
-          });
+          };
+          ledgerSnaps.set(pKey, sanitizedLedger);
+          observedLedgerVersions.set(pKey, { party, version: sanitizedLedger.version });
         }
 
         // Gather Phase-0 discovered legacy otherCaseIds for in-TX `tx.getCase` MVCC verification.
@@ -911,22 +914,7 @@ export async function executeCoordinatedCasePartyMutation(
           }
 
           const preEntry = preQueryMap.get(pKey);
-
-          // Compute `ownerOnlyVerified` for the next ledger state:
-          // - Non-owners NEVER flip `ownerOnlyVerified` to `true` (enforced by firestore.rules).
-          // - Owner may seal `ownerOnlyVerified: true` ONLY when Phase 0 verified zero
-          //   un-ledgered active `owner_only` cases exist for this party AND epoch didn't move.
-          let nextOwnerOnlyVerified = lSnap.exists ? Boolean(lSnap.ownerOnlyVerified) : false;
-          if (actorIsOwner && !nextOwnerOnlyVerified && preEntry?.ownerOnlyCaseIds !== undefined) {
-            if (lSnap.version === preEntry.preVersion) {
-              const hasUnledgeredOwnerOnly = preEntry.ownerOnlyCaseIds.some(
-                (oid) => !(oid in nextActiveCaseLawyers)
-              );
-              if (!hasUnledgeredOwnerOnly) {
-                nextOwnerOnlyVerified = true;
-              }
-            }
-          }
+          const prevOwnerOnlyVerified = lSnap.exists ? Boolean(lSnap.ownerOnlyVerified) : false;
 
           // Decide authoritative verified removals for this party
           const verifiedRemoveLawyerIds: string[] = [];
@@ -985,7 +973,7 @@ export async function executeCoordinatedCasePartyMutation(
             // absence of an un-ledgered legacy `owner_only` case. Refuse revocation unless `owner`
             // is performing it OR `ownerOnlyVerified === true` on the party's ledger.
             const lawyerCurrentlyAssigned = pSnap.assignedLawyerIds.includes(lawyerId);
-            if (lawyerCurrentlyAssigned && !actorIsOwner && !nextOwnerOnlyVerified) {
+            if (lawyerCurrentlyAssigned && !actorIsOwner && !prevOwnerOnlyVerified) {
               throw new SyncStageError(
                 'authorization',
                 'OWNER_ONLY_VERIFICATION_REQUIRED',
@@ -1024,6 +1012,37 @@ export async function executeCoordinatedCasePartyMutation(
             nextAssignedLawyerIds = computed.nextIds;
           }
 
+          // Compute `ownerOnlyVerified` for the next ledger state (SEC-02-A & SEC-02-B):
+          // - Non-owners NEVER flip `ownerOnlyVerified` to `true` (enforced by firestore.rules).
+          // - Owner may seal `ownerOnlyVerified: true` ONLY when:
+          //   1. Party document exists and will be touched in the same atomic transaction,
+          //   2. Phase 0 verified zero un-ledgered active `owner_only` cases exist for this party,
+          //   3. Ledger epoch did not move since Phase 0, and
+          //   4. `nextAssignedLawyerIds` matches `Object.values(nextActiveCaseLawyers)` as a set
+          //      (so no un-ledgered legacy lawyer would violate exact-set enforcement).
+          let nextOwnerOnlyVerified = prevOwnerOnlyVerified;
+          if (actorIsOwner && pSnap.exists && !nextOwnerOnlyVerified && preEntry?.ownerOnlyCaseIds !== undefined) {
+            if (lSnap.version === preEntry.preVersion) {
+              const hasUnledgeredOwnerOnly = preEntry.ownerOnlyCaseIds.some(
+                (oid) => !(oid in nextActiveCaseLawyers)
+              );
+              const ledgerLawyerSet = new Set(Object.values(nextActiveCaseLawyers));
+              const partyLawyerSet = new Set(nextAssignedLawyerIds);
+              const setsMatchExactly =
+                ledgerLawyerSet.size === partyLawyerSet.size &&
+                Array.from(ledgerLawyerSet).every((lid) => partyLawyerSet.has(lid));
+              if (!hasUnledgeredOwnerOnly && setsMatchExactly) {
+                nextOwnerOnlyVerified = true;
+              }
+            }
+          }
+
+          // SEC-02-A: Whenever owner seals `ownerOnlyVerified` from false -> true, the party
+          // document MUST be updated in the same transaction so Firestore Rules can verify
+          // `partyWasTouched(partyPath)` via `getAfter()`.
+          const partyWriteRequired =
+            partyChanged || (pSnap.exists && nextOwnerOnlyVerified !== prevOwnerOnlyVerified);
+
           stagedWrites.push({
             party,
             nextLedger: {
@@ -1036,7 +1055,7 @@ export async function executeCoordinatedCasePartyMutation(
               ownerOnlyVerified: nextOwnerOnlyVerified,
               updatedBy: actorUid,
             },
-            partyChanged,
+            partyChanged: partyWriteRequired,
             nextAssignedLawyerIds,
           });
         }
@@ -1097,7 +1116,25 @@ export async function executeCoordinatedCasePartyMutation(
         };
       }
 
-      const retryable = isRetryableTransactionError(err);
+      let retryable = isRetryableTransactionError(err);
+      if (!retryable && attempt < maxConflictRetries && observedLedgerVersions.size > 0) {
+        // Under strict getAfter() exact-set rules, a concurrent commit to the same party
+        // ledger can cause Firestore Rules to reject a stale commit with PERMISSION_DENIED
+        // before MVCC returns ABORTED. Only treat this as retryable when a party ledger's
+        // version has provably advanced concurrently (never masking genuine permission denials).
+        for (const entry of observedLedgerVersions.values()) {
+          try {
+            const latestVersion = await store.getPartyLedgerVersion(entry.party);
+            if (latestVersion !== entry.version) {
+              retryable = true;
+              break;
+            }
+          } catch {
+            // If we cannot verify version advancement, fail closed (do not retry).
+            break;
+          }
+        }
+      }
       if (retryable && attempt < maxConflictRetries) {
         const jitter = Math.floor(Math.random() * 15);
         await sleep(retryBaseDelayMs * Math.pow(2, Math.min(attempt, 4)) + jitter);

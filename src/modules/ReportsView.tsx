@@ -9,6 +9,7 @@ import {
   HEARING_STATUS_LABELS,
   PROCEDURE_STATUS_LABELS,
   PROCEDURE_TYPE_LABELS,
+  PROFESSIONAL_RANK_LABELS,
   todayIso,
 } from '../lib/jordanCatalog';
 import { logAudit } from '../lib/firestoreService';
@@ -99,10 +100,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
   const workloadReport = useMemo(() => {
     const map = new Map<
       string,
-      { name: string; activeCases: number; upcomingHearings: number; openTasks: number }
+      { name: string; rankLabel?: string; activeCases: number; upcomingHearings: number; openTasks: number }
     >();
     for (const u of data.users.filter((x) => x.isActive)) {
-      map.set(u.uid, { name: u.fullName, activeCases: 0, upcomingHearings: 0, openTasks: 0 });
+      map.set(u.uid, {
+        name: u.fullName,
+        rankLabel: u.professionalRank ? PROFESSIONAL_RANK_LABELS[u.professionalRank] : undefined,
+        activeCases: 0,
+        upcomingHearings: 0,
+        openTasks: 0,
+      });
     }
     for (const c of data.cases.filter((x) => !x.isDeleted && !['closed', 'archived'].includes(x.status))) {
       const curr = map.get(c.assignedLawyerId) ?? {
@@ -514,7 +521,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {workloadReport.map((w) => (
                   <tr key={w.name}>
-                    <td className="py-2.5 px-3 font-semibold">{w.name}</td>
+                    <td className="py-2.5 px-3">
+                      <div className="font-semibold">{w.name}</div>
+                      {w.rankLabel && <div className="text-[11px] text-slate-500">{w.rankLabel}</div>}
+                    </td>
                     <td className="py-2.5 px-3 tabular-nums">{w.activeCases}</td>
                     <td className="py-2.5 px-3 tabular-nums">{w.upcomingHearings}</td>
                     <td className="py-2.5 px-3 tabular-nums">{w.openTasks}</td>

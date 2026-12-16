@@ -3,7 +3,7 @@ import type { DocumentAttachmentMeta } from '../types/legal';
 const DB_NAME = 'maktabi_local_attachments_v1';
 const STORE_NAME = 'files';
 
-interface StoredLocalFile {
+export interface StoredLocalFile {
   id: string;
   name: string;
   mimeType: string;
@@ -27,17 +27,20 @@ function openAttachmentsDb(): Promise<IDBDatabase> {
 }
 
 export async function saveLocalAttachment(id: string, file: File): Promise<void> {
+  await saveLocalAttachmentRecord({
+    id,
+    name: file.name,
+    mimeType: file.type || 'application/octet-stream',
+    sizeBytes: file.size,
+    blob: file,
+    savedAt: new Date().toISOString(),
+  });
+}
+
+export async function saveLocalAttachmentRecord(record: StoredLocalFile): Promise<void> {
   const db = await openAttachmentsDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
-    const record: StoredLocalFile = {
-      id,
-      name: file.name,
-      mimeType: file.type || 'application/octet-stream',
-      sizeBytes: file.size,
-      blob: file,
-      savedAt: new Date().toISOString(),
-    };
     tx.objectStore(STORE_NAME).put(record);
     tx.oncomplete = () => {
       db.close();
@@ -62,6 +65,23 @@ export async function getLocalAttachment(id: string): Promise<StoredLocalFile | 
     req.onerror = () => {
       db.close();
       reject(req.error ?? new Error('تعذّر استرجاع الملف المحلي.'));
+    };
+  });
+}
+
+export async function listAllLocalAttachments(): Promise<StoredLocalFile[]> {
+  if (typeof indexedDB === 'undefined') return [];
+  const db = await openAttachmentsDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const req = tx.objectStore(STORE_NAME).getAll();
+    req.onsuccess = () => {
+      db.close();
+      resolve(Array.isArray(req.result) ? (req.result as StoredLocalFile[]) : []);
+    };
+    req.onerror = () => {
+      db.close();
+      reject(req.error ?? new Error('تعذّر قراءة قائمة المرفقات المحلية من المتصفح.'));
     };
   });
 }

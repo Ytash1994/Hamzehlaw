@@ -23,6 +23,14 @@
         "aiCrossBorderNoticeAccepted": { "type": "boolean" },
         "storageMode": { "type": "string", "enum": ["spark_metadata_only", "firebase_storage"] },
         "lastBackupAt": { "type": "string", "maxLength": 64 },
+        "lastBackupStatus": { "type": "string", "enum": ["success", "failed"] },
+        "lastBackupMode": { "type": "string", "enum": ["manual", "daily_scheduled"] },
+        "lastBackupFileName": { "type": "string", "maxLength": 180 },
+        "lastBackupChecksum": { "type": "string", "maxLength": 64 },
+        "lastBackupRecordCount": { "type": "number" },
+        "lastBackupError": { "type": "string", "maxLength": 300 },
+        "lastDailyBackupAt": { "type": "string", "maxLength": 64 },
+        "dailyBackupRetainedCount": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "updatedBy": { "type": "string", "maxLength": 128 }
       },
@@ -37,6 +45,7 @@
         "email": { "type": "string", "maxLength": 160 },
         "fullName": { "type": "string", "maxLength": 120 },
         "role": { "type": "string", "enum": ["owner", "senior_lawyer", "associate_lawyer", "secretary", "accountant"] },
+        "professionalRank": { "type": "string", "enum": ["senior_trainee", "second_lawyer", "associate_trainee"] },
         "scope": { "type": "string", "enum": ["all_office", "assigned_only"] },
         "isActive": { "type": "boolean" },
         "barNumber": { "type": "string", "maxLength": 60 },
@@ -57,6 +66,7 @@
         "email": { "type": "string", "maxLength": 160 },
         "fullName": { "type": "string", "maxLength": 120 },
         "role": { "type": "string", "enum": ["owner", "senior_lawyer", "associate_lawyer", "secretary", "accountant"] },
+        "professionalRank": { "type": "string", "enum": ["senior_trainee", "second_lawyer", "associate_trainee"] },
         "scope": { "type": "string", "enum": ["all_office", "assigned_only"] },
         "isActive": { "type": "boolean" },
         "invitedBy": { "type": "string", "maxLength": 128 },
@@ -366,6 +376,7 @@
         "promptSummary": { "type": "string", "maxLength": 500 },
         "responseDraftMarkdown": { "type": "string", "maxLength": 16000 },
         "isUnverifiedDraft": { "type": "boolean" },
+        "restoredByActorId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "userRole", "taskType", "piiRedacted", "explicitConsentConfirmed", "promptSummary", "responseDraftMarkdown", "isUnverifiedDraft"]
@@ -383,15 +394,97 @@
         "resourceType": { "type": "string", "maxLength": 60 },
         "resourceId": { "type": "string", "maxLength": 128 },
         "summaryAr": { "type": "string", "maxLength": 400 },
+        "restoredByActorId": { "type": "string", "maxLength": 128 },
         "timestamp": { "type": "string", "format": "date-time" }
       },
       "required": ["actorId", "actorEmail", "actorRole", "action", "resourceType", "resourceId", "summaryAr"]
+    },
+    "BackupOperationalStatus": {
+      "title": "BackupOperationalStatus",
+      "description": "الحالة التشغيلية للنسخ الاحتياطي المعتمد والأحدث (للمالك فقط)",
+      "type": "object",
+      "properties": {
+        "lastBackupAt": { "type": "string", "maxLength": 64 },
+        "lastBackupStatus": { "type": "string", "enum": ["success", "partial_success", "failed"] },
+        "lastBackupMode": { "type": "string", "enum": ["manual", "daily_scheduled", "daily_auto_activity"] },
+        "lastBackupFileName": { "type": "string", "maxLength": 180 },
+        "lastBackupChecksum": { "type": "string", "maxLength": 64 },
+        "lastBackupRecordCount": { "type": "number" },
+        "lastBackupError": { "type": "string", "maxLength": 300 },
+        "lastDailyBackupAt": { "type": "string", "maxLength": 64 },
+        "dailyBackupRetainedCount": { "type": "number" },
+        "storageTargetKind": { "type": "string", "enum": ["local_persistent", "local_with_secondary_mirror", "ephemeral_runner", "browser_local_encrypted"] },
+        "storageLocationHint": { "type": "string", "maxLength": 180 },
+        "secondaryMirrorStatus": { "type": "string", "enum": ["not_configured", "success", "failed"] },
+        "secondaryMirrorLastSuccessAt": { "type": "string", "maxLength": 64 },
+        "secondaryMirrorError": { "type": "string", "maxLength": 300 },
+        "approvedBackupId": { "type": "string", "maxLength": 128 },
+        "approvedBackupDateAmman": { "type": "string", "maxLength": 16 },
+        "approvedCompletedAtMs": { "type": "number" },
+        "approvedCompletedAtIso": { "type": "string", "maxLength": 64 },
+        "approvedChecksum": { "type": "string", "maxLength": 64 },
+        "approvedEnvelopeSha256": { "type": "string", "maxLength": 64 },
+        "approvedFileName": { "type": "string", "maxLength": 180 },
+        "approvedRecordCount": { "type": "number" },
+        "approvedAttachmentCount": { "type": "number" },
+        "approvedTotalBytes": { "type": "number" },
+        "approvedAppVersion": { "type": "string", "maxLength": 32 },
+        "approvedSchemaVersion": { "type": "string", "maxLength": 16 },
+        "approvedMode": { "type": "string", "enum": ["manual", "daily_scheduled", "daily_auto_activity"] },
+        "lastAttemptBackupId": { "type": "string", "maxLength": 128 },
+        "lastAttemptDateAmman": { "type": "string", "maxLength": 16 },
+        "lastAttemptStartedAt": { "type": "string", "maxLength": 64 },
+        "lastAttemptFinishedAt": { "type": "string", "maxLength": 64 },
+        "lastAttemptStatus": { "type": "string", "enum": ["running", "verified_approved", "verified_superseded", "failed", "aborted_conflict"] },
+        "lastAttemptMode": { "type": "string", "enum": ["manual", "daily_scheduled", "daily_auto_activity"] },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["lastBackupStatus", "updatedBy"]
+    },
+    "BackupRun": {
+      "title": "BackupRun",
+      "description": "سجل تنفيذ كل عملية نسخ احتياطي (وقت البدء والانتهاء والحالة ومعرف النسخة)",
+      "type": "object",
+      "properties": {
+        "backupId": { "type": "string", "maxLength": 128 },
+        "ammanDate": { "type": "string", "maxLength": 16 },
+        "mode": { "type": "string", "enum": ["manual", "daily_scheduled", "daily_auto_activity"] },
+        "status": { "type": "string", "enum": ["running", "verified_approved", "verified_superseded", "failed", "aborted_conflict"] },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "startedAtIso": { "type": "string", "maxLength": 64 },
+        "startedAtMs": { "type": "number" },
+        "completedAtIso": { "type": "string", "maxLength": 64 },
+        "completedAtMs": { "type": "number" },
+        "recordCount": { "type": "number" },
+        "attachmentCount": { "type": "number" },
+        "totalBytes": { "type": "number" },
+        "payloadSha256": { "type": "string", "maxLength": 64 },
+        "envelopeSha256": { "type": "string", "maxLength": 64 },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "appVersion": { "type": "string", "maxLength": 32 },
+        "schemaVersion": { "type": "string", "maxLength": 16 },
+        "errorMessage": { "type": "string", "maxLength": 300 },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["backupId", "ammanDate", "mode", "status", "startedAtIso", "startedAtMs", "createdBy", "updatedBy"]
     }
   },
   "firestore": {
     "/office_settings/{officeId}": {
       "schema": { "$ref": "#/entities/OfficeSettings" },
       "description": "إعدادات المكتب الرئيسية"
+    },
+    "/office_backup_status/{statusId}": {
+      "schema": { "$ref": "#/entities/BackupOperationalStatus" },
+      "description": "الحالة التشغيلية والقفل الذري ومسبار توقيت السيرفر للنسخ الاحتياطي (للمالك فقط)"
+    },
+    "/backup_runs/{runId}": {
+      "schema": { "$ref": "#/entities/BackupRun" },
+      "description": "سجل عمليات النسخ الاحتياطي ونتائج التحقق (للمالك فقط)"
     },
     "/users/{uid}": {
       "schema": { "$ref": "#/entities/UserProfile" },

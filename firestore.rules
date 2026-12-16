@@ -266,9 +266,13 @@ service cloud.firestore {
       let added = newSet.difference(oldSet);
       let removed = oldSet.difference(newSet);
       let activeLawyers = ledgerAfter.activeCaseLawyers.values().toSet();
-      return activeLawyers.difference(newSet).size() == 0 &&
-        added.difference(activeLawyers).size() == 0 &&
-        (removed.size() == 0 || isOwnerActor || ledgerAfter.ownerOnlyVerified == true);
+      return ledgerAfter.ownerOnlyVerified == true
+        ? (newSet == activeLawyers)
+        : (
+            activeLawyers.difference(newSet).size() == 0 &&
+            added.difference(activeLawyers).size() == 0 &&
+            (removed.size() == 0 || isOwnerActor)
+          );
     }
 
     function canUpdateClient(clientId) {
@@ -479,7 +483,8 @@ service cloud.firestore {
           'address', 'city', 'taxNumber', 'currency', 'trashRetentionDays',
           'closedCaseArchiveYears', 'auditLogRetentionYears', 'aiEnabled',
           'aiRequirePiiRedaction', 'aiAllowLegislationWebSearch', 'aiCrossBorderNoticeAccepted',
-          'storageMode', 'lastBackupAt', 'updatedAt', 'updatedBy'
+          'storageMode', 'lastBackupAt',
+          'updatedAt', 'updatedBy'
         ]) &&
         isRequiredString(data, 'officeName', 160) &&
         isRequiredString(data, 'appDisplayName', 120) &&
@@ -502,10 +507,126 @@ service cloud.firestore {
         isOptionalString(data, 'updatedBy', 128);
     }
 
+    function isValidBackupOperationalStatus(data) {
+      return data.keys().hasAll(['lastBackupStatus', 'updatedBy']) &&
+        data.keys().hasOnly([
+          'lastBackupAt', 'lastBackupStatus', 'lastBackupMode',
+          'lastBackupFileName', 'lastBackupChecksum', 'lastBackupRecordCount',
+          'lastBackupError', 'lastDailyBackupAt', 'dailyBackupRetainedCount',
+          'storageTargetKind', 'storageLocationHint', 'secondaryMirrorStatus',
+          'secondaryMirrorLastSuccessAt', 'secondaryMirrorError',
+          'approvedBackupId', 'approvedBackupDateAmman', 'approvedCompletedAtMs',
+          'approvedCompletedAtIso', 'approvedChecksum', 'approvedEnvelopeSha256',
+          'approvedFileName', 'approvedRecordCount', 'approvedAttachmentCount',
+          'approvedTotalBytes', 'approvedAppVersion', 'approvedSchemaVersion',
+          'approvedMode',
+          'lastAttemptBackupId', 'lastAttemptDateAmman', 'lastAttemptStartedAt',
+          'lastAttemptFinishedAt', 'lastAttemptStatus', 'lastAttemptMode',
+          'updatedAt', 'updatedBy'
+        ]) &&
+        isOptionalString(data, 'lastBackupAt', 64) &&
+        data.lastBackupStatus in ['success', 'partial_success', 'failed'] &&
+        (!('lastBackupMode' in data) || data.lastBackupMode in ['manual', 'daily_scheduled', 'daily_auto_activity']) &&
+        isOptionalString(data, 'lastBackupFileName', 180) &&
+        isOptionalString(data, 'lastBackupChecksum', 64) &&
+        (!('lastBackupRecordCount' in data) || (data.lastBackupRecordCount is number && data.lastBackupRecordCount >= 0 && data.lastBackupRecordCount <= 1000000)) &&
+        isOptionalString(data, 'lastBackupError', 300) &&
+        isOptionalString(data, 'lastDailyBackupAt', 64) &&
+        (!('dailyBackupRetainedCount' in data) || (data.dailyBackupRetainedCount is number && data.dailyBackupRetainedCount >= 0 && data.dailyBackupRetainedCount <= 365)) &&
+        (!('storageTargetKind' in data) || data.storageTargetKind in ['local_persistent', 'local_with_secondary_mirror', 'ephemeral_runner', 'browser_local_encrypted']) &&
+        isOptionalString(data, 'storageLocationHint', 180) &&
+        (!('secondaryMirrorStatus' in data) || data.secondaryMirrorStatus in ['not_configured', 'success', 'failed']) &&
+        isOptionalString(data, 'secondaryMirrorLastSuccessAt', 64) &&
+        isOptionalString(data, 'secondaryMirrorError', 300) &&
+        isOptionalString(data, 'approvedBackupId', 128) &&
+        isOptionalString(data, 'approvedBackupDateAmman', 16) &&
+        (!('approvedCompletedAtMs' in data) || (data.approvedCompletedAtMs is number && data.approvedCompletedAtMs >= 0)) &&
+        isOptionalString(data, 'approvedCompletedAtIso', 64) &&
+        isOptionalString(data, 'approvedChecksum', 64) &&
+        isOptionalString(data, 'approvedEnvelopeSha256', 64) &&
+        isOptionalString(data, 'approvedFileName', 180) &&
+        (!('approvedRecordCount' in data) || (data.approvedRecordCount is number && data.approvedRecordCount >= 0 && data.approvedRecordCount <= 1000000)) &&
+        (!('approvedAttachmentCount' in data) || (data.approvedAttachmentCount is number && data.approvedAttachmentCount >= 0 && data.approvedAttachmentCount <= 100000)) &&
+        (!('approvedTotalBytes' in data) || (data.approvedTotalBytes is number && data.approvedTotalBytes >= 0)) &&
+        isOptionalString(data, 'approvedAppVersion', 32) &&
+        isOptionalString(data, 'approvedSchemaVersion', 16) &&
+        (!('approvedMode' in data) || data.approvedMode in ['manual', 'daily_scheduled', 'daily_auto_activity']) &&
+        isOptionalString(data, 'lastAttemptBackupId', 128) &&
+        isOptionalString(data, 'lastAttemptDateAmman', 16) &&
+        isOptionalString(data, 'lastAttemptStartedAt', 64) &&
+        isOptionalString(data, 'lastAttemptFinishedAt', 64) &&
+        (!('lastAttemptStatus' in data) || data.lastAttemptStatus in ['running', 'verified_approved', 'verified_superseded', 'failed', 'aborted_conflict']) &&
+        (!('lastAttemptMode' in data) || data.lastAttemptMode in ['manual', 'daily_scheduled', 'daily_auto_activity']) &&
+        isRequiredString(data, 'updatedBy', 128) &&
+        data.updatedBy == request.auth.uid;
+    }
+
+    function isValidBackupDailyLock(data) {
+      return data.keys().hasAll(['lockId', 'backupId', 'ammanDate', 'holderUid', 'holderDeviceId', 'status', 'startedAtMs', 'expiresAtMs', 'updatedBy']) &&
+        data.keys().hasOnly([
+          'lockId', 'backupId', 'ammanDate', 'holderUid', 'holderDeviceId',
+          'status', 'startedAt', 'startedAtMs', 'expiresAtMs', 'releasedAtMs',
+          'updatedAt', 'updatedBy'
+        ]) &&
+        isRequiredString(data, 'lockId', 128) &&
+        isRequiredString(data, 'backupId', 128) &&
+        isRequiredString(data, 'ammanDate', 16) &&
+        isRequiredString(data, 'holderUid', 128) &&
+        data.holderUid == request.auth.uid &&
+        isRequiredString(data, 'holderDeviceId', 128) &&
+        data.status in ['in_progress', 'released'] &&
+        data.startedAtMs is number && data.startedAtMs >= 0 &&
+        data.expiresAtMs is number && data.expiresAtMs >= data.startedAtMs &&
+        (!('releasedAtMs' in data) || (data.releasedAtMs is number && data.releasedAtMs >= 0)) &&
+        isRequiredString(data, 'updatedBy', 128) &&
+        data.updatedBy == request.auth.uid;
+    }
+
+    function isValidBackupClockProbe(data) {
+      return data.keys().hasAll(['updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly(['updatedAt', 'updatedBy']) &&
+        data.updatedAt == request.time &&
+        isRequiredString(data, 'updatedBy', 128) &&
+        data.updatedBy == request.auth.uid;
+    }
+
+    function isValidBackupRun(data, runId) {
+      return data.keys().hasAll(['backupId', 'ammanDate', 'mode', 'status', 'startedAtIso', 'startedAtMs', 'createdBy', 'updatedBy']) &&
+        data.keys().hasOnly([
+          'backupId', 'ammanDate', 'mode', 'status', 'deviceId',
+          'startedAt', 'startedAtIso', 'startedAtMs', 'completedAtIso', 'completedAtMs',
+          'recordCount', 'attachmentCount', 'totalBytes', 'payloadSha256', 'envelopeSha256',
+          'fileName', 'appVersion', 'schemaVersion', 'errorMessage',
+          'updatedAt', 'createdBy', 'updatedBy'
+        ]) &&
+        data.backupId == runId &&
+        isRequiredString(data, 'ammanDate', 16) &&
+        data.mode in ['manual', 'daily_scheduled', 'daily_auto_activity'] &&
+        data.status in ['running', 'verified_approved', 'verified_superseded', 'failed', 'aborted_conflict'] &&
+        isOptionalString(data, 'deviceId', 128) &&
+        isRequiredString(data, 'startedAtIso', 64) &&
+        data.startedAtMs is number && data.startedAtMs >= 0 &&
+        isOptionalString(data, 'completedAtIso', 64) &&
+        (!('completedAtMs' in data) || (data.completedAtMs is number && data.completedAtMs >= 0)) &&
+        (!('recordCount' in data) || (data.recordCount is number && data.recordCount >= 0 && data.recordCount <= 1000000)) &&
+        (!('attachmentCount' in data) || (data.attachmentCount is number && data.attachmentCount >= 0 && data.attachmentCount <= 100000)) &&
+        (!('totalBytes' in data) || (data.totalBytes is number && data.totalBytes >= 0)) &&
+        isOptionalString(data, 'payloadSha256', 64) &&
+        isOptionalString(data, 'envelopeSha256', 64) &&
+        isOptionalString(data, 'fileName', 180) &&
+        isOptionalString(data, 'appVersion', 32) &&
+        isOptionalString(data, 'schemaVersion', 16) &&
+        isOptionalString(data, 'errorMessage', 300) &&
+        isRequiredString(data, 'createdBy', 128) &&
+        data.createdBy == request.auth.uid &&
+        isRequiredString(data, 'updatedBy', 128) &&
+        data.updatedBy == request.auth.uid;
+    }
+
     function isValidUserProfile(data, uid) {
       return data.keys().hasAll(['uid', 'email', 'fullName', 'role', 'scope', 'isActive']) &&
         data.keys().hasOnly([
-          'uid', 'email', 'fullName', 'role', 'scope', 'isActive',
+          'uid', 'email', 'fullName', 'role', 'professionalRank', 'scope', 'isActive',
           'barNumber', 'phone', 'canExport', 'canUseAi', 'canViewFinancials',
           'createdAt', 'updatedAt'
         ]) &&
@@ -513,6 +634,7 @@ service cloud.firestore {
         isRequiredString(data, 'email', 160) &&
         isRequiredString(data, 'fullName', 120) &&
         data.role in ['owner', 'senior_lawyer', 'associate_lawyer', 'secretary', 'accountant'] &&
+        (!('professionalRank' in data) || data.professionalRank in ['senior_trainee', 'second_lawyer', 'associate_trainee']) &&
         data.scope in ['all_office', 'assigned_only'] &&
         data.isActive is bool &&
         isOptionalString(data, 'barNumber', 60) &&
@@ -524,13 +646,20 @@ service cloud.firestore {
 
     function isValidUserInvite(data) {
       return data.keys().hasAll(['email', 'fullName', 'role', 'scope', 'isActive', 'invitedBy']) &&
-        data.keys().hasOnly(['email', 'fullName', 'role', 'scope', 'isActive', 'invitedBy', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'fullName', 'role', 'professionalRank', 'scope', 'isActive', 'invitedBy', 'createdAt']) &&
         isRequiredString(data, 'email', 160) &&
         isRequiredString(data, 'fullName', 120) &&
         data.role in ['owner', 'senior_lawyer', 'associate_lawyer', 'secretary', 'accountant'] &&
+        (!('professionalRank' in data) || data.professionalRank in ['senior_trainee', 'second_lawyer', 'associate_trainee']) &&
         data.scope in ['all_office', 'assigned_only'] &&
         data.isActive is bool &&
         isRequiredString(data, 'invitedBy', 128);
+    }
+
+    function inviteRankMatches(inc, inv) {
+      return ('professionalRank' in inv)
+        ? ('professionalRank' in inc && inc.professionalRank == inv.professionalRank)
+        : !('professionalRank' in inc);
     }
 
     function isValidClient(data) {
@@ -740,14 +869,28 @@ service cloud.firestore {
 
     function isValidTimelineEvent(data) {
       return data.keys().hasAll(['caseId', 'assignedLawyerId', 'eventType', 'summaryAr', 'actorId', 'actorName']) &&
-        data.keys().hasOnly(['caseId', 'assignedLawyerId', 'eventType', 'entityId', 'summaryAr', 'actorId', 'actorName', 'occurredAt']) &&
+        data.keys().hasOnly(['caseId', 'assignedLawyerId', 'eventType', 'entityId', 'summaryAr', 'actorId', 'actorName', 'originalActorId', 'restoredByActorId', 'occurredAt']) &&
         isRequiredString(data, 'caseId', 128) &&
         isRequiredString(data, 'assignedLawyerId', 128) &&
         data.eventType in ['case_created', 'status_changed', 'hearing_added', 'hearing_completed', 'procedure_added', 'procedure_completed', 'document_added', 'judgment_issued', 'financial_entry', 'poa_linked', 'note_added'] &&
         isOptionalString(data, 'entityId', 128) &&
         isRequiredString(data, 'summaryAr', 400) &&
-        data.actorId == request.auth.uid &&
-        isRequiredString(data, 'actorName', 120);
+        isRequiredString(data, 'actorName', 120) &&
+        (
+          (
+            data.actorId == request.auth.uid &&
+            !('originalActorId' in data) &&
+            !('restoredByActorId' in data)
+          ) ||
+          (
+            isOwner() &&
+            isRequiredString(data, 'actorId', 128) &&
+            isRequiredString(data, 'restoredByActorId', 128) &&
+            data.restoredByActorId == request.auth.uid &&
+            isOptionalString(data, 'originalActorId', 128) &&
+            (!('originalActorId' in data) || data.originalActorId == data.actorId)
+          )
+        );
     }
 
     function isValidPoa(data) {
@@ -823,11 +966,23 @@ service cloud.firestore {
         data.keys().hasOnly([
           'userId', 'userName', 'userRole', 'taskType', 'caseId',
           'piiRedacted', 'explicitConsentConfirmed', 'promptSummary',
-          'responseDraftMarkdown', 'isUnverifiedDraft', 'createdAt'
+          'responseDraftMarkdown', 'isUnverifiedDraft', 'restoredByActorId', 'createdAt'
         ]) &&
-        data.userId == request.auth.uid &&
+        (
+          (
+            data.userId == request.auth.uid &&
+            data.userRole == userRole() &&
+            !('restoredByActorId' in data)
+          ) ||
+          (
+            isOwner() &&
+            isRequiredString(data, 'userId', 128) &&
+            data.userRole in ['owner', 'senior_lawyer', 'associate_lawyer', 'secretary', 'accountant'] &&
+            isRequiredString(data, 'restoredByActorId', 128) &&
+            data.restoredByActorId == request.auth.uid
+          )
+        ) &&
         isOptionalString(data, 'userName', 120) &&
-        data.userRole == userRole() &&
         data.taskType in ['summarize_pdf', 'extract_info', 'analyze_facts', 'draft_memo', 'summarize_judgment', 'office_search', 'jordan_legislation', 'admin_report'] &&
         isOptionalString(data, 'caseId', 128) &&
         data.piiRedacted is bool &&
@@ -839,13 +994,28 @@ service cloud.firestore {
 
     function isValidAuditLog(data) {
       return data.keys().hasAll(['actorId', 'actorEmail', 'actorRole', 'action', 'resourceType', 'resourceId', 'summaryAr']) &&
-        data.keys().hasOnly(['actorId', 'actorEmail', 'actorName', 'actorRole', 'action', 'resourceType', 'resourceId', 'summaryAr', 'timestamp']) &&
-        data.actorId == request.auth.uid &&
-        isRequiredString(data, 'actorEmail', 160) &&
-        data.actorEmail.lower() == request.auth.token.email.lower() &&
+        data.keys().hasOnly(['actorId', 'actorEmail', 'actorName', 'actorRole', 'action', 'resourceType', 'resourceId', 'summaryAr', 'restoredByActorId', 'timestamp']) &&
+        (
+          (
+            data.actorId == request.auth.uid &&
+            isRequiredString(data, 'actorEmail', 160) &&
+            data.actorEmail.lower() == request.auth.token.email.lower() &&
+            data.actorRole == userRole() &&
+            !('restoredByActorId' in data)
+          ) ||
+          (
+            isOwner() &&
+            isRequiredString(data, 'actorId', 128) &&
+            isRequiredString(data, 'actorEmail', 160) &&
+            data.actorRole in ['owner', 'senior_lawyer', 'associate_lawyer', 'secretary', 'accountant'] &&
+            isRequiredString(data, 'restoredByActorId', 128) &&
+            data.restoredByActorId == request.auth.uid
+          )
+        ) &&
         isOptionalString(data, 'actorName', 120) &&
-        data.actorRole == userRole() &&
         data.action in ['create', 'update', 'soft_delete', 'restore', 'permanent_purge', 'export', 'backup', 'ai_send', 'permission_change', 'login', 'conflict_check'] &&
+        (!(data.action in ['backup', 'restore', 'permanent_purge', 'permission_change']) || isOwner()) &&
+        (!(data.resourceType in ['backup_system', 'backup_restore', 'attachments_vault', 'office_backup_status']) || isOwner()) &&
         isRequiredString(data, 'resourceType', 60) &&
         isRequiredString(data, 'resourceId', 128) &&
         isRequiredString(data, 'summaryAr', 400);
@@ -883,42 +1053,65 @@ service cloud.firestore {
         );
     }
 
-    function ledgerPartyAfterConsistent(inc, activeForParty) {
-      let partyPath = /databases/$(database)/documents/$(inc.partyCollection)/$(inc.partyId);
-      let partyExistsAfter = activeForParty || existsAfter(partyPath);
+    function ledgerPartyAfterConsistent(inc, partyExistsAfter, partyAfter) {
+      let partyLawyers = ('assignedLawyerIds' in partyAfter ? partyAfter.assignedLawyerIds : []).toSet();
+      let ledgerLawyers = inc.activeCaseLawyers.values().toSet();
       return !partyExistsAfter || (
-        inc.activeCaseLawyers.values().toSet().difference(
-          ('assignedLawyerIds' in getAfter(partyPath).data ? getAfter(partyPath).data.assignedLawyerIds : []).toSet()
-        ).size() == 0
+        inc.ownerOnlyVerified == true
+          ? (partyLawyers == ledgerLawyers)
+          : (ledgerLawyers.difference(partyLawyers).size() == 0)
       );
     }
 
-    function caseWasTouched(casePath, caseExistsAfter, caseAfter) {
-      return (exists(casePath) != caseExistsAfter) ||
-        (exists(casePath) && caseExistsAfter && get(casePath).data != caseAfter);
+    function caseAssignmentChanged(oldC, newC) {
+      let oldOpps = 'opponentIds' in oldC ? oldC.opponentIds : [];
+      let newOpps = 'opponentIds' in newC ? newC.opponentIds : [];
+      let oldPoa = 'poaId' in oldC ? oldC.poaId : '';
+      let newPoa = 'poaId' in newC ? newC.poaId : '';
+      return oldC.assignedLawyerId != newC.assignedLawyerId ||
+        oldC.clientId != newC.clientId ||
+        oldC.isDeleted != newC.isDeleted ||
+        oldPoa != newPoa ||
+        oldOpps != newOpps;
+    }
+
+    function caseWasStructurallyTouched(casePath, caseExistsAfter, caseAfter) {
+      let existedBefore = exists(casePath);
+      return (existedBefore != caseExistsAfter) ||
+        (existedBefore && caseExistsAfter && caseAssignmentChanged(get(casePath).data, caseAfter));
+    }
+
+    function partyWasTouched(partyPath, partyExistsAfter, partyAfter) {
+      return partyExistsAfter && exists(partyPath) && get(partyPath).data != partyAfter;
     }
 
     function canCreateLedger(ledgerId) {
       let inc = incoming();
       let u = isBootstrappedOwner() ? {} : activeUser();
       let isOwnerActor = isBootstrappedOwner() || (u.size() > 0 && u.role == 'owner');
-      let canCoord = isOwnerActor || (u.size() > 0 && u.scope == 'all_office' && u.role in ['senior_lawyer', 'secretary']);
       let casePath = /databases/$(database)/documents/cases/$(inc.lastCaseId);
       let caseExistsAfter = existsAfter(casePath);
       let caseAfter = caseExistsAfter ? getAfter(casePath).data : {};
       let activeForParty = caseIsActiveForParty(caseAfter, inc.partyCollection, inc.partyId);
-      return canCoord &&
+      let partyPath = /databases/$(database)/documents/$(inc.partyCollection)/$(inc.partyId);
+      let partyExistsAfter = activeForParty || existsAfter(partyPath);
+      let partyAfter = partyExistsAfter ? getAfter(partyPath).data : {};
+      return (isOwnerActor || (u.size() > 0 && u.scope == 'all_office' && u.role in ['senior_lawyer', 'secretary'])) &&
         isValidPartyAssignmentLedger(inc, ledgerId) &&
         inc.version == 1 &&
         inc.updatedBy == request.auth.uid &&
-        (isOwnerActor || inc.ownerOnlyVerified == false) &&
+        caseWasStructurallyTouched(casePath, caseExistsAfter, caseAfter) &&
+        (
+          inc.ownerOnlyVerified == false ||
+          (isOwnerActor && partyWasTouched(partyPath, partyExistsAfter, partyAfter))
+        ) &&
         inc.activeCaseLawyers.keys().hasOnly([inc.lastCaseId]) &&
         (
           activeForParty
             ? (inc.lastCaseId in inc.activeCaseLawyers && inc.activeCaseLawyers[inc.lastCaseId] == caseAfter.assignedLawyerId)
-            : (inc.activeCaseLawyers.size() == 0 && caseWasTouched(casePath, caseExistsAfter, caseAfter))
+            : (inc.activeCaseLawyers.size() == 0)
         ) &&
-        ledgerPartyAfterConsistent(inc, activeForParty);
+        ledgerPartyAfterConsistent(inc, partyExistsAfter, partyAfter);
     }
 
     function canUpdateLedger(ledgerId) {
@@ -926,30 +1119,33 @@ service cloud.firestore {
       let old = existing();
       let u = isBootstrappedOwner() ? {} : activeUser();
       let isOwnerActor = isBootstrappedOwner() || (u.size() > 0 && u.role == 'owner');
-      let canCoord = isOwnerActor || (u.size() > 0 && u.scope == 'all_office' && u.role in ['senior_lawyer', 'secretary']);
       let casePath = /databases/$(database)/documents/cases/$(inc.lastCaseId);
       let caseExistsAfter = existsAfter(casePath);
       let caseAfter = caseExistsAfter ? getAfter(casePath).data : {};
       let activeForParty = caseIsActiveForParty(caseAfter, inc.partyCollection, inc.partyId);
-      return canCoord &&
+      let partyPath = /databases/$(database)/documents/$(inc.partyCollection)/$(inc.partyId);
+      let partyExistsAfter = activeForParty || existsAfter(partyPath);
+      return (isOwnerActor || (u.size() > 0 && u.scope == 'all_office' && u.role in ['senior_lawyer', 'secretary'])) &&
         isValidPartyAssignmentLedger(inc, ledgerId) &&
         inc.partyCollection == old.partyCollection &&
         inc.partyId == old.partyId &&
         inc.version == old.version + 1 &&
         inc.updatedBy == request.auth.uid &&
-        (isOwnerActor || inc.ownerOnlyVerified == old.ownerOnlyVerified) &&
+        (
+          (inc.ownerOnlyVerified == old.ownerOnlyVerified && inc.activeCaseLawyers != old.activeCaseLawyers) ||
+          caseWasStructurallyTouched(casePath, caseExistsAfter, caseAfter)
+        ) &&
+        (
+          inc.ownerOnlyVerified == old.ownerOnlyVerified ||
+          (isOwnerActor && old.ownerOnlyVerified == false && inc.ownerOnlyVerified == true && partyWasTouched(partyPath, partyExistsAfter, partyExistsAfter ? getAfter(partyPath).data : {}))
+        ) &&
         inc.activeCaseLawyers.diff(old.activeCaseLawyers).affectedKeys().hasOnly([inc.lastCaseId]) &&
         (
           activeForParty
             ? (inc.lastCaseId in inc.activeCaseLawyers && inc.activeCaseLawyers[inc.lastCaseId] == caseAfter.assignedLawyerId)
             : !(inc.lastCaseId in inc.activeCaseLawyers)
         ) &&
-        (
-          inc.activeCaseLawyers != old.activeCaseLawyers ||
-          (isOwnerActor && inc.ownerOnlyVerified != old.ownerOnlyVerified) ||
-          caseWasTouched(casePath, caseExistsAfter, caseAfter)
-        ) &&
-        ledgerPartyAfterConsistent(inc, activeForParty);
+        ledgerPartyAfterConsistent(inc, partyExistsAfter, partyExistsAfter ? getAfter(partyPath).data : {});
     }
 
     // -------------------------------------------------------------------------
@@ -960,6 +1156,24 @@ service cloud.firestore {
       allow get: if isValidId(officeId) && isActiveMember();
       allow list: if isActiveMember();
       allow create, update: if isValidId(officeId) && isOwner() && isValidOfficeSettings(incoming());
+      allow delete: if false;
+    }
+
+    // Owner-only operational backup status, atomic daily lock, and server-clock probe
+    match /office_backup_status/{statusId} {
+      allow get, list: if isOwner();
+      allow create, update: if isOwner() && (
+        (statusId == 'primary' && isValidBackupOperationalStatus(incoming())) ||
+        (statusId == 'daily_lock' && isValidBackupDailyLock(incoming())) ||
+        (statusId == 'clock_probe' && isValidBackupClockProbe(incoming()))
+      );
+      allow delete: if false;
+    }
+
+    // Owner-only immutable backup run execution ledger (start/end time, status, checksum, backupId)
+    match /backup_runs/{runId} {
+      allow get, list: if isOwner();
+      allow create, update: if isValidId(runId) && isOwner() && isValidBackupRun(incoming(), runId);
       allow delete: if false;
     }
 
@@ -974,6 +1188,7 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/user_invites/$(request.auth.token.email)) &&
           get(/databases/$(database)/documents/user_invites/$(request.auth.token.email)).data.isActive == true &&
           incoming().role == get(/databases/$(database)/documents/user_invites/$(request.auth.token.email)).data.role &&
+          inviteRankMatches(incoming(), get(/databases/$(database)/documents/user_invites/$(request.auth.token.email)).data) &&
           incoming().scope == get(/databases/$(database)/documents/user_invites/$(request.auth.token.email)).data.scope &&
           incoming().email == request.auth.token.email &&
           incoming().isActive == true &&

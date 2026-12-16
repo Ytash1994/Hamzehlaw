@@ -63,9 +63,22 @@ export const ConfirmActionModal: React.FC<{
   title: string;
   description: string;
   confirmLabel: string;
+  cancelLabel?: string;
+  confirmDisabled?: boolean;
   danger?: boolean;
   busy?: boolean;
-}> = ({ open, onClose, onConfirm, title, description, confirmLabel, danger, busy }) => (
+}> = ({
+  open,
+  onClose,
+  onConfirm,
+  title,
+  description,
+  confirmLabel,
+  cancelLabel = 'إلغاء',
+  confirmDisabled = false,
+  danger,
+  busy,
+}) => (
   <Modal open={open} onClose={onClose} title={title} maxWidthClass="max-w-md">
     <div className="space-y-4">
       <div className="flex items-start gap-3">
@@ -78,12 +91,12 @@ export const ConfirmActionModal: React.FC<{
           disabled={busy}
           className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
         >
-          إلغاء
+          {cancelLabel}
         </button>
         <button
           onClick={onConfirm}
-          disabled={busy}
-          className={`px-4 py-2 text-xs font-medium rounded-lg text-white cursor-pointer disabled:opacity-50 ${
+          disabled={busy || confirmDisabled}
+          className={`px-4 py-2 text-xs font-medium rounded-lg text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
             danger ? 'bg-red-600 hover:bg-red-700' : 'bg-[#1E3A5F] hover:bg-[#162C49]'
           }`}
         >

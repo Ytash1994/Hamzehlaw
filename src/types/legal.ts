@@ -1,4 +1,5 @@
 export type UserRole = 'owner' | 'senior_lawyer' | 'associate_lawyer' | 'secretary' | 'accountant';
+export type ProfessionalRank = 'senior_trainee' | 'second_lawyer' | 'associate_trainee';
 export type AccessScope = 'all_office' | 'assigned_only';
 
 export type ModuleId =
@@ -159,11 +160,110 @@ export interface OfficeSettings {
   updatedBy?: string;
 }
 
+export type BackupStorageTargetKind =
+  | 'local_persistent'
+  | 'local_with_secondary_mirror'
+  | 'ephemeral_runner'
+  | 'browser_local_encrypted';
+
+export type BackupRunMode = 'manual' | 'daily_scheduled' | 'daily_auto_activity';
+
+export type BackupRunStatus =
+  | 'running'
+  | 'verified_approved'
+  | 'verified_superseded'
+  | 'failed'
+  | 'aborted_conflict';
+
+export interface BackupOperationalStatus {
+  id: string;
+  lastBackupAt?: string;
+  lastBackupStatus?: 'success' | 'partial_success' | 'failed';
+  lastBackupMode?: BackupRunMode;
+  lastBackupFileName?: string;
+  lastBackupChecksum?: string;
+  lastBackupRecordCount?: number;
+  lastBackupError?: string;
+  lastDailyBackupAt?: string;
+  dailyBackupRetainedCount?: number;
+  storageTargetKind?: BackupStorageTargetKind;
+  storageLocationHint?: string;
+  secondaryMirrorStatus?: 'not_configured' | 'success' | 'failed';
+  secondaryMirrorLastSuccessAt?: string;
+  secondaryMirrorError?: string;
+  // Authoritative latest verified & approved backup metadata (never overwritten by failed or stale runs)
+  approvedBackupId?: string;
+  approvedBackupDateAmman?: string;
+  approvedCompletedAtMs?: number;
+  approvedCompletedAtIso?: string;
+  approvedChecksum?: string;
+  approvedEnvelopeSha256?: string;
+  approvedFileName?: string;
+  approvedRecordCount?: number;
+  approvedAttachmentCount?: number;
+  approvedTotalBytes?: number;
+  approvedAppVersion?: string;
+  approvedSchemaVersion?: string;
+  approvedMode?: BackupRunMode;
+  // Last attempt tracking (separate from approved backup so failure never hides/replaces valid backup)
+  lastAttemptBackupId?: string;
+  lastAttemptDateAmman?: string;
+  lastAttemptStartedAt?: string;
+  lastAttemptFinishedAt?: string;
+  lastAttemptStatus?: BackupRunStatus;
+  lastAttemptMode?: BackupRunMode;
+  updatedAt?: unknown;
+  updatedBy?: string;
+}
+
+export interface BackupDailyLockRecord {
+  id: string;
+  lockId: string;
+  backupId: string;
+  ammanDate: string;
+  holderUid: string;
+  holderDeviceId: string;
+  status: 'in_progress' | 'released';
+  startedAt?: unknown;
+  startedAtMs: number;
+  expiresAtMs: number;
+  releasedAtMs?: number;
+  updatedAt?: unknown;
+  updatedBy: string;
+}
+
+export interface BackupRunRecord {
+  id: string;
+  backupId: string;
+  ammanDate: string;
+  mode: BackupRunMode;
+  status: BackupRunStatus;
+  deviceId?: string;
+  startedAt?: unknown;
+  startedAtIso: string;
+  startedAtMs: number;
+  completedAtIso?: string;
+  completedAtMs?: number;
+  recordCount?: number;
+  attachmentCount?: number;
+  totalBytes?: number;
+  payloadSha256?: string;
+  envelopeSha256?: string;
+  fileName?: string;
+  appVersion?: string;
+  schemaVersion?: string;
+  errorMessage?: string;
+  updatedAt?: unknown;
+  createdBy: string;
+  updatedBy: string;
+}
+
 export interface UserProfile {
   uid: string;
   email: string;
   fullName: string;
   role: UserRole;
+  professionalRank?: ProfessionalRank;
   scope: AccessScope;
   isActive: boolean;
   barNumber?: string;
@@ -180,6 +280,7 @@ export interface UserInvite {
   email: string;
   fullName: string;
   role: UserRole;
+  professionalRank?: ProfessionalRank;
   scope: AccessScope;
   isActive: boolean;
   invitedBy: string;
@@ -373,6 +474,8 @@ export interface CaseTimelineEvent {
   summaryAr: string;
   actorId: string;
   actorName: string;
+  originalActorId?: string;
+  restoredByActorId?: string;
   occurredAt?: unknown;
 }
 
@@ -464,6 +567,7 @@ export interface AuditLog {
 
 export interface OfficeDataBundle {
   settings: OfficeSettings | null;
+  backupStatus?: BackupOperationalStatus | null;
   users: UserProfile[];
   invites: UserInvite[];
   clients: Client[];

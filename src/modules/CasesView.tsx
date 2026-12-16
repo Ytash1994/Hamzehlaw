@@ -48,6 +48,7 @@ import {
   CASE_TYPE_LABELS,
   CLIENT_ROLE_LABELS,
   CONFIDENTIALITY_LABELS,
+  PROFESSIONAL_RANK_LABELS,
   COURT_LEVEL_LABELS,
   DOCUMENT_CATEGORY_LABELS,
   FINANCIAL_TYPE_LABELS,
@@ -979,7 +980,12 @@ export const CasesView: React.FC<CasesViewProps> = ({
           <div>
             <label className={labelClass}>المحامي المسؤول *</label>
             <select value={assignedLawyerId} onChange={(e) => setAssignedLawyerId(e.target.value)} className={inputClass}>
-              {lawyers.map((l) => <option key={l.uid} value={l.uid}>{l.fullName}</option>)}
+              {lawyers.map((l) => (
+                <option key={l.uid} value={l.uid}>
+                  {l.fullName}
+                  {l.professionalRank ? ` — ${PROFESSIONAL_RANK_LABELS[l.professionalRank]}` : ''}
+                </option>
+              ))}
             </select>
           </div>
           <div>

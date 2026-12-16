@@ -1,10 +1,21 @@
 import React, { useMemo, useState } from 'react';
-import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { deleteDoc, deleteField, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { Plus, UserCheck, Shield, Trash2, Edit2, AlertCircle } from 'lucide-react';
-import type { AccessScope, OfficeDataBundle, UserInvite, UserProfile, UserRole } from '../types/legal';
+import type {
+  AccessScope,
+  OfficeDataBundle,
+  ProfessionalRank,
+  UserInvite,
+  UserProfile,
+  UserRole,
+} from '../types/legal';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { cleanText, logAudit } from '../lib/firestoreService';
-import { USER_ROLE_LABELS } from '../lib/jordanCatalog';
+import {
+  PROFESSIONAL_RANK_LABELS,
+  PROFESSIONAL_RANK_OPTIONS,
+  USER_ROLE_LABELS,
+} from '../lib/jordanCatalog';
 import { canManageUsers } from '../lib/permissions';
 import { inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
 
@@ -73,10 +84,12 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
   const [invEmail, setInvEmail] = useState('');
   const [invName, setInvName] = useState('');
   const [invRole, setInvRole] = useState<UserRole>('associate_lawyer');
+  const [invRank, setInvRank] = useState<ProfessionalRank | ''>('');
   const [invScope, setInvScope] = useState<AccessScope>('assigned_only');
 
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
   const [editRole, setEditRole] = useState<UserRole>('associate_lawyer');
+  const [editRank, setEditRank] = useState<ProfessionalRank | ''>('');
   const [editScope, setEditScope] = useState<AccessScope>('assigned_only');
   const [editActive, setEditActive] = useState(true);
   const [editCanExport, setEditCanExport] = useState(false);
@@ -111,21 +124,24 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
         email: cleanText(normalizedEmail, 160),
         fullName: cleanText(invName, 120),
         role: invRole,
+        ...(invRank ? { professionalRank: invRank } : {}),
         scope,
         isActive: true,
         invitedBy: user.uid,
         createdAt: serverTimestamp(),
       });
+      const rankNote = invRank ? ` — الرتبة المهنية: ${PROFESSIONAL_RANK_LABELS[invRank]}` : '';
       await logAudit(
         user,
         'permission_change',
         'user_invites',
         normalizedEmail,
-        `دعوة عضو جديد (${invName}) بدور ${USER_ROLE_LABELS[invRole]}`
+        `دعوة عضو جديد (${invName}) بدور ${USER_ROLE_LABELS[invRole]}${rankNote}`
       );
       setInviteOpen(false);
       setInvEmail('');
       setInvName('');
+      setInvRank('');
       await onRefresh();
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `user_invites/${normalizedEmail}`);
@@ -150,6 +166,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
   const openEditUser = (u: UserProfile) => {
     setEditingUser(u);
     setEditRole(u.role);
+    setEditRank(u.professionalRank ?? '');
     setEditScope(u.scope);
     setEditActive(u.isActive);
     setEditCanExport(Boolean(u.canExport));
@@ -163,6 +180,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
     try {
       await updateDoc(doc(db, 'users', editingUser.uid), {
         role: editingUser.uid === user.uid ? 'owner' : editRole,
+        professionalRank: editRank ? editRank : deleteField(),
         scope: editRole === 'associate_lawyer' ? 'assigned_only' : editScope,
         isActive: editingUser.uid === user.uid ? true : editActive,
         canExport: editCanExport,
@@ -170,12 +188,13 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
         canViewFinancials: ['owner', 'senior_lawyer', 'accountant'].includes(editRole),
         updatedAt: serverTimestamp(),
       });
+      const rankSummary = editRank ? ` — الرتبة المهنية: ${PROFESSIONAL_RANK_LABELS[editRank]}` : '';
       await logAudit(
         user,
         'permission_change',
         'users',
         editingUser.uid,
-        `تعديل صلاحيات ${editingUser.fullName} إلى دور ${USER_ROLE_LABELS[editRole]} (${editActive ? 'فعّال' : 'معطّل'})`
+        `تعديل صلاحيات ${editingUser.fullName} إلى دور ${USER_ROLE_LABELS[editRole]}${rankSummary} (${editActive ? 'فعّال' : 'معطّل'})`
       );
       setEditingUser(null);
       await onRefresh();
@@ -226,7 +245,8 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
             <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
               <tr>
                 <th className="py-3 px-4 font-medium">الاسم والبريد الإلكتروني</th>
-                <th className="py-3 px-4 font-medium">الدور الوظيفي</th>
+                <th className="py-3 px-4 font-medium">الدور الأمني</th>
+                <th className="py-3 px-4 font-medium">الرتبة المهنية</th>
                 <th className="py-3 px-4 font-medium">نطاق القضايا</th>
                 <th className="py-3 px-4 font-medium">المساعد الذكي</th>
                 <th className="py-3 px-4 font-medium">الحالة</th>
@@ -242,6 +262,9 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                   </td>
                   <td className="py-3 px-4 text-xs font-medium text-slate-700 dark:text-slate-300">
                     {USER_ROLE_LABELS[u.role]}
+                  </td>
+                  <td className="py-3 px-4 text-xs text-slate-700 dark:text-slate-300">
+                    {u.professionalRank ? PROFESSIONAL_RANK_LABELS[u.professionalRank] : '—'}
                   </td>
                   <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-400">
                     {u.scope === 'all_office' ? 'كامل المكتب' : 'القضايا المعيّنة فقط'}
@@ -288,6 +311,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                   <div className="text-sm font-semibold text-slate-900 dark:text-white">{inv.fullName}</div>
                   <div className="text-xs text-slate-500 font-mono">
                     {inv.email} • {USER_ROLE_LABELS[inv.role]}
+                    {inv.professionalRank ? ` • ${PROFESSIONAL_RANK_LABELS[inv.professionalRank]}` : ''}
                   </div>
                 </div>
                 <button
@@ -342,6 +366,33 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
         </div>
       </div>
 
+      {/* Professional Ranks Hierarchy Reference (Organizational Only) */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+            التدرّج المهني للرتب داخل المكتب (تصنيف تنظيمي مستقل عن الأدوار الأمنية)
+          </h2>
+        </div>
+        <div className="p-5 space-y-3 text-xs text-slate-600 dark:text-slate-300">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {PROFESSIONAL_RANK_OPTIONS.map((rankKey, idx) => (
+              <div
+                key={rankKey}
+                className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+              >
+                <div className="text-[11px] text-slate-500">المستوى {idx + 1}</div>
+                <div className="font-bold text-slate-900 dark:text-white mt-0.5">
+                  {PROFESSIONAL_RANK_LABELS[rankKey]}
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            الرتبة المهنية تصنيف تنظيمي لبيان التدرّج المهني داخل المكتب فقط، ولا تمنح صلاحيات أمنية إضافية ولا تتجاوز الدور الأمني المعتمد في قواعد Firestore Security Rules.
+          </p>
+        </div>
+      </div>
+
       {/* Invite Modal */}
       <Modal
         open={inviteOpen}
@@ -380,7 +431,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className={labelClass}>الدور الوظيفي</label>
+              <label className={labelClass}>الدور الأمني</label>
               <select
                 value={invRole}
                 onChange={(e) => {
@@ -408,6 +459,21 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                 <option value="assigned_only">القضايا المعيّنة له فقط</option>
               </select>
             </div>
+          </div>
+          <div>
+            <label className={labelClass}>الرتبة المهنية (تصنيف مهني اختياري مستقل عن الدور الأمني)</label>
+            <select
+              value={invRank}
+              onChange={(e) => setInvRank(e.target.value as ProfessionalRank | '')}
+              className={inputClass}
+            >
+              <option value="">بدون رتبة محددة</option>
+              {PROFESSIONAL_RANK_OPTIONS.map((rankKey) => (
+                <option key={rankKey} value={rankKey}>
+                  {PROFESSIONAL_RANK_LABELS[rankKey]}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
             <button
@@ -438,7 +504,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
           <form onSubmit={handleSaveUser} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className={labelClass}>الدور الوظيفي</label>
+                <label className={labelClass}>الدور الأمني</label>
                 <select
                   value={editRole}
                   onChange={(e) => setEditRole(e.target.value as UserRole)}
@@ -464,6 +530,22 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                   <option value="assigned_only">القضايا المعيّنة فقط</option>
                 </select>
               </div>
+            </div>
+
+            <div>
+              <label className={labelClass}>الرتبة المهنية (تصنيف مهني اختياري مستقل عن الدور الأمني)</label>
+              <select
+                value={editRank}
+                onChange={(e) => setEditRank(e.target.value as ProfessionalRank | '')}
+                className={inputClass}
+              >
+                <option value="">بدون رتبة محددة</option>
+                {PROFESSIONAL_RANK_OPTIONS.map((rankKey) => (
+                  <option key={rankKey} value={rankKey}>
+                    {PROFESSIONAL_RANK_LABELS[rankKey]}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="space-y-2.5 pt-2">

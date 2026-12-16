@@ -17,6 +17,7 @@ import type {
   PoaType,
   ProcedureStatus,
   ProcedureType,
+  ProfessionalRank,
   RulingOutcome,
   RulingType,
   TaskPriority,
@@ -75,6 +76,48 @@ export const USER_ROLE_LABELS: Record<UserRole, string> = {
   secretary: 'سكرتير قانوني وإداري',
   accountant: 'محاسب مالي',
 };
+
+/**
+ * الرتب المهنية التنظيمية داخل المكتب (مستقلة تماماً عن الأدوار الأمنية الخمسة في Firestore Rules):
+ * 1. متدرب أول (senior_trainee) — أعلى من محامٍ ثانٍ
+ * 2. محامٍ ثانٍ (second_lawyer) — أعلى من محامٍ متدرب / مساعد وأدنى من متدرب أول
+ * 3. محامٍ متدرب / مساعد (associate_trainee) — أدنى من محامٍ ثانٍ
+ */
+export const PROFESSIONAL_RANK_LABELS: Record<ProfessionalRank, string> = {
+  senior_trainee: 'متدرب أول',
+  second_lawyer: 'محامٍ ثانٍ',
+  associate_trainee: 'محامٍ متدرب / مساعد',
+};
+
+export const PROFESSIONAL_RANK_ORDER: Record<ProfessionalRank, number> = {
+  senior_trainee: 3,
+  second_lawyer: 2,
+  associate_trainee: 1,
+};
+
+export const PROFESSIONAL_RANK_OPTIONS: readonly ProfessionalRank[] = [
+  'senior_trainee',
+  'second_lawyer',
+  'associate_trainee',
+] as const;
+
+export function compareProfessionalRanks(a: ProfessionalRank, b: ProfessionalRank): number {
+  return PROFESSIONAL_RANK_ORDER[a] - PROFESSIONAL_RANK_ORDER[b];
+}
+
+export function isProfessionalRankHigher(a: ProfessionalRank, b: ProfessionalRank): boolean {
+  return PROFESSIONAL_RANK_ORDER[a] > PROFESSIONAL_RANK_ORDER[b];
+}
+
+export function getProfessionalRankLabel(rank?: ProfessionalRank | null): string {
+  return rank ? PROFESSIONAL_RANK_LABELS[rank] : '—';
+}
+
+export function formatUserRankDisplay(user: { role: UserRole; professionalRank?: ProfessionalRank }): string {
+  const roleLabel = USER_ROLE_LABELS[user.role];
+  if (!user.professionalRank) return roleLabel;
+  return `${roleLabel} — ${PROFESSIONAL_RANK_LABELS[user.professionalRank]}`;
+}
 
 export const CLIENT_TYPE_LABELS: Record<ClientType, string> = {
   individual: 'فرد',

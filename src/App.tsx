@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -7,9 +7,16 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
+import { AlertTriangle, CheckCircle2, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { auth, googleProvider, verifyFirestoreConnection } from './lib/firebase';
 import { bootstrapOrLoadUserProfile, loadOfficeData } from './lib/firestoreService';
 import { canAccessModule } from './lib/permissions';
+import {
+  runActivityTriggeredDailyBackup,
+  shouldTriggerAutoDailyBackupForToday,
+} from './lib/autoDailyBackupManager';
+import { loadAutoBackupDevicePassphrase } from './lib/localBackupArchiveDb';
+import { sanitizeBackupErrorMessage } from './lib/backupEngine';
 import type { LegalDocument, ModuleId, OfficeDataBundle, UserProfile } from './types/legal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppShell } from './components/AppShell';
@@ -30,6 +37,13 @@ import { AuditLogsView } from './modules/AuditLogsView';
 import { SettingsView } from './modules/SettingsView';
 
 const TRIAL_ADMIN_EMAIL = 'admin@hamza-law.jo';
+
+interface AutoBackupBannerState {
+  kind: 'running' | 'success' | 'needs_unlock' | 'failed';
+  ammanDate: string;
+  messageAr: string;
+  backupId?: string;
+}
 
 const EMPTY_BUNDLE: OfficeDataBundle = {
   settings: null,
@@ -61,9 +75,17 @@ function AppContent() {
   const [data, setData] = useState<OfficeDataBundle>(EMPTY_BUNDLE);
   const [loadingData, setLoadingData] = useState(false);
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'trash' | 'backup'>('general');
   const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
   const [aiPreloadCaseId, setAiPreloadCaseId] = useState<string | null>(null);
   const [aiPreloadDoc, setAiPreloadDoc] = useState<LegalDocument | null>(null);
+
+  // Activity-triggered automatic daily backup banner (Owner-only, strictly non-blocking)
+  const [autoBackupBanner, setAutoBackupBanner] = useState<AutoBackupBannerState | null>(null);
+  const [autoBackupDismissed, setAutoBackupDismissed] = useState(false);
+  const autoBackupCheckedUidRef = useRef<string | null>(null);
+  const autoBackupInFlightRef = useRef(false);
+  const autoBackupLastCheckMsRef = useRef(0);
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
@@ -98,11 +120,114 @@ function AppContent() {
     }
   }, []);
 
+  const executeBackgroundDailyBackup = useCallback(
+    async (profile: UserProfile, forceRetry = false) => {
+      if (profile.role !== 'owner' || !profile.isActive) return;
+      if (autoBackupInFlightRef.current) return;
+      autoBackupInFlightRef.current = true;
+      autoBackupLastCheckMsRef.current = Date.now();
+      try {
+        const check = await shouldTriggerAutoDailyBackupForToday({ actor: profile });
+        if (!check.needed && !forceRetry) {
+          return;
+        }
+        const ammanDate = check.ammanDate || '';
+        const passphrase = await loadAutoBackupDevicePassphrase();
+        if (!passphrase) {
+          setAutoBackupDismissed(false);
+          setAutoBackupBanner({
+            kind: 'needs_unlock',
+            ammanDate,
+            messageAr: `لم تُنشأ نسخة احتياطية كاملة ليوم ${ammanDate} (توقيت الأردن) بعد. فعّل النسخ التلقائي على هذا الجهاز أو أنشئ نسخة كاملة من إعدادات النسخ الاحتياطي — لن يتأثر عملك اليومي.`,
+          });
+          return;
+        }
+
+        setAutoBackupDismissed(false);
+        setAutoBackupBanner({
+          kind: 'running',
+          ammanDate,
+          messageAr: `جارٍ إنشاء النسخة الاحتياطية اليومية الكاملة (${ammanDate} — توقيت الأردن) في الخلفية دون تعطيل العمل...`,
+        });
+
+        const result = await runActivityTriggeredDailyBackup({
+          actor: profile,
+          passphrase,
+          mode: 'daily_auto_activity',
+        });
+
+        if (result.status === 'verified_approved') {
+          setAutoBackupBanner({
+            kind: 'success',
+            ammanDate: result.ammanDate,
+            backupId: result.backupId,
+            messageAr: `تم إنشاء واعتماد النسخة الاحتياطية اليومية الكاملة ليوم ${result.ammanDate} بنجاح (${result.artifact?.totalAllFirestoreDocs ?? 0} سجل Firestore + ${result.artifact?.attachmentsCount ?? 0} مرفق ثنائي).`,
+          });
+          // Silently update data bundle in background without blocking interaction
+          void loadOfficeData(profile)
+            .then((bundle) => setData(bundle))
+            .catch(() => {});
+        } else {
+          // Already backed up today, superseded by newer valid backup, or another device holds lock
+          setAutoBackupBanner(null);
+        }
+      } catch (err) {
+        const safeMsg = sanitizeBackupErrorMessage(
+          err,
+          'تعذّر إكمال النسخة الاحتياطية اليومية التلقائية.'
+        );
+        setAutoBackupDismissed(false);
+        setAutoBackupBanner({
+          kind: 'failed',
+          ammanDate: '',
+          messageAr: `فشل النسخ الاحتياطي اليومي التلقائي: ${safeMsg} (تم الحفاظ على آخر نسخة احتياطية صالحة ومعتمدة دون أي تعديل أو فقدان).`,
+        });
+      } finally {
+        autoBackupInFlightRef.current = false;
+      }
+    },
+    []
+  );
+
+  // Trigger non-blocking automatic daily backup check on Admin's first activity of a new Jordan day
+  // (including when an already-open Admin tab resumes activity after midnight Asia/Amman).
+  useEffect(() => {
+    if (!userProfile || userProfile.role !== 'owner' || !userProfile.isActive) {
+      autoBackupCheckedUidRef.current = null;
+      autoBackupInFlightRef.current = false;
+      setAutoBackupBanner(null);
+      return;
+    }
+
+    let timer: number | undefined;
+    if (autoBackupCheckedUidRef.current !== userProfile.uid) {
+      autoBackupCheckedUidRef.current = userProfile.uid;
+      timer = window.setTimeout(() => {
+        void executeBackgroundDailyBackup(userProfile, false);
+      }, 1200);
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const elapsedMs = Date.now() - autoBackupLastCheckMsRef.current;
+      if (elapsedMs < 10 * 60 * 1000) return;
+      void executeBackgroundDailyBackup(userProfile, false);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [userProfile, executeBackgroundDailyBackup]);
+
   const handleAuthenticatedUser = useCallback(
     async (fbUser: User | null) => {
       if (!fbUser) {
         setUserProfile(null);
         setData(EMPTY_BUNDLE);
+        setAutoBackupBanner(null);
+        autoBackupCheckedUidRef.current = null;
         setAuthReady(true);
         return;
       }
@@ -207,14 +332,25 @@ function AppContent() {
     setData(EMPTY_BUNDLE);
     setActiveModule('dashboard');
     setSelectedCaseId(null);
+    setAutoBackupBanner(null);
+    autoBackupCheckedUidRef.current = null;
   };
 
   const handleSelectModule = (mod: ModuleId) => {
     if (!canAccessModule(userProfile, mod)) return;
+    if (mod === 'settings') {
+      setSettingsInitialTab('general');
+    }
     setActiveModule(mod);
     if (mod !== 'cases') {
       setSelectedCaseId(null);
     }
+  };
+
+  const handleOpenBackupSettings = () => {
+    if (!canAccessModule(userProfile, 'settings')) return;
+    setSettingsInitialTab('backup');
+    setActiveModule('settings');
   };
 
   const handleOpenCase = (caseId: string) => {
@@ -282,6 +418,65 @@ function AppContent() {
       refreshing={loadingData}
       onLogout={() => void handleLogout()}
     >
+      {userProfile.role === 'owner' && autoBackupBanner && !autoBackupDismissed && (
+        <div
+          className={`mb-4 p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2.5 ${
+            autoBackupBanner.kind === 'failed'
+              ? 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900 text-red-800 dark:text-red-200'
+              : autoBackupBanner.kind === 'success'
+                ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                : autoBackupBanner.kind === 'running'
+                  ? 'bg-sky-50 dark:bg-sky-950/30 border-sky-200 dark:border-sky-900 text-sky-900 dark:text-sky-200'
+                  : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900 text-amber-900 dark:text-amber-200'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            {autoBackupBanner.kind === 'failed' ? (
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+            ) : autoBackupBanner.kind === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : autoBackupBanner.kind === 'running' ? (
+              <RefreshCw className="w-4 h-4 shrink-0 animate-spin" />
+            ) : (
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+            )}
+            <span>{autoBackupBanner.messageAr}</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {autoBackupBanner.kind === 'failed' && (
+              <button
+                type="button"
+                onClick={() => void executeBackgroundDailyBackup(userProfile, true)}
+                className="px-3 py-1 rounded-lg bg-red-700 text-white font-semibold hover:bg-red-800 cursor-pointer"
+              >
+                إعادة المحاولة
+              </button>
+            )}
+            {(autoBackupBanner.kind === 'needs_unlock' ||
+              autoBackupBanner.kind === 'failed' ||
+              autoBackupBanner.kind === 'success') && (
+              <button
+                type="button"
+                onClick={handleOpenBackupSettings}
+                className="px-3 py-1 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-current/25 font-semibold hover:bg-white cursor-pointer"
+              >
+                إعدادات النسخ الاحتياطي
+              </button>
+            )}
+            {autoBackupBanner.kind !== 'running' && (
+              <button
+                type="button"
+                onClick={() => setAutoBackupDismissed(true)}
+                aria-label="إغلاق التنبيه"
+                className="p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {effectiveModule === 'dashboard' && (
         <DashboardView
           user={userProfile}
@@ -368,7 +563,12 @@ function AppContent() {
       )}
       {effectiveModule === 'audit_logs' && <AuditLogsView data={data} />}
       {effectiveModule === 'settings' && (
-        <SettingsView user={userProfile} data={data} onRefresh={handleRefresh} />
+        <SettingsView
+          user={userProfile}
+          data={data}
+          onRefresh={handleRefresh}
+          initialTab={settingsInitialTab}
+        />
       )}
     </AppShell>
   );

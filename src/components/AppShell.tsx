@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import type { ModuleId, OfficeDataBundle, UserProfile } from '../types/legal';
 import { canAccessModule } from '../lib/permissions';
-import { USER_ROLE_LABELS } from '../lib/jordanCatalog';
+import { PROFESSIONAL_RANK_LABELS, USER_ROLE_LABELS } from '../lib/jordanCatalog';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 import { GlobalSearchModal } from './GlobalSearchModal';
 import { NotificationsPopover } from './NotificationsPopover';
@@ -218,6 +218,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">{user.fullName}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
             {USER_ROLE_LABELS[user.role]}
+            {user.professionalRank ? ` • ${PROFESSIONAL_RANK_LABELS[user.professionalRank]}` : ''}
           </div>
         </div>
 

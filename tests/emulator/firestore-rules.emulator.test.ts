@@ -45,6 +45,20 @@ import {
   type PartyRef,
 } from '../../src/lib/partyAssignmentSync';
 import { fetchAuthorizedPartiesFromFirestore, type VerifiedUser } from '../../server';
+import os from 'node:os';
+import { Timestamp } from 'firebase/firestore';
+import {
+  BackupRestorePartialError,
+  buildBackupFile,
+  exportFreshBackupSourceFromDb,
+  parseAndVerifyBackup,
+  previewRestoreImpact,
+  restoreBackupPayload,
+} from '../../src/lib/firestoreService';
+import { BackupSecurityError, findForbiddenSecretsInPayload } from '../../src/lib/backupEngine';
+import { exportFirestoreViaRest, runDailyBackupCli } from '../../scripts/daily-backup';
+import { listBackupFilesSortedNewestFirst } from '../../src/lib/backupRotation';
+import type { UserProfile } from '../../src/types/legal';
 
 const PROJECT_ID = 'demo-hamzehlaw';
 let testEnv: RulesTestEnvironment;
@@ -1420,7 +1434,1946 @@ describe('Firestore Emulator LIVE Rules Enforcement (SEC-02)', () => {
     assert.ok(ownerParties.clients.some((c) => c.fullName === 'رامي حسن الطراونة'));
     assert.ok(ownerParties.clients.some((c) => c.fullName === 'عميل آخر'));
   });
+
+  it('SEC-02-A LIVE Emulator: protects ownerOnlyVerified from standalone/uncoordinated forgery (even by owner), blocks non-owners, blocks downgrades, and preserves confidential owner_only access', async () => {
+    const ownerDb = authDb('owner_uid', 'owner@hamza-law.jo');
+    const seniorDb = authDb('senior_uid', 'senior@hamza-law.jo');
+    const ownerStore = buildEmulatorCoordinatedStore(ownerDb as unknown as Firestore, 'owner');
+
+    // Seed an existing unverified ledger for client_1 (mirroring active case_1 -> assoc_1)
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'c__client_1'), {
+        partyCollection: 'clients',
+        partyId: 'client_1',
+        version: 1,
+        activeCaseLawyers: { case_1: 'assoc_1' },
+        lastCaseId: 'case_1',
+        ownerOnlyVerified: false,
+        updatedBy: 'owner_uid',
+      });
+    });
+
+    // (1) Owner attempting to flip ownerOnlyVerified alone on existing ledger MUST FAIL!
+    await assertFails(
+      updateDoc(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'c__client_1'), {
+        version: 2,
+        ownerOnlyVerified: true,
+        lastCaseId: 'case_1',
+        updatedBy: 'owner_uid',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // (1b) Owner attempting to create a brand-new ledger with ownerOnlyVerified: true referencing an untouched case MUST FAIL!
+    await assertFails(
+      setDoc(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'o__opp_1'), {
+        partyCollection: 'opponents',
+        partyId: 'opp_1',
+        version: 1,
+        activeCaseLawyers: { case_1: 'assoc_1' },
+        lastCaseId: 'case_1',
+        ownerOnlyVerified: true,
+        updatedBy: 'owner_uid',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // (2) Non-owner (senior_lawyer) attempting to set ownerOnlyVerified: true even inside a fully coordinated tx MUST FAIL!
+    await assertFails(
+      runTransaction(seniorDb, async (tx) => {
+        tx.update(doc(seniorDb, 'cases', 'case_1'), { assignedLawyerId: 'assoc_2', updatedAt: serverTimestamp() });
+        tx.update(doc(seniorDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'c__client_1'), {
+          version: 2,
+          activeCaseLawyers: { case_1: 'assoc_2' },
+          lastCaseId: 'case_1',
+          ownerOnlyVerified: true,
+          updatedBy: 'senior_uid',
+          updatedAt: serverTimestamp(),
+        });
+        tx.set(doc(seniorDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'o__opp_1'), {
+          partyCollection: 'opponents',
+          partyId: 'opp_1',
+          version: 1,
+          activeCaseLawyers: { case_1: 'assoc_2' },
+          lastCaseId: 'case_1',
+          ownerOnlyVerified: true,
+          updatedBy: 'senior_uid',
+          updatedAt: serverTimestamp(),
+        });
+        tx.update(doc(seniorDb, 'clients', 'client_1'), { assignedLawyerIds: ['assoc_2'], updatedAt: serverTimestamp() });
+        tx.update(doc(seniorDb, 'opponents', 'opp_1'), { assignedLawyerIds: ['assoc_2'], updatedAt: serverTimestamp() });
+      })
+    );
+
+    // (3a) Owner updating case + ledger (ownerOnlyVerified: true) WITHOUT updating linked party doc MUST FAIL!
+    await assertFails(
+      runTransaction(ownerDb, async (tx) => {
+        tx.update(doc(ownerDb, 'cases', 'case_1'), { assignedLawyerId: 'assoc_2', updatedAt: serverTimestamp() });
+        tx.update(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'c__client_1'), {
+          version: 2,
+          activeCaseLawyers: { case_1: 'assoc_2' },
+          lastCaseId: 'case_1',
+          ownerOnlyVerified: true,
+          updatedBy: 'owner_uid',
+          updatedAt: serverTimestamp(),
+        });
+        tx.set(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'o__opp_1'), {
+          partyCollection: 'opponents',
+          partyId: 'opp_1',
+          version: 1,
+          activeCaseLawyers: { case_1: 'assoc_2' },
+          lastCaseId: 'case_1',
+          ownerOnlyVerified: false,
+          updatedBy: 'owner_uid',
+          updatedAt: serverTimestamp(),
+        });
+        // Intentionally omitting clients/client_1 update -> MUST fail!
+        tx.update(doc(ownerDb, 'opponents', 'opp_1'), { assignedLawyerIds: ['assoc_1', 'assoc_2'], updatedAt: serverTimestamp() });
+      })
+    );
+
+    // (3b) Owner touching only a non-structural case field (title) + party (updatedAt) + flipping ownerOnlyVerified MUST FAIL!
+    await assertFails(
+      runTransaction(ownerDb, async (tx) => {
+        tx.update(doc(ownerDb, 'cases', 'case_1'), { title: 'عنوان معدّل فقط', updatedAt: serverTimestamp() });
+        tx.update(doc(ownerDb, 'clients', 'client_1'), { updatedAt: serverTimestamp() });
+        tx.update(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'c__client_1'), {
+          version: 2,
+          activeCaseLawyers: { case_1: 'assoc_1' },
+          lastCaseId: 'case_1',
+          ownerOnlyVerified: true,
+          updatedBy: 'owner_uid',
+          updatedAt: serverTimestamp(),
+        });
+      })
+    );
+
+    // (4 & 5) While legacy un-ledgered case_owner_only exists on client_1 for assoc_1,
+    //         owner's coordinated edit keeps ownerOnlyVerified: false AND preserves assoc_1's access!
+    const ownerEditWithLegacySecret = await executeCoordinatedCasePartyMutation(
+      {
+        caseId: 'case_1',
+        actorUid: 'owner_uid',
+        actorIsOwner: true,
+        previousCaseHint: { id: 'case_1', clientId: 'client_1', opponentIds: ['opp_1'], assignedLawyerId: 'assoc_1', isDeleted: false },
+        nextCase: { id: 'case_1', clientId: 'client_1', opponentIds: ['opp_1'], assignedLawyerId: 'assoc_2', isDeleted: false },
+        caseWrite: { kind: 'update', caseId: 'case_1', payload: { assignedLawyerId: 'assoc_2', updatedAt: serverTimestamp() } },
+      },
+      ownerStore
+    );
+    assert.equal(ownerEditWithLegacySecret.ok, true, `Owner edit failed: ${JSON.stringify(ownerEditWithLegacySecret.failures)}`);
+    const ledgerBeforeSecretHandled = await getDoc(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'c__client_1'));
+    assert.equal(ledgerBeforeSecretHandled.data()?.ownerOnlyVerified, false, 'Must stay Fail-Closed while un-ledgered owner_only case remains');
+    await assertSucceeds(getDoc(doc(authDb('assoc_1', 'assoc1@hamza-law.jo'), 'clients', 'client_1')));
+
+    // Now owner handles legacy case_owner_only via coordinated mutation -> seals ownerOnlyVerified: true atomically!
+    const ownerSealViaSecretCase = await executeCoordinatedCasePartyMutation(
+      {
+        caseId: 'case_owner_only',
+        actorUid: 'owner_uid',
+        actorIsOwner: true,
+        previousCaseHint: { id: 'case_owner_only', clientId: 'client_1', opponentIds: ['opp_1'], assignedLawyerId: 'assoc_1', isDeleted: false },
+        nextCase: { id: 'case_owner_only', clientId: 'client_1', opponentIds: ['opp_1'], assignedLawyerId: 'assoc_1', isDeleted: true },
+        caseWrite: { kind: 'update', caseId: 'case_owner_only', payload: { isDeleted: true, updatedAt: serverTimestamp() } },
+      },
+      ownerStore
+    );
+    assert.equal(ownerSealViaSecretCase.ok, true, `Owner coordinated seal failed: ${JSON.stringify(ownerSealViaSecretCase.failures)}`);
+    const ledgerSealed = await getDoc(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'c__client_1'));
+    assert.equal(ledgerSealed.data()?.ownerOnlyVerified, true);
+
+    // (6) Downgrading ownerOnlyVerified from true -> false (even by owner inside a coordinated tx) MUST FAIL!
+    const currentVersion = ledgerSealed.data()?.version as number;
+    await assertFails(
+      runTransaction(ownerDb, async (tx) => {
+        tx.update(doc(ownerDb, 'cases', 'case_1'), { assignedLawyerId: 'assoc_1', updatedAt: serverTimestamp() });
+        tx.update(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'c__client_1'), {
+          version: currentVersion + 1,
+          activeCaseLawyers: { case_1: 'assoc_1' },
+          lastCaseId: 'case_1',
+          ownerOnlyVerified: false,
+          updatedBy: 'owner_uid',
+          updatedAt: serverTimestamp(),
+        });
+        tx.update(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'o__opp_1'), {
+          version: currentVersion + 1,
+          activeCaseLawyers: { case_1: 'assoc_1' },
+          lastCaseId: 'case_1',
+          ownerOnlyVerified: true,
+          updatedBy: 'owner_uid',
+          updatedAt: serverTimestamp(),
+        });
+        tx.update(doc(ownerDb, 'clients', 'client_1'), { assignedLawyerIds: ['assoc_1'], updatedAt: serverTimestamp() });
+        tx.update(doc(ownerDb, 'opponents', 'opp_1'), { assignedLawyerIds: ['assoc_1'], updatedAt: serverTimestamp() });
+      })
+    );
+  });
+
+  it('SEC-02-B LIVE Emulator: enforces EXACT set match between assignedLawyerIds and ledger.activeCaseLawyers when ownerOnlyVerified == true across clients, opponents, and POAs', async () => {
+    const ownerDb = authDb('owner_uid', 'owner@hamza-law.jo');
+    const seniorDb = authDb('senior_uid', 'senior@hamza-law.jo');
+    const seniorStore = buildEmulatorCoordinatedStore(seniorDb as unknown as Firestore, 'senior_lawyer');
+
+    // Seed clean state: case_1 references client_1, opp_1, poa_1 for assoc_1; all 3 ledgers are sealed (ownerOnlyVerified: true).
+    // Move case_owner_only to client_2/opp_2/assoc_2 so we can also confirm owner_only isolation is untouched.
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'cases', 'case_1'), makeCaseDoc({
+        clientId: 'client_1',
+        opponentIds: ['opp_1'],
+        poaId: 'poa_1',
+        assignedLawyerId: 'assoc_1',
+        confidentialityLevel: 'normal',
+      }));
+      await setDoc(doc(db, 'cases', 'case_owner_only'), makeCaseDoc({
+        caseNumber: '999/2026',
+        clientId: 'client_2',
+        opponentIds: ['opp_2'],
+        assignedLawyerId: 'assoc_2',
+        confidentialityLevel: 'owner_only',
+      }));
+      await setDoc(doc(db, 'clients', 'client_1'), makeClientDoc({ assignedLawyerIds: ['assoc_1'] }));
+      await setDoc(doc(db, 'opponents', 'opp_1'), makeOpponentDoc({ assignedLawyerIds: ['assoc_1'] }));
+      await setDoc(doc(db, 'power_of_attorneys', 'poa_1'), makePoaDoc({ assignedLawyerIds: ['assoc_1'] }));
+
+      for (const [lid, col, pid] of [
+        ['c__client_1', 'clients', 'client_1'],
+        ['o__opp_1', 'opponents', 'opp_1'],
+        ['p__poa_1', 'power_of_attorneys', 'poa_1'],
+      ] as const) {
+        await setDoc(doc(db, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, lid), {
+          partyCollection: col,
+          partyId: pid,
+          version: 1,
+          activeCaseLawyers: { case_1: 'assoc_1' },
+          lastCaseId: 'case_1',
+          ownerOnlyVerified: true,
+          updatedBy: 'owner_uid',
+        });
+      }
+    });
+
+    // (1) Keeping stale/revoked assoc_1 after reassigning case_1 -> assoc_2 MUST FAIL on clients, opponents, AND POAs!
+    for (const staleTarget of ['clients', 'opponents', 'power_of_attorneys'] as const) {
+      await assertFails(
+        runTransaction(ownerDb, async (tx) => {
+          tx.update(doc(ownerDb, 'cases', 'case_1'), { assignedLawyerId: 'assoc_2', updatedAt: serverTimestamp() });
+          tx.update(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'c__client_1'), {
+            version: 2,
+            activeCaseLawyers: { case_1: 'assoc_2' },
+            lastCaseId: 'case_1',
+            ownerOnlyVerified: true,
+            updatedBy: 'owner_uid',
+            updatedAt: serverTimestamp(),
+          });
+          tx.update(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'o__opp_1'), {
+            version: 2,
+            activeCaseLawyers: { case_1: 'assoc_2' },
+            lastCaseId: 'case_1',
+            ownerOnlyVerified: true,
+            updatedBy: 'owner_uid',
+            updatedAt: serverTimestamp(),
+          });
+          tx.update(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'p__poa_1'), {
+            version: 2,
+            activeCaseLawyers: { case_1: 'assoc_2' },
+            lastCaseId: 'case_1',
+            ownerOnlyVerified: true,
+            updatedBy: 'owner_uid',
+            updatedAt: serverTimestamp(),
+          });
+          tx.update(doc(ownerDb, 'clients', 'client_1'), {
+            assignedLawyerIds: staleTarget === 'clients' ? ['assoc_1', 'assoc_2'] : ['assoc_2'],
+            updatedAt: serverTimestamp(),
+          });
+          tx.update(doc(ownerDb, 'opponents', 'opp_1'), {
+            assignedLawyerIds: staleTarget === 'opponents' ? ['assoc_1', 'assoc_2'] : ['assoc_2'],
+            updatedAt: serverTimestamp(),
+          });
+          tx.update(doc(ownerDb, 'power_of_attorneys', 'poa_1'), {
+            assignedLawyerIds: staleTarget === 'power_of_attorneys' ? ['assoc_1', 'assoc_2'] : ['assoc_2'],
+            updatedAt: serverTimestamp(),
+          });
+        })
+      );
+    }
+
+    // (1b) Soft-deleting case_1 and updating ledgers to empty WITHOUT revoking assoc_1 from party MUST FAIL!
+    await assertFails(
+      runTransaction(ownerDb, async (tx) => {
+        tx.update(doc(ownerDb, 'cases', 'case_1'), { isDeleted: true, updatedAt: serverTimestamp() });
+        tx.update(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'c__client_1'), {
+          version: 2,
+          activeCaseLawyers: {},
+          lastCaseId: 'case_1',
+          ownerOnlyVerified: true,
+          updatedBy: 'owner_uid',
+          updatedAt: serverTimestamp(),
+        });
+        tx.update(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'o__opp_1'), {
+          version: 2,
+          activeCaseLawyers: {},
+          lastCaseId: 'case_1',
+          ownerOnlyVerified: true,
+          updatedBy: 'owner_uid',
+          updatedAt: serverTimestamp(),
+        });
+        tx.update(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'p__poa_1'), {
+          version: 2,
+          activeCaseLawyers: {},
+          lastCaseId: 'case_1',
+          ownerOnlyVerified: true,
+          updatedBy: 'owner_uid',
+          updatedAt: serverTimestamp(),
+        });
+        // Leaving clients/client_1 untouched with stale ['assoc_1'] -> MUST fail!
+        tx.update(doc(ownerDb, 'opponents', 'opp_1'), { assignedLawyerIds: [], updatedAt: serverTimestamp() });
+        tx.update(doc(ownerDb, 'power_of_attorneys', 'poa_1'), { assignedLawyerIds: [], updatedAt: serverTimestamp() });
+      })
+    );
+
+    // (2) Adding an unauthorized lawyer (assoc_2 not in ledger) on clients, opponents, or POAs MUST FAIL!
+    await assertFails(updateDoc(doc(ownerDb, 'clients', 'client_1'), { assignedLawyerIds: ['assoc_1', 'assoc_2'], updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(ownerDb, 'opponents', 'opp_1'), { assignedLawyerIds: ['assoc_1', 'assoc_2'], updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(ownerDb, 'power_of_attorneys', 'poa_1'), { assignedLawyerIds: ['assoc_1', 'assoc_2'], updatedAt: serverTimestamp() }));
+
+    // (3) Clean coordinated transfer of sole case_1 from assoc_1 -> assoc_2 MUST SUCCEED across all 3 collections!
+    const cleanTransfer = await executeCoordinatedCasePartyMutation(
+      {
+        caseId: 'case_1',
+        actorUid: 'senior_uid',
+        actorIsOwner: false,
+        previousCaseHint: { id: 'case_1', clientId: 'client_1', opponentIds: ['opp_1'], poaId: 'poa_1', assignedLawyerId: 'assoc_1', isDeleted: false },
+        nextCase: { id: 'case_1', clientId: 'client_1', opponentIds: ['opp_1'], poaId: 'poa_1', assignedLawyerId: 'assoc_2', isDeleted: false },
+        caseWrite: { kind: 'update', caseId: 'case_1', payload: { assignedLawyerId: 'assoc_2', updatedAt: serverTimestamp() } },
+      },
+      seniorStore
+    );
+    assert.equal(cleanTransfer.ok, true, `Clean coordinated transfer failed: ${JSON.stringify(cleanTransfer.failures)}`);
+
+    // assoc_1 is now revoked from all 3 parties; assoc_2 now has access to all 3; owner_only remains strictly protected!
+    await assertFails(getDoc(doc(authDb('assoc_1', 'assoc1@hamza-law.jo'), 'clients', 'client_1')));
+    await assertFails(getDoc(doc(authDb('assoc_1', 'assoc1@hamza-law.jo'), 'opponents', 'opp_1')));
+    await assertFails(getDoc(doc(authDb('assoc_1', 'assoc1@hamza-law.jo'), 'power_of_attorneys', 'poa_1')));
+    await assertSucceeds(getDoc(doc(authDb('assoc_2', 'assoc2@hamza-law.jo'), 'clients', 'client_1')));
+    await assertSucceeds(getDoc(doc(authDb('assoc_2', 'assoc2@hamza-law.jo'), 'opponents', 'opp_1')));
+    await assertSucceeds(getDoc(doc(authDb('assoc_2', 'assoc2@hamza-law.jo'), 'power_of_attorneys', 'poa_1')));
+    await assertFails(getDoc(doc(authDb('assoc_2', 'assoc2@hamza-law.jo'), 'cases', 'case_owner_only')));
+    await assertFails(getDoc(doc(seniorDb, 'cases', 'case_owner_only')));
+
+    // (4) Preserving a lawyer who has ANOTHER active case on the same party MUST SUCCEED!
+    // Create case_extra assigned to assoc_2 on client_1/opp_1/poa_1, then transfer case_1 back to assoc_1 -> BOTH assoc_1 & assoc_2 must remain!
+    const createExtra = await executeCoordinatedCasePartyMutation(
+      {
+        caseId: 'case_extra',
+        actorUid: 'senior_uid',
+        actorIsOwner: false,
+        previousCaseHint: null,
+        nextCase: { id: 'case_extra', clientId: 'client_1', opponentIds: ['opp_1'], poaId: 'poa_1', assignedLawyerId: 'assoc_2', isDeleted: false },
+        caseWrite: {
+          kind: 'create',
+          caseId: 'case_extra',
+          payload: {
+            ...makeCaseDoc({
+              caseNumber: '905/2026',
+              internalFileNumber: 'HS-2026-0905',
+              clientId: 'client_1',
+              opponentIds: ['opp_1'],
+              poaId: 'poa_1',
+              assignedLawyerId: 'assoc_2',
+              createdBy: 'senior_uid',
+            }),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+        },
+      },
+      seniorStore
+    );
+    assert.equal(createExtra.ok, true, `Create case_extra failed: ${JSON.stringify(createExtra.failures)}`);
+
+    const transferBack = await executeCoordinatedCasePartyMutation(
+      {
+        caseId: 'case_1',
+        actorUid: 'senior_uid',
+        actorIsOwner: false,
+        previousCaseHint: { id: 'case_1', clientId: 'client_1', opponentIds: ['opp_1'], poaId: 'poa_1', assignedLawyerId: 'assoc_2', isDeleted: false },
+        nextCase: { id: 'case_1', clientId: 'client_1', opponentIds: ['opp_1'], poaId: 'poa_1', assignedLawyerId: 'assoc_1', isDeleted: false },
+        caseWrite: { kind: 'update', caseId: 'case_1', payload: { assignedLawyerId: 'assoc_1', updatedAt: serverTimestamp() } },
+      },
+      seniorStore
+    );
+    assert.equal(transferBack.ok, true, `Transfer with second active case failed: ${JSON.stringify(transferBack.failures)}`);
+
+    const cSnap = await getDoc(doc(ownerDb, 'clients', 'client_1'));
+    assert.deepEqual(new Set(cSnap.data()?.assignedLawyerIds as string[]), new Set(['assoc_1', 'assoc_2']));
+    await assertSucceeds(getDoc(doc(authDb('assoc_1', 'assoc1@hamza-law.jo'), 'clients', 'client_1')));
+    await assertSucceeds(getDoc(doc(authDb('assoc_2', 'assoc2@hamza-law.jo'), 'clients', 'client_1')));
+  });
+
+  it('Professional Rank LIVE Emulator: validates professionalRank enum/invite integrity, blocks self-escalation, and confirms second_lawyer does NOT bypass associate_lawyer security boundaries', async () => {
+    const ownerDb = authDb('owner_uid', 'owner@hamza-law.jo');
+
+    // 1. Owner creates invite with professionalRank: 'second_lawyer' -> succeeds; invalid rank -> fails
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'user_invites', 'second@hamza-law.jo'), {
+        email: 'second@hamza-law.jo',
+        fullName: 'محامٍ ثانٍ تجريبي',
+        role: 'associate_lawyer',
+        professionalRank: 'second_lawyer',
+        scope: 'assigned_only',
+        isActive: true,
+        invitedBy: 'owner_uid',
+        createdAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(ownerDb, 'user_invites', 'invalid@hamza-law.jo'), {
+        email: 'invalid@hamza-law.jo',
+        fullName: 'رتبة غير صالحة',
+        role: 'associate_lawyer',
+        professionalRank: 'managing_partner',
+        scope: 'assigned_only',
+        isActive: true,
+        invitedBy: 'owner_uid',
+      })
+    );
+
+    // 2. Invited user CANNOT forge a higher professionalRank during first-time account activation
+    const secondUserDb = authDb('second_uid', 'second@hamza-law.jo');
+    await assertFails(
+      setDoc(doc(secondUserDb, 'users', 'second_uid'), {
+        uid: 'second_uid',
+        email: 'second@hamza-law.jo',
+        fullName: 'محامٍ ثانٍ تجريبي',
+        role: 'associate_lawyer',
+        professionalRank: 'senior_trainee',
+        scope: 'assigned_only',
+        isActive: true,
+      })
+    );
+
+    // Invited user activating with matching invited rank 'second_lawyer' MUST succeed
+    await assertSucceeds(
+      setDoc(doc(secondUserDb, 'users', 'second_uid'), {
+        uid: 'second_uid',
+        email: 'second@hamza-law.jo',
+        fullName: 'محامٍ ثانٍ تجريبي',
+        role: 'associate_lawyer',
+        professionalRank: 'second_lawyer',
+        scope: 'assigned_only',
+        isActive: true,
+      })
+    );
+
+    // 3. User CANNOT self-update their own professionalRank; ONLY owner can edit or clear it
+    await assertFails(updateDoc(doc(secondUserDb, 'users', 'second_uid'), { professionalRank: 'senior_trainee' }));
+    await assertSucceeds(updateDoc(doc(ownerDb, 'users', 'second_uid'), { professionalRank: 'senior_trainee', updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(ownerDb, 'users', 'second_uid'), { professionalRank: 'second_lawyer', updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(ownerDb, 'users', 'second_uid'), { professionalRank: 'invalid_rank' }));
+
+    // 4. Security boundaries: associate_lawyer with professionalRank: 'second_lawyer' (and even 'senior_trainee')
+    //    MUST NOT read unassigned clients/opponents/POAs/cases, owner_only cases, audit_logs, financial_entries,
+    //    or gain senior_lawyer/owner write capabilities!
+    for (const rankToTest of ['second_lawyer', 'senior_trainee'] as const) {
+      await assertSucceeds(updateDoc(doc(ownerDb, 'users', 'second_uid'), { professionalRank: rankToTest, updatedAt: serverTimestamp() }));
+
+      await assertFails(getDoc(doc(secondUserDb, 'clients', 'client_1')));
+      await assertFails(getDoc(doc(secondUserDb, 'opponents', 'opp_1')));
+      await assertFails(getDoc(doc(secondUserDb, 'power_of_attorneys', 'poa_1')));
+      await assertFails(getDoc(doc(secondUserDb, 'cases', 'case_1')));
+      await assertFails(getDoc(doc(secondUserDb, 'cases', 'case_owner_only')));
+      await assertFails(getDocs(collection(secondUserDb, 'clients')));
+      await assertFails(getDocs(collection(secondUserDb, 'audit_logs')));
+      await assertFails(getDocs(collection(secondUserDb, 'financial_entries')));
+      await assertFails(updateDoc(doc(secondUserDb, 'clients', 'client_1'), { assignedLawyerIds: ['assoc_1', 'second_uid'] }));
+      await assertFails(
+        setDoc(doc(secondUserDb, 'user_invites', 'unauth@hamza-law.jo'), {
+          email: 'unauth@hamza-law.jo',
+          fullName: 'غير مخول',
+          role: 'associate_lawyer',
+          scope: 'assigned_only',
+          isActive: true,
+          invitedBy: 'second_uid',
+        })
+      );
+    }
+
+    // 5. Owner clearing professionalRank via deleteField() succeeds (backward-compatible)
+    await assertSucceeds(updateDoc(doc(ownerDb, 'users', 'second_uid'), { professionalRank: deleteField(), updatedAt: serverTimestamp() }));
+  });
+
+  it('BACKUP & RESTORE LIVE Emulator: full encrypted backup, clean-DB restore with coordinated ledgers, skip_existing live-data protection, and daily REST CLI rotation', async () => {
+    const ownerDb = authDb('owner_uid', 'owner@hamza-law.jo') as unknown as Firestore;
+    const ownerProfile: UserProfile = {
+      uid: 'owner_uid',
+      email: 'owner@hamza-law.jo',
+      fullName: 'المحامي حمزه الشرعة',
+      role: 'owner',
+      scope: 'all_office',
+      isActive: true,
+    };
+    const passphrase = 'HamzehLaw#Emulator2026!Key';
+
+    // Seed complete schema-valid office dataset across collections + Timestamps
+    const fixedTs = new Timestamp(1740000000, 123000000);
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'office_settings', 'primary'), {
+        officeName: 'مكتب المحامي حمزه الشرعة — اختبار',
+        appDisplayName: 'مكتبي القانوني',
+        currency: 'JOD',
+        storageMode: 'spark_metadata_only',
+        aiEnabled: true,
+        aiRequirePiiRedaction: true,
+        updatedBy: 'owner_uid',
+      });
+      await setDoc(doc(db, 'clients', 'client_1'), {
+        ...makeClientDoc({ assignedLawyerIds: ['assoc_1'], createdAt: fixedTs }),
+      });
+      await setDoc(doc(db, 'opponents', 'opp_1'), {
+        ...makeOpponentDoc({ assignedLawyerIds: ['assoc_1'], createdAt: fixedTs }),
+      });
+      await setDoc(doc(db, 'power_of_attorneys', 'poa_1'), {
+        poaNumber: 'POA-2026-01',
+        poaType: 'special_case',
+        clientId: 'client_1',
+        clientNameSnapshot: 'أحمد محمود الشرعة',
+        notaryOffice: 'كاتب عدل عمّان',
+        issueDate: '2026-01-10',
+        status: 'active',
+        assignedLawyerIds: ['assoc_1'],
+        isDeleted: false,
+        createdBy: 'owner_uid',
+        createdAt: fixedTs,
+      });
+      await setDoc(doc(db, 'power_of_attorneys', 'poa_2'), {
+        poaNumber: 'POA-2026-02',
+        poaType: 'general',
+        clientId: 'client_2',
+        clientNameSnapshot: 'عميل آخر',
+        notaryOffice: 'كاتب عدل عمّان',
+        issueDate: '2026-01-11',
+        status: 'active',
+        assignedLawyerIds: ['assoc_2'],
+        isDeleted: false,
+        createdBy: 'owner_uid',
+        createdAt: fixedTs,
+      });
+      await setDoc(doc(db, 'cases', 'case_1'), {
+        ...makeCaseDoc({
+          poaId: 'poa_1',
+          assignedLawyerId: 'assoc_1',
+          confidentialityLevel: 'normal',
+          createdAt: fixedTs,
+        }),
+      });
+      await setDoc(doc(db, 'cases', 'case_owner_only'), {
+        ...makeCaseDoc({
+          caseNumber: '999/2026',
+          internalFileNumber: 'HS-2026-0999',
+          clientId: 'client_2',
+          clientNameSnapshot: 'عميل آخر',
+          opponentIds: ['opp_2'],
+          opponentNamesSnapshot: ['خصم آخر'],
+          assignedLawyerId: 'owner_uid',
+          assignedLawyerName: 'المحامي حمزه الشرعة',
+          confidentialityLevel: 'owner_only',
+          createdAt: fixedTs,
+        }),
+      });
+      await setDoc(doc(db, 'hearings', 'hr_1'), {
+        caseId: 'case_1',
+        assignedLawyerId: 'assoc_1',
+        hearingDate: '2026-05-15',
+        hearingTime: '10:30',
+        purpose: 'جلسة مرافعة',
+        status: 'scheduled',
+        isDeleted: false,
+        createdBy: 'owner_uid',
+        createdAt: fixedTs,
+      });
+      await setDoc(doc(db, 'procedures', 'proc_1'), {
+        caseId: 'case_1',
+        assignedLawyerId: 'assoc_1',
+        procedureType: 'memorandum',
+        title: 'تقديم مذكرة دفاع',
+        dueDate: '2026-05-10',
+        isStatutoryDeadline: true,
+        status: 'pending',
+        isDeleted: false,
+        createdBy: 'owner_uid',
+      });
+      await setDoc(doc(db, 'documents', 'doc_1'), {
+        caseId: 'case_1',
+        clientId: 'client_1',
+        assignedLawyerId: 'assoc_1',
+        title: 'لائحة الدعوى',
+        category: 'pleading',
+        version: 1,
+        confidentialityLevel: 'normal',
+        storageMode: 'physical_archive_ref',
+        aiStatus: 'never_sent',
+        isDeleted: false,
+        createdBy: 'owner_uid',
+      });
+      await setDoc(doc(db, 'judgments', 'jdg_1'), {
+        caseId: 'case_1',
+        assignedLawyerId: 'assoc_1',
+        judgmentNumber: 'JDG-101/2026',
+        issueDate: '2026-06-01',
+        courtName: 'محكمة بداية حقوق عمّان',
+        rulingType: 'final',
+        outcome: 'favorable',
+        rulingSummary: 'الحكم لصالح المدعي',
+        isAppealable: true,
+        isDeleted: false,
+        createdBy: 'owner_uid',
+      });
+      await setDoc(doc(db, 'case_notes', 'note_1'), {
+        caseId: 'case_1',
+        assignedLawyerId: 'assoc_1',
+        content: 'ملاحظة قانونية داخلية',
+        visibility: 'lawyers_only',
+        isPinned: false,
+        isDeleted: false,
+        createdBy: 'owner_uid',
+      });
+      await setDoc(doc(db, 'case_timeline', 'tl_1'), {
+        caseId: 'case_1',
+        assignedLawyerId: 'assoc_1',
+        eventType: 'case_created',
+        summaryAr: 'إنشاء القضية 124/2026',
+        actorId: 'owner_uid',
+        actorName: 'المحامي حمزه الشرعة',
+        occurredAt: fixedTs,
+      });
+      await setDoc(doc(db, 'tasks', 'tsk_1'), {
+        title: 'متابعة التبليغ',
+        caseId: 'case_1',
+        assignedToUserId: 'assoc_1',
+        assignedByUserId: 'owner_uid',
+        priority: 'high',
+        dueDate: '2026-05-05',
+        status: 'todo',
+        isDeleted: false,
+      });
+      await setDoc(doc(db, 'financial_entries', 'fin_1'), {
+        entryType: 'fee_agreement',
+        caseId: 'case_1',
+        clientId: 'client_1',
+        amountJod: 2000,
+        entryDate: '2026-01-20',
+        paymentMethod: 'bank_transfer',
+        description: 'اتفاقية أتعاب',
+        isReimbursableByClient: false,
+        isDeleted: false,
+        createdBy: 'owner_uid',
+      });
+    });
+
+    // 1. Export fresh data directly from live Emulator & create verified encrypted backup
+    const freshSource = await exportFreshBackupSourceFromDb(ownerProfile, ownerDb);
+    const artifact = await buildBackupFile(ownerProfile, freshSource, passphrase, {
+      dbInstance: ownerDb,
+      mode: 'manual',
+    });
+    assert.equal(artifact.verified, true);
+    assert.ok(artifact.totalRecords >= 14);
+
+    // Check Owner-only `office_backup_status/primary` updated under live rules & `office_settings/primary` has no error leak
+    const backupStatusAfterManual = await getDoc(doc(ownerDb, 'office_backup_status', 'primary'));
+    assert.equal(backupStatusAfterManual.data()?.lastBackupStatus, 'success');
+    assert.equal(backupStatusAfterManual.data()?.lastBackupFileName, artifact.fileName);
+    const settingsAfterBackup = await getDoc(doc(ownerDb, 'office_settings', 'primary'));
+    assert.ok(settingsAfterBackup.data()?.lastBackupAt);
+    assert.equal(settingsAfterBackup.data()?.lastBackupError, undefined);
+
+    // Verify encrypted artifact & zero secrets
+    const verified = await parseAndVerifyBackup(artifact.content, passphrase);
+    assert.equal(verified.checksumValid, true);
+    assert.deepEqual(findForbiddenSecretsInPayload(verified.payload), []);
+
+    // 2. Also test Daily CLI REST export & disk rotation against live Firestore Emulator
+    const makeEmulatorJwt = (uid: string, email: string): string => {
+      const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+      const now = Math.floor(Date.now() / 1000);
+      const payload = Buffer.from(
+        JSON.stringify({
+          iss: `https://securetoken.google.com/${PROJECT_ID}`,
+          aud: PROJECT_ID,
+          auth_time: now,
+          user_id: uid,
+          sub: uid,
+          iat: now,
+          exp: now + 3600,
+          email,
+          email_verified: true,
+        })
+      ).toString('base64url');
+      return `${header}.${payload}.`;
+    };
+    const tmpDailyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hamzehlaw-emu-daily-'));
+    try {
+      const dailyRes = await runDailyBackupCli({
+        HAMZEHLAW_FIREBASE_PROJECT_ID: PROJECT_ID,
+        HAMZEHLAW_FIRESTORE_DATABASE_ID: '(default)',
+        FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080',
+        HAMZEHLAW_BACKUP_DIR: tmpDailyDir,
+        HAMZEHLAW_BACKUP_PASSPHRASE: passphrase,
+        HAMZEHLAW_BACKUP_RETENTION: '7',
+        HAMZEHLAW_BACKUP_ID_TOKEN: makeEmulatorJwt('owner_uid', 'owner@hamza-law.jo'),
+      });
+      assert.equal(dailyRes.ok, true, `Daily CLI failed on Emulator: ${dailyRes.errorMessage}`);
+      assert.equal(listBackupFilesSortedNewestFirst(tmpDailyDir).length, 1);
+      const statusAfterDaily = await getDoc(doc(ownerDb, 'office_backup_status', 'primary'));
+      assert.equal(statusAfterDaily.data()?.dailyBackupRetainedCount, 1);
+      assert.equal(statusAfterDaily.data()?.storageTargetKind, 'local_persistent');
+      assert.ok(statusAfterDaily.data()?.lastDailyBackupAt);
+      const settingsAfterDaily = await getDoc(doc(ownerDb, 'office_settings', 'primary'));
+      assert.equal(settingsAfterDaily.data()?.lastBackupError, undefined);
+    } finally {
+      fs.rmSync(tmpDailyDir, { recursive: true, force: true });
+    }
+
+    // 3. Wipe Firestore completely (simulate clean test recovery DB) and re-seed ONLY auth user profiles
+    await testEnv.clearFirestore();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', 'owner_uid'), {
+        uid: 'owner_uid',
+        email: 'owner@hamza-law.jo',
+        fullName: 'المحامي حمزه الشرعة',
+        role: 'owner',
+        scope: 'all_office',
+        isActive: true,
+      });
+      await setDoc(doc(db, 'users', 'assoc_1'), {
+        uid: 'assoc_1',
+        email: 'assoc1@hamza-law.jo',
+        fullName: 'المحامي المتدرب 1',
+        role: 'associate_lawyer',
+        scope: 'assigned_only',
+        isActive: true,
+      });
+    });
+
+    // 4. Preview restore impact on clean DB -> all records are new and schema-valid
+    const previewBefore = await previewRestoreImpact(ownerProfile, verified.payload, ownerDb);
+    assert.equal(previewBefore.valid, true, `Preview errors: ${previewBefore.validationErrors.join(', ')}`);
+    assert.equal(previewBefore.existingDocumentsCount, 0);
+    assert.equal(previewBefore.newDocumentsCount, verified.totalRecords);
+
+    // 5. Execute restore under LIVE firestore.rules -> all 12 collections + ledgers + office_settings restored!
+    const report1 = await restoreBackupPayload(ownerProfile, verified.payload, {
+      mode: 'skip_existing',
+      dbInstance: ownerDb,
+    });
+    assert.equal(report1.createdCount, verified.totalRecords);
+    assert.equal(report1.skippedExistingCount, 0);
+    assert.equal(report1.officeSettingsRestored, true);
+
+    // Verify exact doc IDs, revived Firestore Timestamp, owner_only case, and reconstructed party access
+    const restoredClient = await getDoc(doc(ownerDb, 'clients', 'client_1'));
+    assert.equal(restoredClient.exists(), true);
+    assert.equal(restoredClient.data()?.fullName, 'أحمد محمود الشرعة');
+    assert.equal((restoredClient.data()?.createdAt as Timestamp)?.seconds, fixedTs.seconds);
+    assert.deepEqual(restoredClient.data()?.assignedLawyerIds, ['assoc_1']);
+
+    const restoredCase = await getDoc(doc(ownerDb, 'cases', 'case_1'));
+    assert.equal(restoredCase.data()?.caseNumber, '124/2026');
+    const restoredSecretCase = await getDoc(doc(ownerDb, 'cases', 'case_owner_only'));
+    assert.equal(restoredSecretCase.data()?.confidentialityLevel, 'owner_only');
+    const restoredTimeline = await getDoc(doc(ownerDb, 'case_timeline', 'tl_1'));
+    assert.equal(restoredTimeline.exists(), true);
+    const restoredTask = await getDoc(doc(ownerDb, 'tasks', 'tsk_1'));
+    assert.equal(restoredTask.exists(), true);
+
+    // Reconstructed SEC-02 access: assoc_1 CAN read client_1/opp_1/poa_1/case_1, CANNOT read case_owner_only!
+    const assoc1Db = authDb('assoc_1', 'assoc1@hamza-law.jo');
+    await assertSucceeds(getDoc(doc(assoc1Db, 'clients', 'client_1')));
+    await assertSucceeds(getDoc(doc(assoc1Db, 'opponents', 'opp_1')));
+    await assertSucceeds(getDoc(doc(assoc1Db, 'power_of_attorneys', 'poa_1')));
+    await assertFails(getDoc(doc(assoc1Db, 'cases', 'case_owner_only')));
+
+    // 6. Protect live data from accidental overwrite: edit live client_1 then re-run default `skip_existing` restore
+    await assertSucceeds(
+      updateDoc(doc(ownerDb, 'clients', 'client_1'), {
+        fullName: 'بيانات حية محدثة محمية',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    const previewExisting = await previewRestoreImpact(ownerProfile, verified.payload, ownerDb);
+    assert.equal(previewExisting.existingDocumentsCount, verified.totalRecords);
+    assert.equal(previewExisting.newDocumentsCount, 0);
+
+    const report2 = await restoreBackupPayload(ownerProfile, verified.payload, {
+      mode: 'skip_existing',
+      dbInstance: ownerDb,
+    });
+    assert.equal(report2.createdCount, 0);
+    assert.equal(report2.mergedCount, 0);
+    assert.equal(report2.skippedExistingCount, verified.totalRecords);
+
+    // Live edit MUST remain untouched!
+    const protectedClient = await getDoc(doc(ownerDb, 'clients', 'client_1'));
+    assert.equal(protectedClient.data()?.fullName, 'بيانات حية محدثة محمية');
+  });
+
+  it('BACKUP & RESTORE LIVE Emulator: rejects unauthorized users and blocks confidential/unauthorized data leakage under live firestore.rules', async () => {
+    const nonOwnerProfiles: Array<{ profile: UserProfile; db: Firestore }> = [
+      {
+        profile: {
+          uid: 'senior_uid',
+          email: 'senior@hamza-law.jo',
+          fullName: 'محامٍ أول',
+          role: 'senior_lawyer',
+          scope: 'all_office',
+          isActive: true,
+        },
+        db: authDb('senior_uid', 'senior@hamza-law.jo') as unknown as Firestore,
+      },
+      {
+        profile: {
+          uid: 'assoc_1',
+          email: 'assoc1@hamza-law.jo',
+          fullName: 'محامٍ متدرب 1',
+          role: 'associate_lawyer',
+          scope: 'assigned_only',
+          isActive: true,
+        },
+        db: authDb('assoc_1', 'assoc1@hamza-law.jo') as unknown as Firestore,
+      },
+      {
+        profile: {
+          uid: 'sec_uid',
+          email: 'sec@hamza-law.jo',
+          fullName: 'سكرتارية',
+          role: 'secretary',
+          scope: 'all_office',
+          isActive: true,
+        },
+        db: authDb('sec_uid', 'sec@hamza-law.jo') as unknown as Firestore,
+      },
+      {
+        profile: {
+          uid: 'acc_uid',
+          email: 'acc@hamza-law.jo',
+          fullName: 'محاسب',
+          role: 'accountant',
+          scope: 'all_office',
+          isActive: true,
+        },
+        db: authDb('acc_uid', 'acc@hamza-law.jo') as unknown as Firestore,
+      },
+    ];
+
+    const makeEmulatorJwt = (uid: string, email: string): string => {
+      const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+      const now = Math.floor(Date.now() / 1000);
+      const payload = Buffer.from(
+        JSON.stringify({
+          iss: `https://securetoken.google.com/${PROJECT_ID}`,
+          aud: PROJECT_ID,
+          auth_time: now,
+          user_id: uid,
+          sub: uid,
+          iat: now,
+          exp: now + 3600,
+          email,
+          email_verified: true,
+        })
+      ).toString('base64url');
+      return `${header}.${payload}.`;
+    };
+
+    for (const { profile, db: actorDb } of nonOwnerProfiles) {
+      // App-level backup & restore services reject non-owners immediately
+      await assert.rejects(
+        () => exportFreshBackupSourceFromDb(profile, actorDb),
+        (err: unknown) => err instanceof BackupSecurityError && err.code === 'UNAUTHORIZED_BACKUP_ACTOR'
+      );
+      await assert.rejects(
+        () =>
+          previewRestoreImpact(
+            profile,
+            {
+              schemaVersion: '2.0',
+              officeName: 'test',
+              exportedAt: new Date().toISOString(),
+              exportedBy: 'owner@hamza-law.jo',
+              collections: {
+                clients: [],
+                opponents: [],
+                cases: [],
+                hearings: [],
+                procedures: [],
+                documents: [],
+                judgments: [],
+                case_notes: [],
+                case_timeline: [],
+                power_of_attorneys: [],
+                tasks: [],
+                financial_entries: [],
+              },
+            },
+            actorDb
+          ),
+        (err: unknown) => err instanceof BackupSecurityError && err.code === 'UNAUTHORIZED_BACKUP_ACTOR'
+      );
+
+      // REST daily backup exporter rejects non-owner tokens against live Firestore Emulator
+      await assert.rejects(
+        () =>
+          exportFirestoreViaRest({
+            projectId: PROJECT_ID,
+            databaseId: '(default)',
+            idToken: makeEmulatorJwt(profile.uid, profile.email),
+            emulatorHost: '127.0.0.1:8080',
+          }),
+        (err: unknown) => err instanceof BackupSecurityError && err.code === 'UNAUTHORIZED_BACKUP_ACTOR'
+      );
+
+      // Live Firestore Rules themselves prevent non-owners from mutating office_settings backup telemetry
+      await assertFails(
+        setDoc(doc(actorDb, 'office_settings', 'primary'), {
+          officeName: 'محاولة تلاعب',
+          appDisplayName: 'مكتبي',
+          currency: 'JOD',
+          storageMode: 'spark_metadata_only',
+          aiEnabled: true,
+          aiRequirePiiRedaction: true,
+          lastBackupStatus: 'success',
+        })
+      );
+
+      // Live Firestore Rules prevent ALL non-owners from reading or writing Owner-only `office_backup_status`
+      await assertFails(getDoc(doc(actorDb, 'office_backup_status', 'primary')));
+      await assertFails(getDocs(collection(actorDb, 'office_backup_status')));
+      await assertFails(
+        setDoc(doc(actorDb, 'office_backup_status', 'primary'), {
+          lastBackupStatus: 'success',
+          updatedBy: profile.uid,
+        })
+      );
+
+      // Live Firestore Rules prevent ALL non-owners from reading confidential owner_only cases
+      await assertFails(getDoc(doc(actorDb, 'cases', 'case_owner_only')));
+    }
+
+    // Associate lawyer cannot read another lawyer's unassigned client/opponent even directly via Firestore SDK
+    const assoc1Db = authDb('assoc_1', 'assoc1@hamza-law.jo');
+    await assertFails(getDoc(doc(assoc1Db, 'clients', 'client_2')));
+    await assertFails(getDoc(doc(assoc1Db, 'opponents', 'opp_2')));
+  });
+
+  it('BACKUP RESTORE RECOVERY LIVE Emulator: mid-restore interruption at case N/2 leaves ZERO orphan children, writes protected audit_logs, resumes cleanly via skip_existing, and preserves historical case_timeline actorId', async () => {
+    const ownerDb = authDb('owner_uid', 'owner@hamza-law.jo') as unknown as Firestore;
+    const ownerProfile: UserProfile = {
+      uid: 'owner_uid',
+      email: 'owner@hamza-law.jo',
+      fullName: 'المحامي حمزه الشرعة',
+      role: 'owner',
+      scope: 'all_office',
+      isActive: true,
+    };
+    const passphrase = 'HamzehLaw#MidRestore2026!Key';
+    const fixedTs = new Timestamp(1741000000, 0);
+
+    // Seed schema-valid 2-case dataset + parties + POAs + children + historical timeline event authored by `assoc_1`
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await deleteDoc(doc(db, 'cases', 'case_owner_only'));
+      await setDoc(doc(db, 'office_settings', 'primary'), {
+        officeName: 'مكتب المحامي حمزه الشرعة',
+        appDisplayName: 'مكتبي القانوني',
+        currency: 'JOD',
+        storageMode: 'spark_metadata_only',
+        aiEnabled: true,
+        aiRequirePiiRedaction: true,
+        updatedBy: 'owner_uid',
+      });
+      await setDoc(doc(db, 'clients', 'client_1'), makeClientDoc({ assignedLawyerIds: ['assoc_1'] }));
+      await setDoc(doc(db, 'clients', 'client_2'), makeClientDoc({ clientCode: 'CL-0002', fullName: 'عميل ثانٍ', assignedLawyerIds: ['assoc_2'] }));
+      await setDoc(doc(db, 'opponents', 'opp_1'), makeOpponentDoc({ assignedLawyerIds: ['assoc_1'] }));
+      await setDoc(doc(db, 'opponents', 'opp_2'), makeOpponentDoc({ fullName: 'خصم ثانٍ', assignedLawyerIds: ['assoc_2'] }));
+      await setDoc(doc(db, 'power_of_attorneys', 'poa_1'), {
+        poaNumber: 'POA-2026-01',
+        poaType: 'special_case',
+        clientId: 'client_1',
+        clientNameSnapshot: 'أحمد محمود الشرعة',
+        notaryOffice: 'كاتب عدل عمّان',
+        issueDate: '2026-01-10',
+        status: 'active',
+        assignedLawyerIds: ['assoc_1'],
+        isDeleted: false,
+        createdBy: 'owner_uid',
+      });
+      await setDoc(doc(db, 'power_of_attorneys', 'poa_2'), {
+        poaNumber: 'POA-2026-02',
+        poaType: 'general',
+        clientId: 'client_2',
+        clientNameSnapshot: 'عميل ثانٍ',
+        notaryOffice: 'كاتب عدل عمّان',
+        issueDate: '2026-01-11',
+        status: 'active',
+        assignedLawyerIds: ['assoc_2'],
+        isDeleted: false,
+        createdBy: 'owner_uid',
+      });
+      await setDoc(doc(db, 'cases', 'case_1'), makeCaseDoc({ assignedLawyerId: 'assoc_1', clientId: 'client_1', opponentIds: ['opp_1'], poaId: 'poa_1' }));
+      await setDoc(
+        doc(db, 'cases', 'case_2'),
+        makeCaseDoc({
+          caseNumber: '202/2026',
+          internalFileNumber: 'HS-2026-0202',
+          title: 'قضية ثانية لاختبار الانقطاع',
+          clientId: 'client_2',
+          clientNameSnapshot: 'عميل ثانٍ',
+          opponentIds: ['opp_2'],
+          opponentNamesSnapshot: ['خصم ثانٍ'],
+          assignedLawyerId: 'assoc_2',
+          assignedLawyerName: 'المحامي المتدرب 2',
+        })
+      );
+      await setDoc(doc(db, 'hearings', 'hr_case1'), {
+        caseId: 'case_1',
+        assignedLawyerId: 'assoc_1',
+        hearingDate: '2026-06-10',
+        hearingTime: '09:30',
+        purpose: 'جلسة القضية الأولى',
+        status: 'scheduled',
+        isDeleted: false,
+        createdBy: 'owner_uid',
+      });
+      await setDoc(doc(db, 'hearings', 'hr_case2'), {
+        caseId: 'case_2',
+        assignedLawyerId: 'assoc_2',
+        hearingDate: '2026-06-12',
+        hearingTime: '11:00',
+        purpose: 'جلسة القضية الثانية',
+        status: 'scheduled',
+        isDeleted: false,
+        createdBy: 'owner_uid',
+      });
+      await setDoc(doc(db, 'case_timeline', 'tl_hist_assoc1'), {
+        caseId: 'case_1',
+        assignedLawyerId: 'assoc_1',
+        eventType: 'hearing_added',
+        summaryAr: 'إضافة جلسة بواسطة المحامي المتدرب',
+        actorId: 'assoc_1', // Historical non-owner author!
+        actorName: 'المحامي المتدرب 1',
+        occurredAt: fixedTs,
+      });
+      await setDoc(doc(db, 'case_timeline', 'tl_hist_owner'), {
+        caseId: 'case_2',
+        assignedLawyerId: 'assoc_2',
+        eventType: 'case_created',
+        summaryAr: 'إنشاء القضية الثانية',
+        actorId: 'owner_uid',
+        actorName: 'المحامي حمزه الشرعة',
+        occurredAt: fixedTs,
+      });
+    });
+
+    const freshSource = await exportFreshBackupSourceFromDb(ownerProfile, ownerDb);
+    const artifact = await buildBackupFile(ownerProfile, freshSource, passphrase, {
+      dbInstance: ownerDb,
+      mode: 'manual',
+    });
+    const verified = await parseAndVerifyBackup(artifact.content, passphrase);
+
+    // Wipe DB and re-seed ONLY user profiles
+    await testEnv.clearFirestore();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', 'owner_uid'), {
+        uid: 'owner_uid',
+        email: 'owner@hamza-law.jo',
+        fullName: 'المحامي حمزه الشرعة',
+        role: 'owner',
+        scope: 'all_office',
+        isActive: true,
+      });
+      await setDoc(doc(db, 'users', 'assoc_1'), {
+        uid: 'assoc_1',
+        email: 'assoc1@hamza-law.jo',
+        fullName: 'المحامي المتدرب 1',
+        role: 'associate_lawyer',
+        scope: 'assigned_only',
+        isActive: true,
+      });
+      await setDoc(doc(db, 'users', 'assoc_2'), {
+        uid: 'assoc_2',
+        email: 'assoc2@hamza-law.jo',
+        fullName: 'المحامي المتدرب 2',
+        role: 'associate_lawyer',
+        scope: 'assigned_only',
+        isActive: true,
+      });
+    });
+
+    // 1. Inject mid-restore failure on case #2 (index 1)
+    let caughtPartial: BackupRestorePartialError | null = null;
+    try {
+      await restoreBackupPayload(ownerProfile, verified.payload, {
+        mode: 'skip_existing',
+        dbInstance: ownerDb,
+        onBeforeCaseRestore: (_caseId, caseIndex) => {
+          if (caseIndex === 1) {
+            throw new Error('انقطع الاتصال أثناء استعادة القضية الثانية');
+          }
+        },
+      });
+    } catch (err) {
+      if (err instanceof BackupRestorePartialError) {
+        caughtPartial = err;
+      } else {
+        throw err;
+      }
+    }
+
+    assert.ok(caughtPartial, 'Mid-restore interruption MUST throw BackupRestorePartialError');
+    assert.equal(caughtPartial.partialReport.phaseFailed, 'cases');
+    assert.equal(caughtPartial.partialReport.failedCollection, 'cases');
+    assert.equal(caughtPartial.partialReport.resumableWithSkipExisting, true);
+
+    // Verify ZERO orphan child documents were written before Phase 2 completed!
+    const hearingsMid = await getDocs(collection(ownerDb, 'hearings'));
+    const timelineMid = await getDocs(collection(ownerDb, 'case_timeline'));
+    assert.equal(hearingsMid.size, 0, 'ZERO hearings may be written if cases phase interrupts');
+    assert.equal(timelineMid.size, 0, 'ZERO timeline events may be written if cases phase interrupts');
+
+    // Verify case #1 + its ledger/parties remain consistent and a protected audit_logs record was written
+    const casesMid = await getDocs(collection(ownerDb, 'cases'));
+    assert.equal(casesMid.size, 1);
+    const auditMid = await getDocs(collection(ownerDb, 'audit_logs'));
+    assert.ok(
+      auditMid.docs.some((d) => d.data().action === 'restore' && d.data().resourceType === 'backup_restore'),
+      'Protected audit_logs record must document the partial restore interruption'
+    );
+
+    // 2. Resume cleanly with `skip_existing` without fault -> full consistency restored!
+    const resumedReport = await restoreBackupPayload(ownerProfile, verified.payload, {
+      mode: 'skip_existing',
+      dbInstance: ownerDb,
+    });
+    assert.ok(resumedReport.createdCount > 0);
+    assert.ok(resumedReport.skippedExistingCount > 0);
+
+    // Both cases, both ledgers, both hearings, and both timeline events exist and are consistent
+    const casesFinal = await getDocs(collection(ownerDb, 'cases'));
+    const hearingsFinal = await getDocs(collection(ownerDb, 'hearings'));
+    assert.equal(casesFinal.size, 2);
+    assert.equal(hearingsFinal.size, 2);
+
+    // Verify party ledgers & RBAC access for BOTH assoc_1 and assoc_2
+    const c1After = await getDoc(doc(ownerDb, 'clients', 'client_1'));
+    const c2After = await getDoc(doc(ownerDb, 'clients', 'client_2'));
+    assert.deepEqual(c1After.data()?.assignedLawyerIds, ['assoc_1']);
+    assert.deepEqual(c2After.data()?.assignedLawyerIds, ['assoc_2']);
+    await assertSucceeds(getDoc(doc(authDb('assoc_1', 'assoc1@hamza-law.jo'), 'clients', 'client_1')));
+    await assertFails(getDoc(doc(authDb('assoc_1', 'assoc1@hamza-law.jo'), 'clients', 'client_2')));
+    await assertSucceeds(getDoc(doc(authDb('assoc_2', 'assoc2@hamza-law.jo'), 'clients', 'client_2')));
+
+    // Verify historical `case_timeline` preserved original `actorId: 'assoc_1'` transparently!
+    const restoredAssocTimeline = await getDoc(doc(ownerDb, 'case_timeline', 'tl_hist_assoc1'));
+    assert.equal(restoredAssocTimeline.exists(), true);
+    assert.equal(restoredAssocTimeline.data()?.actorId, 'assoc_1');
+    assert.equal(restoredAssocTimeline.data()?.originalActorId, 'assoc_1');
+    assert.equal(restoredAssocTimeline.data()?.restoredByActorId, 'owner_uid');
+
+    const restoredOwnerTimeline = await getDoc(doc(ownerDb, 'case_timeline', 'tl_hist_owner'));
+    assert.equal(restoredOwnerTimeline.data()?.actorId, 'owner_uid');
+  });
+
+  it('BACKUP RESTORE GUARDS LIVE Emulator: blocks pre-flight invalid schema with ZERO writes, blocks orphan child docs, and blocks non-owner case_timeline attribution forgery', async () => {
+    const ownerDb = authDb('owner_uid', 'owner@hamza-law.jo') as unknown as Firestore;
+    const assoc1Db = authDb('assoc_1', 'assoc1@hamza-law.jo') as unknown as Firestore;
+    const seniorDb = authDb('senior_uid', 'senior@hamza-law.jo') as unknown as Firestore;
+    const ownerProfile: UserProfile = {
+      uid: 'owner_uid',
+      email: 'owner@hamza-law.jo',
+      fullName: 'المحامي حمزه الشرعة',
+      role: 'owner',
+      scope: 'all_office',
+      isActive: true,
+    };
+
+    // 1. Non-owner CANNOT forge historical actorId or set restoredByActorId on `case_timeline`!
+    await assertFails(
+      setDoc(doc(assoc1Db, 'case_timeline', 'tl_forged_1'), {
+        caseId: 'case_1',
+        assignedLawyerId: 'assoc_1',
+        eventType: 'note_added',
+        summaryAr: 'محاولة تزوير مؤلف',
+        actorId: 'owner_uid',
+        originalActorId: 'owner_uid',
+        restoredByActorId: 'assoc_1',
+        actorName: 'محامٍ متدرب',
+      })
+    );
+    await assertFails(
+      setDoc(doc(seniorDb, 'case_timeline', 'tl_forged_2'), {
+        caseId: 'case_1',
+        assignedLawyerId: 'assoc_1',
+        eventType: 'note_added',
+        summaryAr: 'محاولة تزوير من محامٍ أول',
+        actorId: 'assoc_1',
+        restoredByActorId: 'senior_uid',
+        actorName: 'محامٍ أول',
+      })
+    );
+
+    // Clear data collections (keep users) to prove ZERO writes happen on pre-flight failure
+    await testEnv.clearFirestore();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', 'owner_uid'), {
+        uid: 'owner_uid',
+        email: 'owner@hamza-law.jo',
+        fullName: 'المحامي حمزه الشرعة',
+        role: 'owner',
+        scope: 'all_office',
+        isActive: true,
+      });
+    });
+
+    // 2. Payload with a valid client + an invalid POA (missing notaryOffice) -> rejected BEFORE writing client!
+    await assert.rejects(
+      () =>
+        restoreBackupPayload(
+          ownerProfile,
+          {
+            schemaVersion: '2.0',
+            officeName: 'مكتب اختبار',
+            exportedAt: new Date().toISOString(),
+            exportedBy: 'owner@hamza-law.jo',
+            collections: {
+              clients: [makeClientDoc({ id: 'client_should_not_write', assignedLawyerIds: [] })],
+              opponents: [],
+              cases: [],
+              hearings: [],
+              procedures: [],
+              documents: [],
+              judgments: [],
+              case_notes: [],
+              case_timeline: [],
+              power_of_attorneys: [
+                {
+                  id: 'poa_invalid',
+                  poaNumber: 'POA-BAD',
+                  poaType: 'special_case',
+                  clientId: 'client_should_not_write',
+                  clientNameSnapshot: 'عميل',
+                  // notaryOffice intentionally missing!
+                  issueDate: '2026-01-01',
+                  status: 'active',
+                  isDeleted: false,
+                  createdBy: 'owner_uid',
+                },
+              ],
+              tasks: [],
+              financial_entries: [],
+            },
+          },
+          { mode: 'skip_existing', dbInstance: ownerDb }
+        ),
+      (err: unknown) => err instanceof BackupSecurityError && err.code === 'RESTORE_PREFLIGHT_FAILED'
+    );
+    assert.equal((await getDocs(collection(ownerDb, 'clients'))).size, 0, 'ZERO clients written when preflight fails');
+
+    // 3. Payload with a hearing pointing to a non-existent caseId -> blocked as orphan (ZERO hearings written)!
+    await assert.rejects(
+      () =>
+        restoreBackupPayload(
+          ownerProfile,
+          {
+            schemaVersion: '2.0',
+            officeName: 'مكتب اختبار',
+            exportedAt: new Date().toISOString(),
+            exportedBy: 'owner@hamza-law.jo',
+            collections: {
+              clients: [],
+              opponents: [],
+              cases: [],
+              hearings: [
+                {
+                  id: 'hr_orphan_1',
+                  caseId: 'case_does_not_exist',
+                  assignedLawyerId: 'owner_uid',
+                  hearingDate: '2026-07-01',
+                  hearingTime: '10:00',
+                  purpose: 'جلسة يتيمة',
+                  status: 'scheduled',
+                  isDeleted: false,
+                  createdBy: 'owner_uid',
+                },
+              ],
+              procedures: [],
+              documents: [],
+              judgments: [],
+              case_notes: [],
+              case_timeline: [],
+              power_of_attorneys: [],
+              tasks: [],
+              financial_entries: [],
+            },
+          },
+          { mode: 'skip_existing', dbInstance: ownerDb }
+        ),
+      (err: unknown) =>
+        err instanceof BackupRestorePartialError &&
+        err.partialReport.phaseFailed === 'case_children' &&
+        err.partialReport.orphanedBlocked.length === 1
+    );
+    assert.equal((await getDocs(collection(ownerDb, 'hearings'))).size, 0, 'ZERO orphan hearings may be written');
+  });
+
+  it('FAIL 2.3 LIVE Emulator: skip_existing atomically reconciles assignedLawyerIds for single, multiple, multi-lawyer, soft-deleted, and repeated restores without weakening SEC-02', async () => {
+    const ownerDb = authDb('owner_uid', 'owner@hamza-law.jo') as unknown as Firestore;
+    const assoc1Db = authDb('assoc_1', 'assoc1@hamza-law.jo') as unknown as Firestore;
+    const assoc2Db = authDb('assoc_2', 'assoc2@hamza-law.jo') as unknown as Firestore;
+    const assoc3Db = authDb('assoc_3', 'assoc3@hamza-law.jo') as unknown as Firestore;
+    const ownerProfile: UserProfile = {
+      uid: 'owner_uid',
+      email: 'owner@hamza-law.jo',
+      fullName: 'المحامي حمزه الشرعة',
+      role: 'owner',
+      scope: 'all_office',
+      isActive: true,
+    };
+
+    // Add assoc_3 (unassigned) for negative RBAC verification
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', 'assoc_3'), {
+        uid: 'assoc_3',
+        email: 'assoc3@hamza-law.jo',
+        fullName: 'محامي غير مسند',
+        role: 'associate_lawyer',
+        scope: 'assigned_only',
+        isActive: true,
+      });
+    });
+
+    // Seed full office data with isolated IDs (distinct from beforeEach fixtures):
+    // 2 active cases (assoc_1 & assoc_2 sharing client_rec_1, opp_rec_1, poa_rec_1)
+    // PLUS 1 soft-deleted case (case_rec_soft assigned to assoc_1 referencing client_rec_soft)
+    const initialBackup = await buildBackupFile(
+      ownerProfile,
+      {
+        settings: null,
+        users: [],
+        invites: [],
+        clients: [
+          { ...makeClientDoc({ assignedLawyerIds: ['assoc_1', 'assoc_2'] }), id: 'client_rec_1' },
+          { ...makeClientDoc({ fullName: 'عميل قضية محذوفة', assignedLawyerIds: [] }), id: 'client_rec_soft' },
+        ],
+        opponents: [{ ...makeOpponentDoc({ assignedLawyerIds: ['assoc_1', 'assoc_2'] }), id: 'opp_rec_1' }],
+        poas: [
+          {
+            ...makePoaDoc({
+              clientId: 'client_rec_1',
+              poaType: 'special_case',
+              notaryOffice: 'كاتب عدل عمّان',
+              assignedLawyerIds: ['assoc_1', 'assoc_2'],
+            }),
+            id: 'poa_rec_1',
+          },
+        ],
+        cases: [
+          {
+            ...makeCaseDoc({
+              clientId: 'client_rec_1',
+              opponentIds: ['opp_rec_1'],
+              poaId: 'poa_rec_1',
+              assignedLawyerId: 'assoc_1',
+              isDeleted: false,
+            }),
+            id: 'case_rec_1',
+          },
+          {
+            ...makeCaseDoc({
+              caseNumber: '225/2026',
+              internalFileNumber: 'HS-2026-0002',
+              title: 'قضية مشتركة ثانية',
+              clientId: 'client_rec_1',
+              opponentIds: ['opp_rec_1'],
+              poaId: 'poa_rec_1',
+              assignedLawyerId: 'assoc_2',
+              assignedLawyerName: 'المحامي المتدرب 2',
+              isDeleted: false,
+            }),
+            id: 'case_rec_2',
+          },
+          {
+            ...makeCaseDoc({
+              caseNumber: '330/2026',
+              internalFileNumber: 'HS-2026-0003',
+              title: 'قضية محذوفة ناعماً',
+              clientId: 'client_rec_soft',
+              opponentIds: [],
+              opponentNamesSnapshot: [],
+              assignedLawyerId: 'assoc_1',
+              isDeleted: true,
+            }),
+            id: 'case_rec_soft',
+          },
+        ],
+        hearings: [],
+        procedures: [],
+        documents: [],
+        judgments: [],
+        caseNotes: [],
+        timeline: [],
+        tasks: [],
+        financialEntries: [],
+      },
+      'Sec02Reconcile#2026!',
+      { dbInstance: ownerDb }
+    );
+    const verified = await parseAndVerifyBackup(initialBackup.content, 'Sec02Reconcile#2026!');
+
+    // Initial full restore to create all parties, cases, and SEC-02 ledgers
+    await restoreBackupPayload(ownerProfile, verified.payload, {
+      mode: 'skip_existing',
+      dbInstance: ownerDb,
+    });
+
+    // Capture ownerOnlyVerified before party deletion
+    const ledgerBefore = await getDoc(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'c__client_rec_1'));
+    assert.equal(ledgerBefore.exists(), true);
+    const ownerOnlyVerifiedBefore = ledgerBefore.data()?.ownerOnlyVerified;
+
+    // Scenario A: Delete ONLY clients/client_rec_1 while keeping case_rec_1, case_rec_2, and ledgers intact
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await deleteDoc(doc(ctx.firestore(), 'clients', 'client_rec_1'));
+    });
+
+    const repSingle = await restoreBackupPayload(ownerProfile, verified.payload, {
+      mode: 'skip_existing',
+      dbInstance: ownerDb,
+    });
+    assert.equal(repSingle.reconciledPartyCount, 1);
+    const c1AfterSingle = await getDoc(doc(ownerDb, 'clients', 'client_rec_1'));
+    assert.deepEqual([...(c1AfterSingle.data()?.assignedLawyerIds ?? [])].sort(), ['assoc_1', 'assoc_2']);
+    await assertSucceeds(getDoc(doc(assoc1Db, 'clients', 'client_rec_1')));
+    await assertSucceeds(getDoc(doc(assoc2Db, 'clients', 'client_rec_1')));
+    await assertFails(getDoc(doc(assoc3Db, 'clients', 'client_rec_1')));
+    const ledgerAfterSingle = await getDoc(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'c__client_rec_1'));
+    assert.equal(ledgerAfterSingle.data()?.ownerOnlyVerified, ownerOnlyVerifiedBefore);
+
+    // Scenario B: Delete ALL 3 active parties + soft-deleted party while keeping cases & ledgers
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const adminDb = ctx.firestore();
+      await deleteDoc(doc(adminDb, 'clients', 'client_rec_1'));
+      await deleteDoc(doc(adminDb, 'opponents', 'opp_rec_1'));
+      await deleteDoc(doc(adminDb, 'power_of_attorneys', 'poa_rec_1'));
+      await deleteDoc(doc(adminDb, 'clients', 'client_rec_soft'));
+    });
+
+    const repMulti = await restoreBackupPayload(ownerProfile, verified.payload, {
+      mode: 'skip_existing',
+      dbInstance: ownerDb,
+    });
+    assert.equal(repMulti.reconciledPartyCount, 3, 'All 3 active-case parties must reconcile; soft-deleted stays []');
+
+    for (const [col, id] of [
+      ['clients', 'client_rec_1'],
+      ['opponents', 'opp_rec_1'],
+      ['power_of_attorneys', 'poa_rec_1'],
+    ] as const) {
+      const snap = await getDoc(doc(ownerDb, col, id));
+      assert.deepEqual([...(snap.data()?.assignedLawyerIds ?? [])].sort(), ['assoc_1', 'assoc_2']);
+      await assertSucceeds(getDoc(doc(assoc1Db, col, id)));
+      await assertSucceeds(getDoc(doc(assoc2Db, col, id)));
+      await assertFails(getDoc(doc(assoc3Db, col, id)));
+    }
+
+    // Soft-deleted case MUST NOT grant access to client_rec_soft!
+    const softClientSnap = await getDoc(doc(ownerDb, 'clients', 'client_rec_soft'));
+    assert.deepEqual(softClientSnap.data()?.assignedLawyerIds, []);
+    await assertFails(getDoc(doc(assoc1Db, 'clients', 'client_rec_soft')));
+
+    // Scenario C: Re-running skip_existing restore multiple times is 100% idempotent (zero drift)
+    const repIdem1 = await restoreBackupPayload(ownerProfile, verified.payload, {
+      mode: 'skip_existing',
+      dbInstance: ownerDb,
+    });
+    const repIdem2 = await restoreBackupPayload(ownerProfile, verified.payload, {
+      mode: 'skip_existing',
+      dbInstance: ownerDb,
+    });
+    assert.equal(repIdem1.createdCount, 0);
+    assert.equal(repIdem2.createdCount, 0);
+    assert.equal(repIdem1.reconciledPartyCount, 0);
+    assert.equal(repIdem2.reconciledPartyCount, 0);
+    const ledgerFinal = await getDoc(doc(ownerDb, PARTY_ASSIGNMENT_LEDGERS_COLLECTION, 'c__client_rec_1'));
+    assert.equal(ledgerFinal.data()?.ownerOnlyVerified, ownerOnlyVerifiedBefore);
+  });
+
+  it('FAIL 2.4 LIVE Emulator: detects content divergence across clients, cases, POAs, and hearings without overwriting under skip_existing and without leaking sensitive values to audit_logs', async () => {
+    const ownerDb = authDb('owner_uid', 'owner@hamza-law.jo') as unknown as Firestore;
+    const ownerProfile: UserProfile = {
+      uid: 'owner_uid',
+      email: 'owner@hamza-law.jo',
+      fullName: 'المحامي حمزه الشرعة',
+      role: 'owner',
+      scope: 'all_office',
+      isActive: true,
+    };
+
+    const backupArtifact = await buildBackupFile(
+      ownerProfile,
+      {
+        settings: null,
+        users: [],
+        invites: [],
+        clients: [{ ...makeClientDoc({ assignedLawyerIds: ['assoc_1'] }), id: 'client_1' }],
+        opponents: [{ ...makeOpponentDoc({ assignedLawyerIds: ['assoc_1'] }), id: 'opp_1' }],
+        poas: [
+          {
+            ...makePoaDoc({
+              poaType: 'special_case',
+              notaryOffice: 'كاتب عدل عمّان القديم',
+              assignedLawyerIds: ['assoc_1'],
+            }),
+            id: 'poa_1',
+          },
+        ],
+        cases: [
+          {
+            ...makeCaseDoc({ poaId: 'poa_1', title: 'عنوان القضية الأصلي' }),
+            id: 'case_1',
+          },
+        ],
+        hearings: [
+          {
+            id: 'hr_1',
+            caseId: 'case_1',
+            assignedLawyerId: 'assoc_1',
+            hearingDate: '2026-08-01',
+            hearingTime: '09:30',
+            purpose: 'تقديم اللوائح الأصلية',
+            status: 'scheduled',
+            isDeleted: false,
+            createdBy: 'owner_uid',
+          },
+        ],
+        procedures: [],
+        documents: [],
+        judgments: [],
+        caseNotes: [],
+        timeline: [],
+        tasks: [
+          {
+            id: 'tsk_missing_1',
+            title: 'مهمة ناقصة سيتم استعادتها',
+            caseId: 'case_1',
+            assignedToUserId: 'assoc_1',
+            assignedByUserId: 'owner_uid',
+            priority: 'medium',
+            dueDate: '2026-08-10',
+            status: 'todo',
+            isDeleted: false,
+          },
+        ],
+        financialEntries: [],
+      },
+      'DiffCheck#2026!',
+      { dbInstance: ownerDb }
+    );
+    const verified = await parseAndVerifyBackup(backupArtifact.content, 'DiffCheck#2026!');
+
+    // Restore initial baseline
+    await restoreBackupPayload(ownerProfile, verified.payload, {
+      mode: 'skip_existing',
+      dbInstance: ownerDb,
+    });
+
+    // Mutate 4 existing docs in live Firestore (keeping opp_1 identical) and delete tsk_missing_1
+    const SENSITIVE_MARKER = 'CONFIDENTIAL_LIVE_NOTE_998877';
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const adminDb = ctx.firestore();
+      await updateDoc(doc(adminDb, 'clients', 'client_1'), {
+        fullName: 'اسم حي محدث',
+        notes: SENSITIVE_MARKER,
+      });
+      await updateDoc(doc(adminDb, 'cases', 'case_1'), {
+        title: 'عنوان قضية حي محدث',
+      });
+      await updateDoc(doc(adminDb, 'power_of_attorneys', 'poa_1'), {
+        notaryOffice: 'كاتب عدل إربد المحدث',
+      });
+      await updateDoc(doc(adminDb, 'hearings', 'hr_1'), {
+        purpose: 'مرافعة نهائية محدثة',
+      });
+      await deleteDoc(doc(adminDb, 'tasks', 'tsk_missing_1'));
+    });
+
+    // 1. Preview MUST distinguish missing (1), identical (1: opp_1), and divergent (4: client, case, poa, hearing)
+    const preview = await previewRestoreImpact(ownerProfile, verified.payload, ownerDb);
+    assert.equal(preview.missingCount, 1);
+    assert.equal(preview.identicalExistingCount, 1);
+    assert.equal(preview.divergentExistingCount, 4);
+    assert.deepEqual([...preview.conflictingDocumentIds].sort(), [
+      'cases/case_1',
+      'clients/client_1',
+      'hearings/hr_1',
+      'power_of_attorneys/poa_1',
+    ]);
+    for (const expectedField of ['fullName', 'notes', 'title', 'notaryOffice', 'purpose']) {
+      assert.ok(preview.differingFieldNames.includes(expectedField), `Expected differing field: ${expectedField}`);
+    }
+    assert.equal(JSON.stringify(preview).includes(SENSITIVE_MARKER), false, 'Preview must NEVER expose raw sensitive values');
+
+    // 2. Restore with skip_existing MUST restore missing task, NOT overwrite live changes, and report divergence accurately
+    const report = await restoreBackupPayload(ownerProfile, verified.payload, {
+      mode: 'skip_existing',
+      dbInstance: ownerDb,
+    });
+    assert.equal(report.createdCount, 1);
+    assert.equal(report.identicalExistingCount, 1);
+    assert.equal(report.divergentExistingCount, 4);
+    assert.deepEqual([...report.conflictingDocumentIds].sort(), [
+      'cases/case_1',
+      'clients/client_1',
+      'hearings/hr_1',
+      'power_of_attorneys/poa_1',
+    ]);
+    assert.equal((await getDoc(doc(ownerDb, 'clients', 'client_1'))).data()?.fullName, 'اسم حي محدث');
+    assert.equal((await getDoc(doc(ownerDb, 'cases', 'case_1'))).data()?.title, 'عنوان قضية حي محدث');
+    assert.equal((await getDoc(doc(ownerDb, 'tasks', 'tsk_missing_1'))).exists(), true);
+
+    // 3. Verify audit_logs contains ZERO raw sensitive field values
+    const auditSnaps = await getDocs(collection(ownerDb, 'audit_logs'));
+    const allAuditJson = JSON.stringify(auditSnaps.docs.map((d) => d.data()));
+    assert.equal(allAuditJson.includes(SENSITIVE_MARKER), false, 'audit_logs MUST NEVER contain raw sensitive field values');
+  });
+
+  it('PARTIAL 2.5 LIVE Emulator: Phase 3 pre-flight blocks ALL Phase 3 writes (even valid hearings) when ANY orphan caseId or clientId exists', async () => {
+    const ownerDb = authDb('owner_uid', 'owner@hamza-law.jo') as unknown as Firestore;
+    const ownerProfile: UserProfile = {
+      uid: 'owner_uid',
+      email: 'owner@hamza-law.jo',
+      fullName: 'المحامي حمزه الشرعة',
+      role: 'owner',
+      scope: 'all_office',
+      isActive: true,
+    };
+
+    await assert.rejects(
+      () =>
+        restoreBackupPayload(
+          ownerProfile,
+          {
+            schemaVersion: '2.0',
+            officeName: 'مكتب اختبار',
+            exportedAt: new Date().toISOString(),
+            exportedBy: 'owner@hamza-law.jo',
+            collections: {
+              clients: [{ ...makeClientDoc({ assignedLawyerIds: [] }), id: 'client_1' }],
+              opponents: [{ ...makeOpponentDoc({ assignedLawyerIds: [] }), id: 'opp_1' }],
+              cases: [{ ...makeCaseDoc(), id: 'case_1' }],
+              hearings: [
+                {
+                  id: 'hr_valid_before_orphan',
+                  caseId: 'case_1',
+                  assignedLawyerId: 'assoc_1',
+                  hearingDate: '2026-07-01',
+                  hearingTime: '10:00',
+                  purpose: 'جلسة صالحة تسبق اليتيم',
+                  status: 'scheduled',
+                  isDeleted: false,
+                  createdBy: 'owner_uid',
+                },
+                {
+                  id: 'hr_orphan_2',
+                  caseId: 'case_missing_999',
+                  assignedLawyerId: 'assoc_1',
+                  hearingDate: '2026-07-02',
+                  hearingTime: '11:00',
+                  purpose: 'جلسة يتيمة',
+                  status: 'scheduled',
+                  isDeleted: false,
+                  createdBy: 'owner_uid',
+                },
+              ],
+              procedures: [],
+              documents: [],
+              judgments: [],
+              case_notes: [],
+              case_timeline: [],
+              power_of_attorneys: [],
+              tasks: [],
+              financial_entries: [],
+            },
+          },
+          { mode: 'skip_existing', dbInstance: ownerDb }
+        ),
+      (err: unknown) =>
+        err instanceof BackupRestorePartialError &&
+        err.partialReport.phaseFailed === 'case_children' &&
+        err.partialReport.orphanedBlocked.length === 1
+    );
+
+    // ZERO hearings (not even hr_valid_before_orphan!) may have been written in Phase 3!
+    assert.equal(
+      (await getDocs(collection(ownerDb, 'hearings'))).size,
+      0,
+      'Phase 3 pre-flight MUST block ALL Phase 3 writes before committing any valid child batch'
+    );
+
+    // PARTIAL 2.6 LIVE Emulator: Multi-doc batch failure where doc #1 fails Firestore Rules
+    // MUST report ALL batch IDs in `failedBatchDocIds` and MUST NOT falsely blame only the last doc in `failedDocId`.
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'clients', 'client_batch_fail_1'), {
+        ...makeClientDoc({ assignedLawyerIds: [] }),
+        rogueLegacyServerKey: 'forces_hasOnly_reject_on_merge',
+      });
+    });
+
+    await assert.rejects(
+      () =>
+        restoreBackupPayload(
+          ownerProfile,
+          {
+            schemaVersion: '2.0',
+            officeName: 'مكتب اختبار',
+            exportedAt: new Date().toISOString(),
+            exportedBy: 'owner@hamza-law.jo',
+            collections: {
+              clients: [
+                { ...makeClientDoc({ assignedLawyerIds: [] }), id: 'client_batch_fail_1' },
+                { ...makeClientDoc({ clientCode: 'CL-9999', fullName: 'عميل سليم ثانٍ', assignedLawyerIds: [] }), id: 'client_batch_valid_2' },
+              ],
+              opponents: [],
+              cases: [],
+              hearings: [],
+              procedures: [],
+              documents: [],
+              judgments: [],
+              case_notes: [],
+              case_timeline: [],
+              power_of_attorneys: [],
+              tasks: [],
+              financial_entries: [],
+            },
+          },
+          { mode: 'merge_existing', dbInstance: ownerDb }
+        ),
+      (err: unknown) => {
+        if (!(err instanceof BackupRestorePartialError)) return false;
+        const rep = err.partialReport;
+        return (
+          rep.phaseFailed === 'core_parties' &&
+          rep.failedCollection === 'clients' &&
+          rep.failedDocId === undefined &&
+          Array.isArray(rep.failedBatchDocIds) &&
+          rep.failedBatchDocIds.includes('client_batch_fail_1') &&
+          rep.failedBatchDocIds.includes('client_batch_valid_2')
+        );
+      }
+    );
+  });
+
+  it('FAIL 4.2 LIVE Emulator: firestore.rules rejects legacy sensitive backup fields on office_settings/primary and Phase 4 strips them cleanly on legacy restore', async () => {
+    const ownerDb = authDb('owner_uid', 'owner@hamza-law.jo') as unknown as Firestore;
+    const ownerProfile: UserProfile = {
+      uid: 'owner_uid',
+      email: 'owner@hamza-law.jo',
+      fullName: 'المحامي حمزه الشرعة',
+      role: 'owner',
+      scope: 'all_office',
+      isActive: true,
+    };
+
+    const baseSettings = {
+      officeName: 'مكتب المحامي حمزه الشرعة',
+      appDisplayName: 'مكتبي القانوني',
+      currency: 'JOD',
+      storageMode: 'spark_metadata_only',
+      aiEnabled: true,
+      aiRequirePiiRedaction: true,
+      updatedBy: 'owner_uid',
+    };
+
+    // Writing clean office_settings with ONLY non-sensitive `lastBackupAt` SUCCEEDS
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'office_settings', 'primary'), {
+        ...baseSettings,
+        lastBackupAt: '2026-12-01T10:00:00.000Z',
+      })
+    );
+
+    // Writing ANY legacy sensitive backup operational field to office_settings/primary MUST FAIL!
+    const forbiddenLegacyFields: Array<Record<string, unknown>> = [
+      { lastBackupError: 'leaked error detail' },
+      { lastBackupFileName: 'hamzehlaw-backup.enc.json' },
+      { lastBackupChecksum: 'a'.repeat(64) },
+      { lastBackupStatus: 'failed' },
+      { lastBackupMode: 'daily_scheduled' },
+      { lastBackupRecordCount: 42 },
+      { lastDailyBackupAt: '2026-12-01T10:00:00.000Z' },
+      { dailyBackupRetainedCount: 7 },
+    ];
+    for (const patch of forbiddenLegacyFields) {
+      await assertFails(
+        setDoc(doc(ownerDb, 'office_settings', 'primary'), {
+          ...baseSettings,
+          ...patch,
+        })
+      );
+    }
+
+    // Restoring an older backup whose officeSettings includes legacy sensitive keys MUST strip them and SUCCEED
+    const report = await restoreBackupPayload(
+      ownerProfile,
+      {
+        schemaVersion: '2.0',
+        officeName: 'مكتب المحامي حمزه الشرعة',
+        exportedAt: new Date().toISOString(),
+        exportedBy: 'owner@hamza-law.jo',
+        officeSettings: {
+          ...baseSettings,
+          lastBackupAt: '2026-12-05T10:00:00.000Z',
+          lastBackupError: 'old error that must be stripped',
+          lastBackupFileName: 'old-file.enc.json',
+          lastBackupChecksum: 'b'.repeat(64),
+          lastBackupStatus: 'failed',
+          lastBackupMode: 'manual',
+          lastBackupRecordCount: 10,
+          lastDailyBackupAt: '2026-12-05T10:00:00.000Z',
+          dailyBackupRetainedCount: 7,
+        },
+        collections: {
+          clients: [],
+          opponents: [],
+          cases: [],
+          hearings: [],
+          procedures: [],
+          documents: [],
+          judgments: [],
+          case_notes: [],
+          case_timeline: [],
+          power_of_attorneys: [],
+          tasks: [],
+          financial_entries: [],
+        },
+      },
+      { mode: 'merge_existing', dbInstance: ownerDb }
+    );
+    assert.equal(report.officeSettingsRestored, true);
+    const savedSettings = (await getDoc(doc(ownerDb, 'office_settings', 'primary'))).data() ?? {};
+    assert.equal(savedSettings.lastBackupAt, '2026-12-05T10:00:00.000Z');
+    assert.equal('lastBackupError' in savedSettings, false);
+    assert.equal('lastBackupFileName' in savedSettings, false);
+    assert.equal('lastBackupChecksum' in savedSettings, false);
+    assert.equal('lastBackupStatus' in savedSettings, false);
+    assert.equal('dailyBackupRetainedCount' in savedSettings, false);
+  });
+
+  it('FAIL 4.3 LIVE Emulator: blocks ALL 4 non-owner roles from injecting sensitive backup/restore/purge/permission audit_logs while preserving Owner writes and normal staff audit logs', async () => {
+    const ownerDb = authDb('owner_uid', 'owner@hamza-law.jo') as unknown as Firestore;
+    const nonOwners = [
+      { uid: 'senior_uid', email: 'senior@hamza-law.jo', role: 'senior_lawyer' },
+      { uid: 'assoc_1', email: 'assoc1@hamza-law.jo', role: 'associate_lawyer' },
+      { uid: 'sec_uid', email: 'sec@hamza-law.jo', role: 'secretary' },
+      { uid: 'acc_uid', email: 'acc@hamza-law.jo', role: 'accountant' },
+    ] as const;
+
+    const sensitiveActions = ['backup', 'restore', 'permanent_purge', 'permission_change'] as const;
+    const sensitiveResources = [
+      'backup_system',
+      'backup_restore',
+      'attachments_vault',
+      'office_backup_status',
+    ] as const;
+
+    for (const staff of nonOwners) {
+      const staffDb = authDb(staff.uid, staff.email) as unknown as Firestore;
+
+      // 1. ALL sensitive actions MUST be DENIED for every non-owner role
+      for (const action of sensitiveActions) {
+        await assertFails(
+          setDoc(doc(staffDb, 'audit_logs', `forged_act_${staff.uid}_${action}`), {
+            actorId: staff.uid,
+            actorEmail: staff.email,
+            actorName: 'موظف',
+            actorRole: staff.role,
+            action,
+            resourceType: 'cases',
+            resourceId: 'case_1',
+            summaryAr: 'محاولة حقن سجل تدقيق حساس',
+          })
+        );
+      }
+
+      // 2. ALL sensitive resourceTypes MUST be DENIED even with a benign action (`create`/`update`)
+      for (const resourceType of sensitiveResources) {
+        await assertFails(
+          setDoc(doc(staffDb, 'audit_logs', `forged_res_${staff.uid}_${resourceType}`), {
+            actorId: staff.uid,
+            actorEmail: staff.email,
+            actorName: 'موظف',
+            actorRole: staff.role,
+            action: 'update',
+            resourceType,
+            resourceId: 'primary',
+            summaryAr: 'محاولة تزوير سجل نظام النسخ الاحتياطي',
+          })
+        );
+      }
+
+      // 3. Forging another actorId MUST stay DENIED
+      await assertFails(
+        setDoc(doc(staffDb, 'audit_logs', `forged_actor_${staff.uid}`), {
+          actorId: 'owner_uid',
+          actorEmail: 'owner@hamza-law.jo',
+          actorName: 'المالك',
+          actorRole: 'owner',
+          action: 'update',
+          resourceType: 'cases',
+          resourceId: 'case_1',
+          summaryAr: 'محاولة انتحال المالك',
+        })
+      );
+
+      // 4. Legitimate non-sensitive staff audit log STILL SUCCEEDS
+      await assertSucceeds(
+        setDoc(doc(staffDb, 'audit_logs', `legit_${staff.uid}`), {
+          actorId: staff.uid,
+          actorEmail: staff.email,
+          actorName: 'موظف',
+          actorRole: staff.role,
+          action: 'update',
+          resourceType: 'cases',
+          resourceId: 'case_1',
+          summaryAr: 'تحديث بيانات قضية مسموح به',
+        })
+      );
+    }
+
+    // 5. Owner legitimate sensitive audit logs STILL SUCCEED, while update/delete remain DENIED
+    await assertSucceeds(
+      setDoc(doc(ownerDb, 'audit_logs', 'owner_legit_backup'), {
+        actorId: 'owner_uid',
+        actorEmail: 'owner@hamza-law.jo',
+        actorName: 'حمزه الشرعة',
+        actorRole: 'owner',
+        action: 'backup',
+        resourceType: 'office_backup_status',
+        resourceId: 'primary',
+        summaryAr: 'نسخ احتياطي رسمي بصلاحية المالك',
+      })
+    );
+    await assertFails(
+      updateDoc(doc(ownerDb, 'audit_logs', 'owner_legit_backup'), { summaryAr: 'تعديل مرفوض' })
+    );
+    await assertFails(deleteDoc(doc(ownerDb, 'audit_logs', 'owner_legit_backup')));
+  });
 });
+
+
 
 
 
