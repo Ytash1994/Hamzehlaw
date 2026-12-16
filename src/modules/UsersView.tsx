@@ -9,8 +9,8 @@ import type {
   UserProfile,
   UserRole,
 } from '../types/legal';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { cleanText, logAudit } from '../lib/firestoreService';
+import { db } from '../lib/firebase';
+import { cleanText, formatUserFriendlyError, logAudit } from '../lib/firestoreService';
 import {
   PROFESSIONAL_RANK_LABELS,
   PROFESSIONAL_RANK_OPTIONS,
@@ -97,6 +97,8 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
 
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
 
   const activeUsersCount = useMemo(() => data.users.filter((u) => u.isActive).length, [data.users]);
   const pendingInvites = useMemo(() => {
@@ -111,6 +113,10 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
     setErrorMsg(null);
     const normalizedEmail = invEmail.trim().toLowerCase();
     if (!normalizedEmail || !normalizedEmail.includes('@') || !invName.trim()) return;
+    if (data.users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
+      setErrorMsg('هذا البريد الإلكتروني مسجّل فعلياً ضمن أعضاء المكتب. يمكنك تعديل صلاحياته من جدول الأعضاء.');
+      return;
+    }
     if (totalSeatsUsed >= MAX_OFFICE_USERS) {
       setErrorMsg(`الحد الأقصى المصمّم للمكتب هو ${MAX_OFFICE_USERS} مستخدمين فعّالين.`);
       return;
@@ -144,7 +150,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
       setInvRank('');
       await onRefresh();
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `user_invites/${normalizedEmail}`);
+      setErrorMsg(formatUserFriendlyError(err, 'تعذّر حفظ الدعوة. يُرجى المحاولة مجدداً.'));
     } finally {
       setBusy(false);
     }
@@ -152,18 +158,20 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
 
   const handleRevokeInvite = async (invite: UserInvite) => {
     setBusy(true);
+    setPageError(null);
     try {
       await deleteDoc(doc(db, 'user_invites', invite.id));
       await logAudit(user, 'permission_change', 'user_invites', invite.id, `إلغاء دعوة البريد ${invite.email}`);
       await onRefresh();
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `user_invites/${invite.id}`);
+      setPageError(formatUserFriendlyError(err, 'تعذّر إلغاء الدعوة حالياً.'));
     } finally {
       setBusy(false);
     }
   };
 
   const openEditUser = (u: UserProfile) => {
+    setEditError(null);
     setEditingUser(u);
     setEditRole(u.role);
     setEditRank(u.professionalRank ?? '');
@@ -177,15 +185,23 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
     e.preventDefault();
     if (!editingUser) return;
     setBusy(true);
+    setEditError(null);
     try {
+      const effectiveRole = editingUser.uid === user.uid ? 'owner' : editRole;
+      const effectiveScope: AccessScope =
+        effectiveRole === 'owner'
+          ? 'all_office'
+          : effectiveRole === 'associate_lawyer'
+            ? 'assigned_only'
+            : editScope;
       await updateDoc(doc(db, 'users', editingUser.uid), {
-        role: editingUser.uid === user.uid ? 'owner' : editRole,
+        role: effectiveRole,
         professionalRank: editRank ? editRank : deleteField(),
-        scope: editRole === 'associate_lawyer' ? 'assigned_only' : editScope,
+        scope: effectiveScope,
         isActive: editingUser.uid === user.uid ? true : editActive,
         canExport: editCanExport,
-        canUseAi: editRole === 'accountant' ? false : editCanUseAi,
-        canViewFinancials: ['owner', 'senior_lawyer', 'accountant'].includes(editRole),
+        canUseAi: effectiveRole === 'accountant' ? false : editCanUseAi,
+        canViewFinancials: ['owner', 'senior_lawyer', 'accountant'].includes(effectiveRole) && effectiveScope === 'all_office',
         updatedAt: serverTimestamp(),
       });
       const rankSummary = editRank ? ` — الرتبة المهنية: ${PROFESSIONAL_RANK_LABELS[editRank]}` : '';
@@ -194,12 +210,12 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
         'permission_change',
         'users',
         editingUser.uid,
-        `تعديل صلاحيات ${editingUser.fullName} إلى دور ${USER_ROLE_LABELS[editRole]}${rankSummary} (${editActive ? 'فعّال' : 'معطّل'})`
+        `تعديل صلاحيات ${editingUser.fullName} إلى دور ${USER_ROLE_LABELS[effectiveRole]}${rankSummary} (${editActive ? 'فعّال' : 'معطّل'})`
       );
       setEditingUser(null);
       await onRefresh();
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${editingUser.uid}`);
+      setEditError(formatUserFriendlyError(err, 'تعذّر حفظ تعديلات الصلاحيات. يُرجى المحاولة مجدداً.'));
     } finally {
       setBusy(false);
     }
@@ -207,6 +223,18 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
 
   return (
     <div className="space-y-5">
+      {pageError && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            {pageError}
+          </span>
+          <button type="button" onClick={() => setPageError(null)} className="underline cursor-pointer shrink-0">
+            إغلاق
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-slate-900 dark:text-white">المستخدمون والصلاحيات</h1>
@@ -216,6 +244,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
         </div>
         {isOwner && (
           <button
+            type="button"
             onClick={() => {
               setErrorMsg(null);
               setInviteOpen(true);
@@ -281,9 +310,11 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                   {isOwner && (
                     <td className="py-3 px-4">
                       <button
+                        type="button"
                         onClick={() => openEditUser(u)}
                         className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                         title="تعديل الصلاحيات"
+                        aria-label={`تعديل صلاحيات ${u.fullName}`}
                       >
                         <Edit2 className="w-4 h-4" />
                       </button>
@@ -315,6 +346,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                   </div>
                 </div>
                 <button
+                  type="button"
                   onClick={() => void handleRevokeInvite(inv)}
                   disabled={busy}
                   className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg cursor-pointer"
@@ -498,10 +530,17 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
       <Modal
         open={Boolean(editingUser)}
         onClose={() => setEditingUser(null)}
+        closeDisabled={busy}
         title={`تعديل صلاحيات: ${editingUser?.fullName ?? ''}`}
       >
         {editingUser && (
           <form onSubmit={handleSaveUser} className="space-y-4">
+            {editError && (
+              <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                {editError}
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className={labelClass}>الدور الأمني</label>

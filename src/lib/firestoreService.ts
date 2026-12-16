@@ -324,6 +324,93 @@ async function fetchCollectionFromDb<T>(
   throw new Error(`Pagination incomplete for collection ${collectionName}`);
 }
 
+/**
+ * Single-page bounded collection fetch that strictly honors the caller's `limit(n)`
+ * and `orderBy(...)` constraints without overriding them with a larger page size
+ * or looping across subsequent pages.
+ */
+async function fetchBoundedCollectionFromDb<T>(
+  firestoreInstance: Firestore,
+  collectionName: string,
+  constraints: QueryConstraint[]
+): Promise<T[]> {
+  const q = query(collection(firestoreInstance, collectionName), ...constraints);
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
+}
+
+function mergeUniqueById<T extends { id: string }>(...lists: T[][]): T[] {
+  const map = new Map<string, T>();
+  for (const list of lists) {
+    for (const item of list) {
+      map.set(item.id, item);
+    }
+  }
+  return Array.from(map.values());
+}
+
+/**
+ * Generates the next sequential office code (e.g. CL-2026-004 or HS-2026-0012)
+ * using the highest existing sequence number rather than `array.length + 1`,
+ * preventing duplicates after permanent deletions.
+ */
+export function computeNextSequentialCode(
+  prefix: string,
+  existingCodes: Array<string | undefined | null>,
+  padWidth = 3
+): string {
+  const year = new Date().getFullYear();
+  const base = `${prefix}-${year}-`;
+  let maxSeq = 0;
+  for (const code of existingCodes) {
+    if (!code || !code.startsWith(base)) continue;
+    const tail = code.slice(base.length);
+    const num = Number.parseInt(tail, 10);
+    if (Number.isFinite(num) && num > maxSeq) {
+      maxSeq = num;
+    }
+  }
+  return `${base}${String(maxSeq + 1).padStart(padWidth, '0')}`;
+}
+
+/**
+ * Converts Firestore or runtime errors (including structured JSON errors thrown by
+ * `handleFirestoreError`) into clear, user-friendly Arabic alerts for UI forms.
+ */
+export function formatUserFriendlyError(
+  err: unknown,
+  fallback = 'تعذّر إتمام العملية حالياً. يُرجى التحقق من الاتصال والصلاحيات ثم المحاولة مجدداً.'
+): string {
+  let rawMessage = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  if (rawMessage.startsWith('{') && rawMessage.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(rawMessage) as { error?: unknown };
+      if (typeof parsed.error === 'string' && parsed.error.trim()) {
+        rawMessage = parsed.error;
+      }
+    } catch {
+      // Keep rawMessage
+    }
+  }
+  const lower = rawMessage.toLowerCase();
+  if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
+    return 'لا تملك الصلاحية الكافية لتنفيذ هذا التعديل أو أن بعض الحقول تخالف قواعد الحماية.';
+  }
+  if (lower.includes('resource-exhausted') || lower.includes('quota exceeded')) {
+    return 'تم الوصول مؤقتاً إلى الحد اليومي المجاني لقاعدة البيانات. تُعاد الحصة تلقائياً في اليوم التالي.';
+  }
+  if (lower.includes('unavailable') || lower.includes('offline') || lower.includes('network')) {
+    return 'تعذّر الاتصال بقاعدة البيانات. يُرجى التحقق من اتصال الإنترنت ثم المحاولة مجدداً.';
+  }
+  if (lower.includes('failed-precondition') || lower.includes('requires an index')) {
+    return 'يتطلب هذا الاستعلام تفعيل فهرس قاعدة البيانات (Firestore Index) في المشروع.';
+  }
+  if (lower.includes('not-found')) {
+    return 'السجل المطلوب غير موجود أو تم حذفه مسبقاً.';
+  }
+  return fallback;
+}
+
 async function fetchCollection<T>(
   collectionName: string,
   constraints: QueryConstraint[]
@@ -540,11 +627,19 @@ export async function loadOfficeDataSlices(
   if (requested.has('clients')) {
     tasks.push(
       (async () => {
-        partial.clients = canReadAllClients
-          ? await fetchCollectionFromDb<Client>(firestoreInstance, 'clients', [])
-          : await fetchCollectionFromDb<Client>(firestoreInstance, 'clients', [
+        if (canReadAllClients) {
+          partial.clients = await fetchCollectionFromDb<Client>(firestoreInstance, 'clients', []);
+        } else {
+          const [assigned, created] = await Promise.all([
+            fetchCollectionFromDb<Client>(firestoreInstance, 'clients', [
               where('assignedLawyerIds', 'array-contains', uid),
-            ]);
+            ]),
+            fetchCollectionFromDb<Client>(firestoreInstance, 'clients', [
+              where('createdBy', '==', uid),
+            ]),
+          ]);
+          partial.clients = mergeUniqueById(assigned, created);
+        }
       })()
     );
   }
@@ -552,14 +647,21 @@ export async function loadOfficeDataSlices(
   if (requested.has('opponents')) {
     tasks.push(
       (async () => {
-        partial.opponents =
-          role === 'accountant'
-            ? []
-            : canReadAllOpponentsOrPoas
-              ? await fetchCollectionFromDb<Opponent>(firestoreInstance, 'opponents', [])
-              : await fetchCollectionFromDb<Opponent>(firestoreInstance, 'opponents', [
-                  where('assignedLawyerIds', 'array-contains', uid),
-                ]);
+        if (role === 'accountant') {
+          partial.opponents = [];
+        } else if (canReadAllOpponentsOrPoas) {
+          partial.opponents = await fetchCollectionFromDb<Opponent>(firestoreInstance, 'opponents', []);
+        } else {
+          const [assigned, created] = await Promise.all([
+            fetchCollectionFromDb<Opponent>(firestoreInstance, 'opponents', [
+              where('assignedLawyerIds', 'array-contains', uid),
+            ]),
+            fetchCollectionFromDb<Opponent>(firestoreInstance, 'opponents', [
+              where('createdBy', '==', uid),
+            ]),
+          ]);
+          partial.opponents = mergeUniqueById(assigned, created);
+        }
       })()
     );
   }
@@ -676,7 +778,7 @@ export async function loadOfficeDataSlices(
         const timelineConstraints: QueryConstraint[] = isScopedToAssigned
           ? [where('assignedLawyerId', '==', uid), limit(timelineLimit)]
           : [orderBy('occurredAt', 'desc'), limit(timelineLimit)];
-        const timeline = await fetchCollectionFromDb<CaseTimelineEvent>(
+        const timeline = await fetchBoundedCollectionFromDb<CaseTimelineEvent>(
           firestoreInstance,
           'case_timeline',
           timelineConstraints
@@ -691,14 +793,21 @@ export async function loadOfficeDataSlices(
   if (requested.has('poas')) {
     tasks.push(
       (async () => {
-        partial.poas =
-          role === 'accountant'
-            ? []
-            : canReadAllOpponentsOrPoas
-              ? await fetchCollectionFromDb<PowerOfAttorney>(firestoreInstance, 'power_of_attorneys', [])
-              : await fetchCollectionFromDb<PowerOfAttorney>(firestoreInstance, 'power_of_attorneys', [
-                  where('assignedLawyerIds', 'array-contains', uid),
-                ]);
+        if (role === 'accountant') {
+          partial.poas = [];
+        } else if (canReadAllOpponentsOrPoas) {
+          partial.poas = await fetchCollectionFromDb<PowerOfAttorney>(firestoreInstance, 'power_of_attorneys', []);
+        } else {
+          const [assigned, created] = await Promise.all([
+            fetchCollectionFromDb<PowerOfAttorney>(firestoreInstance, 'power_of_attorneys', [
+              where('assignedLawyerIds', 'array-contains', uid),
+            ]),
+            fetchCollectionFromDb<PowerOfAttorney>(firestoreInstance, 'power_of_attorneys', [
+              where('createdBy', '==', uid),
+            ]),
+          ]);
+          partial.poas = mergeUniqueById(assigned, created);
+        }
       })()
     );
   }
@@ -741,7 +850,7 @@ export async function loadOfficeDataSlices(
           role === 'owner'
             ? [orderBy('createdAt', 'desc'), limit(aiInteractionsLimit)]
             : [where('userId', '==', uid), limit(aiInteractionsLimit)];
-        const aiInteractions = await fetchCollectionFromDb<AiInteraction>(
+        const aiInteractions = await fetchBoundedCollectionFromDb<AiInteraction>(
           firestoreInstance,
           'ai_interactions',
           aiConstraints
@@ -760,7 +869,7 @@ export async function loadOfficeDataSlices(
           partial.auditLogs = [];
           return;
         }
-        const auditLogs = await fetchCollectionFromDb<AuditLog>(firestoreInstance, 'audit_logs', [
+        const auditLogs = await fetchBoundedCollectionFromDb<AuditLog>(firestoreInstance, 'audit_logs', [
           orderBy('timestamp', 'desc'),
           limit(auditLogsLimit),
         ]);

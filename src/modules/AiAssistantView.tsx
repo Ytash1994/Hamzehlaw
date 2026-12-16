@@ -34,6 +34,7 @@ import {
 import {
   addTimelineEvent,
   cleanText,
+  formatUserFriendlyError,
   logAudit,
   makeSafeId,
   saveEntity,
@@ -491,14 +492,19 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
 
   const handleCopyResult = async () => {
     if (!result) return;
-    await navigator.clipboard.writeText(result.text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2500);
+    try {
+      await navigator.clipboard.writeText(result.text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      setErrorMsg('تعذّر النسخ التلقائي إلى الحافظة في هذا المتصفح. يمكنك تحديد النص ونسخه يدوياً.');
+    }
   };
 
   const handleSaveAsDraftDocument = async () => {
     if (!result) return;
     setSavingDraft(true);
+    setErrorMsg(null);
     try {
       const linkedCase = authorizedCases.find((c) => c.id === selectedCaseId);
       const docId = makeSafeId('doc');
@@ -544,6 +550,8 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
 
       setSavedDraftNotice('تم حفظ المسودة في وحدة المستندات بوسم «مسودة ذكاء اصطناعي غير معتمدة» لمراجعة المحامي.');
       await onRefresh();
+    } catch (err) {
+      setErrorMsg(formatUserFriendlyError(err, 'تعذّر حفظ المسودة في وحدة المستندات. يرجى المحاولة مجدداً.'));
     } finally {
       setSavingDraft(false);
     }
@@ -582,6 +590,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
 
         <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-1 self-start">
           <button
+            type="button"
             onClick={() => setActiveTab('workspace')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
               activeTab === 'workspace'
@@ -592,6 +601,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
             مساحة التحليل والصياغة
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('history')}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
               activeTab === 'history'

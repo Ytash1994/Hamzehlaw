@@ -113,6 +113,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
     s?.aiCrossBorderNoticeAccepted ?? false
   );
 
+  useEffect(() => {
+    if (!s) return;
+    setOfficeName(s.officeName || 'مكتب المحامي حمزه الشرعة');
+    setBarNumber(s.barAssociationNumber || '');
+    setPhone(s.phone || '');
+    setEmail(s.email || user.email);
+    setAddress(s.address || 'عمّان — المملكة الأردنية الهاشمية');
+    setCity(s.city || 'عمّان');
+    setTaxNumber(s.taxNumber || '');
+    setTrashRetentionDays(s.trashRetentionDays ?? 30);
+    setClosedCaseArchiveYears(s.closedCaseArchiveYears ?? 10);
+    setAuditLogRetentionYears(s.auditLogRetentionYears ?? 7);
+    setAiEnabled(s.aiEnabled ?? true);
+    setAiRequirePiiRedaction(s.aiRequirePiiRedaction ?? true);
+    setAiAllowLegislationWebSearch(s.aiAllowLegislationWebSearch ?? true);
+    setAiCrossBorderNoticeAccepted(s.aiCrossBorderNoticeAccepted ?? false);
+  }, [s, user.email]);
+
   const [savingSettings, setSavingSettings] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -533,8 +551,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
     const a = document.createElement('a');
     a.href = url;
     a.download = fileName;
+    a.style.display = 'none';
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
   };
 
   const handleCreateBackup = async () => {
@@ -725,8 +746,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
       const a = document.createElement('a');
       a.href = url;
       a.download = vault.fileName;
+      a.style.display = 'none';
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 
       setLastVaultArtifact({
         fileName: vault.fileName,

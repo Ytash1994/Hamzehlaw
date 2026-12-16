@@ -471,6 +471,22 @@
         "updatedBy": { "type": "string", "maxLength": 128 }
       },
       "required": ["backupId", "ammanDate", "mode", "status", "startedAtIso", "startedAtMs", "createdBy", "updatedBy"]
+    },
+    "PartyAssignmentLedger": {
+      "title": "PartyAssignmentLedger",
+      "description": "دفتر تنسيق ذري لربط إسناد القضايا بالموكلين والخصوم والوكالات لضمان سلامة صلاحيات الوصول",
+      "type": "object",
+      "properties": {
+        "partyCollection": { "type": "string", "enum": ["clients", "opponents", "power_of_attorneys"] },
+        "partyId": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" },
+        "activeCaseLawyers": { "type": "object" },
+        "lastCaseId": { "type": "string", "maxLength": 128 },
+        "ownerOnlyVerified": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["partyCollection", "partyId", "version", "activeCaseLawyers", "lastCaseId", "ownerOnlyVerified", "updatedBy"]
     }
   },
   "firestore": {
@@ -549,6 +565,10 @@
     "/audit_logs/{auditId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "سجل التدقيق الأمني Append-Only"
+    },
+    "/party_assignment_ledgers/{ledgerId}": {
+      "schema": { "$ref": "#/entities/PartyAssignmentLedger" },
+      "description": "دفاتر التنسيق الذرية لربط المحامين بالموكلين والخصوم والوكالات"
     }
   }
 }

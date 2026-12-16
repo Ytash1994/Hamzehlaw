@@ -1,5 +1,9 @@
 import type { AiTaskType, ModuleId, UserProfile } from '../types/legal';
 
+function isOfficeWide(user: UserProfile | null): boolean {
+  return Boolean(user?.isActive && (user.role === 'owner' || user.scope === 'all_office'));
+}
+
 export function canAccessModule(user: UserProfile | null, moduleId: ModuleId): boolean {
   if (!user || !user.isActive) return false;
   const role = user.role;
@@ -17,11 +21,11 @@ export function canAccessModule(user: UserProfile | null, moduleId: ModuleId): b
     case 'poa':
       return role !== 'accountant';
     case 'documents':
-      return true; // Accountant sees only receipt docs
+      return role !== 'accountant' || isOfficeWide(user); // Office-wide accountant sees receipt docs
     case 'finances':
-      return role === 'senior_lawyer' || role === 'accountant' || role === 'secretary';
+      return isOfficeWide(user) && (role === 'senior_lawyer' || role === 'accountant' || role === 'secretary');
     case 'users':
-      return role === 'senior_lawyer';
+      return role === 'senior_lawyer' && isOfficeWide(user);
     case 'ai_assistant':
       return role !== 'accountant' && user.canUseAi !== false;
     case 'audit_logs':
@@ -33,27 +37,67 @@ export function canAccessModule(user: UserProfile | null, moduleId: ModuleId): b
 }
 
 export function canCreateClient(user: UserProfile | null): boolean {
-  return Boolean(user?.isActive && ['owner', 'senior_lawyer', 'secretary'].includes(user.role));
+  return Boolean(
+    user?.isActive &&
+      (user.role === 'owner' || (['senior_lawyer', 'secretary'].includes(user.role) && user.scope === 'all_office'))
+  );
 }
 
 export function canEditClient(user: UserProfile | null): boolean {
-  return Boolean(user?.isActive && ['owner', 'senior_lawyer', 'secretary'].includes(user.role));
+  return Boolean(
+    user?.isActive &&
+      (user.role === 'owner' || (['senior_lawyer', 'secretary'].includes(user.role) && user.scope === 'all_office'))
+  );
 }
 
 export function canCreateCase(user: UserProfile | null): boolean {
-  return Boolean(user?.isActive && ['owner', 'senior_lawyer', 'secretary'].includes(user.role));
+  return Boolean(
+    user?.isActive &&
+      (user.role === 'owner' || (['senior_lawyer', 'secretary'].includes(user.role) && user.scope === 'all_office'))
+  );
+}
+
+export function canManagePoas(user: UserProfile | null): boolean {
+  return Boolean(
+    user?.isActive &&
+      (user.role === 'owner' || (['senior_lawyer', 'secretary'].includes(user.role) && user.scope === 'all_office'))
+  );
+}
+
+export function canViewFinancials(user: UserProfile | null): boolean {
+  if (!user || !user.isActive) return false;
+  if (user.role === 'owner') return true;
+  return (
+    user.scope === 'all_office' &&
+    ['senior_lawyer', 'accountant'].includes(user.role) &&
+    user.canViewFinancials !== false
+  );
 }
 
 export function canManageFinances(user: UserProfile | null): boolean {
-  return Boolean(user?.isActive && ['owner', 'accountant'].includes(user.role));
+  return Boolean(
+    user?.isActive && (user.role === 'owner' || (user.role === 'accountant' && user.scope === 'all_office'))
+  );
 }
 
 export function canAddCourtExpense(user: UserProfile | null): boolean {
-  return Boolean(user?.isActive && ['owner', 'accountant', 'secretary'].includes(user.role));
+  return Boolean(
+    user?.isActive &&
+      (user.role === 'owner' || (['accountant', 'secretary'].includes(user.role) && user.scope === 'all_office'))
+  );
+}
+
+export function canFullEditTask(user: UserProfile | null): boolean {
+  return Boolean(
+    user?.isActive &&
+      (user.role === 'owner' || (['senior_lawyer', 'secretary'].includes(user.role) && user.scope === 'all_office'))
+  );
 }
 
 export function canSoftDelete(user: UserProfile | null): boolean {
-  return Boolean(user?.isActive && ['owner', 'senior_lawyer'].includes(user.role));
+  return Boolean(
+    user?.isActive && (user.role === 'owner' || (user.role === 'senior_lawyer' && user.scope === 'all_office'))
+  );
 }
 
 export function canHardDeleteOrRestore(user: UserProfile | null): boolean {

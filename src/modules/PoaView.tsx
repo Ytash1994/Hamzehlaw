@@ -1,9 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Trash2, Edit2 } from 'lucide-react';
+import { Plus, Trash2, Edit2, AlertCircle } from 'lucide-react';
 import type { OfficeDataBundle, PoaStatus, PoaType, PowerOfAttorney, UserProfile } from '../types/legal';
 import { POA_STATUS_LABELS, POA_TYPE_LABELS, todayIso } from '../lib/jordanCatalog';
-import { cleanText, makeSafeId, saveEntity, softDeleteEntity } from '../lib/firestoreService';
-import { canSoftDelete } from '../lib/permissions';
+import {
+  cleanText,
+  formatUserFriendlyError,
+  makeSafeId,
+  saveEntity,
+  softDeleteEntity,
+} from '../lib/firestoreService';
+import { canManagePoas, canSoftDelete } from '../lib/permissions';
 import { ConfirmActionModal, EmptyState, inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
 
 interface PoaViewProps {
@@ -26,8 +32,10 @@ export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
   const [scopeSummary, setScopeSummary] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<PowerOfAttorney | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
-  const canCreateOrEdit = ['owner', 'senior_lawyer', 'secretary'].includes(user.role);
+  const canCreateOrEdit = canManagePoas(user);
   const activeClients = useMemo(() => data.clients.filter((c) => !c.isDeleted), [data.clients]);
   const poas = useMemo(
     () =>
@@ -38,6 +46,8 @@ export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
   );
 
   const openNew = () => {
+    setFormError(null);
+    setActionError(null);
     setEditing(null);
     setPoaNumber('');
     setPoaType('special_case');
@@ -51,6 +61,8 @@ export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
   };
 
   const openEdit = (p: PowerOfAttorney) => {
+    setFormError(null);
+    setActionError(null);
     setEditing(p);
     setPoaNumber(p.poaNumber);
     setPoaType(p.poaType);
@@ -68,6 +80,7 @@ export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
     const client = activeClients.find((c) => c.id === clientId);
     if (!poaNumber.trim() || !client) return;
     setSaving(true);
+    setFormError(null);
     try {
       const isNew = !editing;
       const id = editing?.id ?? makeSafeId('poa');
@@ -94,6 +107,8 @@ export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
       );
       setModalOpen(false);
       await onRefresh();
+    } catch (err) {
+      setFormError(formatUserFriendlyError(err, 'تعذّر حفظ بيانات الوكالة. يُرجى المحاولة مجدداً.'));
     } finally {
       setSaving(false);
     }
@@ -101,11 +116,24 @@ export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
 
   return (
     <div className="space-y-5">
+      {actionError && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            {actionError}
+          </span>
+          <button type="button" onClick={() => setActionError(null)} className="underline cursor-pointer shrink-0">
+            إغلاق
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
           className={`${inputClass} sm:w-52`}
+          aria-label="تصفية الوكالات حسب الحالة"
         >
           <option value="all">جميع حالات الوكالات</option>
           <option value="active">سارية</option>
@@ -115,6 +143,7 @@ export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
 
         {canCreateOrEdit && (
           <button
+            type="button"
             onClick={openNew}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer whitespace-nowrap"
           >
@@ -167,12 +196,24 @@ export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-1.5">
                           {canCreateOrEdit && (
-                            <button onClick={() => openEdit(p)} className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer" title="تعديل">
+                            <button
+                              type="button"
+                              onClick={() => openEdit(p)}
+                              className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                              title="تعديل"
+                              aria-label={`تعديل الوكالة رقم ${p.poaNumber}`}
+                            >
                               <Edit2 className="w-4 h-4" />
                             </button>
                           )}
                           {canSoftDelete(user) && (
-                            <button onClick={() => setDeleteTarget(p)} className="p-1.5 rounded-md text-red-600 hover:bg-red-50 cursor-pointer" title="حذف ناعم">
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(p)}
+                              className="p-1.5 rounded-md text-red-600 hover:bg-red-50 cursor-pointer"
+                              title="حذف ناعم"
+                              aria-label={`نقل الوكالة رقم ${p.poaNumber} إلى سلة المحذوفات`}
+                            >
                               <Trash2 className="w-4 h-4" />
                             </button>
                           )}
@@ -187,8 +228,14 @@ export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
         </div>
       )}
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? 'تعديل الوكالة' : 'تسجيل وكالة قانونية جديدة'}>
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} closeDisabled={saving} title={editing ? 'تعديل الوكالة' : 'تسجيل وكالة قانونية جديدة'}>
         <form onSubmit={handleSave} className="space-y-4">
+          {formError && (
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {formError}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className={labelClass}>رقم الوكالة *</label>
@@ -237,7 +284,7 @@ export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
+            <button type="button" onClick={() => setModalOpen(false)} disabled={saving} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
               إلغاء
             </button>
             <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer disabled:opacity-50">
@@ -253,10 +300,14 @@ export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
         onConfirm={async () => {
           if (!deleteTarget) return;
           setSaving(true);
+          setActionError(null);
           try {
             await softDeleteEntity(user, 'power_of_attorneys', deleteTarget.id, `وكالة ${deleteTarget.poaNumber}`);
             setDeleteTarget(null);
             await onRefresh();
+          } catch (err) {
+            setDeleteTarget(null);
+            setActionError(formatUserFriendlyError(err, 'تعذّر نقل الوكالة إلى سلة المحذوفات.'));
           } finally {
             setSaving(false);
           }

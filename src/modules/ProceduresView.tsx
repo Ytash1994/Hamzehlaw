@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, CheckCircle2, Edit2, Trash2, Calculator } from 'lucide-react';
+import { Plus, CheckCircle2, Edit2, Trash2, Calculator, AlertCircle } from 'lucide-react';
 import type { LegalProcedure, OfficeDataBundle, ProcedureStatus, ProcedureType, UserProfile } from '../types/legal';
 import {
   calculateJordanDeadline,
@@ -8,7 +8,14 @@ import {
   PROCEDURE_TYPE_LABELS,
   todayIso,
 } from '../lib/jordanCatalog';
-import { addTimelineEvent, cleanText, makeSafeId, saveEntity, softDeleteEntity } from '../lib/firestoreService';
+import {
+  addTimelineEvent,
+  cleanText,
+  formatUserFriendlyError,
+  makeSafeId,
+  saveEntity,
+  softDeleteEntity,
+} from '../lib/firestoreService';
 import { canSoftDelete } from '../lib/permissions';
 import { ConfirmActionModal, EmptyState, inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
 
@@ -32,6 +39,8 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
   const [isStatutoryDeadline, setIsStatutoryDeadline] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<LegalProcedure | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Jordanian Statutory Deadlines Calculator state
   const [showCalc, setShowCalc] = useState(false);
@@ -66,6 +75,8 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
   );
 
   const openNew = () => {
+    setFormError(null);
+    setActionError(null);
     setEditingProc(null);
     setCaseId(activeCases[0]?.id ?? '');
     setProcedureType('memorandum');
@@ -80,6 +91,8 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
   };
 
   const openEdit = (p: LegalProcedure) => {
+    setFormError(null);
+    setActionError(null);
     setEditingProc(p);
     setCaseId(p.caseId);
     setProcedureType(p.procedureType);
@@ -126,6 +139,7 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
     const legalCase = activeCases.find((c) => c.id === caseId);
     if (!legalCase || !title.trim()) return;
     setSaving(true);
+    setFormError(null);
     try {
       const isNew = !editingProc;
       const id = editingProc?.id ?? makeSafeId('prc');
@@ -164,6 +178,8 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
       }
       setModalOpen(false);
       await onRefresh();
+    } catch (err) {
+      setFormError(formatUserFriendlyError(err, 'تعذّر حفظ الإجراء القانوني. يُرجى المحاولة مجدداً.'));
     } finally {
       setSaving(false);
     }
@@ -171,13 +187,13 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
 
   const markCompleted = async (proc: LegalProcedure) => {
     setSaving(true);
+    setActionError(null);
     try {
       await saveEntity(
         user,
         'procedures',
         proc.id,
         {
-          ...proc,
           status: 'completed',
           completedAt: new Date().toISOString(),
         },
@@ -193,6 +209,8 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
         proc.id
       );
       await onRefresh();
+    } catch (err) {
+      setActionError(formatUserFriendlyError(err, 'تعذّر تعليم الإجراء كمكتمل. يُرجى المحاولة مجدداً.'));
     } finally {
       setSaving(false);
     }
@@ -201,10 +219,14 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
   const handleDelete = async () => {
     if (!deleteTarget) return;
     setSaving(true);
+    setActionError(null);
     try {
       await softDeleteEntity(user, 'procedures', deleteTarget.id, deleteTarget.title);
       setDeleteTarget(null);
       await onRefresh();
+    } catch (err) {
+      setDeleteTarget(null);
+      setActionError(formatUserFriendlyError(err, 'تعذّر نقل الإجراء إلى سلة المحذوفات.'));
     } finally {
       setSaving(false);
     }
@@ -212,6 +234,18 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
 
   return (
     <div className="space-y-5">
+      {actionError && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            {actionError}
+          </span>
+          <button type="button" onClick={() => setActionError(null)} className="underline cursor-pointer shrink-0">
+            إغلاق
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="inline-flex p-1 bg-slate-200/70 dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 w-fit">
           {([
@@ -222,6 +256,7 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
           ] as const).map(([k, label]) => (
             <button
               key={k}
+              type="button"
               onClick={() => setFilter(k)}
               className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${filter === k ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}
             >
@@ -231,6 +266,7 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
         </div>
 
         <button
+          type="button"
           onClick={openNew}
           disabled={activeCases.length === 0}
           className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer disabled:opacity-50 whitespace-nowrap"
@@ -285,6 +321,7 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
                         <div className="flex items-center gap-1.5">
                           {p.status !== 'completed' && (
                             <button
+                              type="button"
                               onClick={() => void markCompleted(p)}
                               disabled={saving}
                               className="inline-flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer whitespace-nowrap"
@@ -294,17 +331,21 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
                             </button>
                           )}
                           <button
+                            type="button"
                             onClick={() => openEdit(p)}
                             className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                             title="تعديل الإجراء"
+                            aria-label={`تعديل الإجراء ${p.title}`}
                           >
                             <Edit2 className="w-3.5 h-3.5" />
                           </button>
                           {canSoftDelete(user) && (
                             <button
+                              type="button"
                               onClick={() => setDeleteTarget(p)}
                               className="p-1.5 rounded-md text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
                               title="نقل إلى سلة المحذوفات"
+                              aria-label={`نقل الإجراء ${p.title} إلى سلة المحذوفات`}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -323,9 +364,16 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
+        closeDisabled={saving}
         title={editingProc ? 'تعديل الإجراء القانوني' : 'إضافة إجراء قانوني أو موعد حتمي'}
       >
         <form onSubmit={handleSave} className="space-y-4">
+          {formError && (
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {formError}
+            </div>
+          )}
           {/* Jordanian Statutory Deadlines Calculator */}
           <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 space-y-3">
             <div className="flex items-center justify-between gap-2">

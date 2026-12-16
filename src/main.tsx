@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
-import { Law2App } from './law2/Law2App.tsx';
 import './index.css';
+
+const Law2App = lazy(() => import('./law2/Law2App.tsx').then((m) => ({ default: m.Law2App })));
 
 function isLaw2Route(): boolean {
   const path = window.location.pathname.toLowerCase();
@@ -37,7 +38,22 @@ function RootRouter() {
     };
   }, []);
 
-  return law2Active ? <Law2App /> : <App />;
+  if (!law2Active) return <App />;
+
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6" dir="rtl">
+          <div className="text-center space-y-2">
+            <div className="w-8 h-8 border-2 border-[#1E3A5F] border-t-transparent rounded-full animate-spin mx-auto" />
+            <p className="text-xs text-slate-600 dark:text-slate-400">جارٍ تحميل بوابة Law2...</p>
+          </div>
+        </div>
+      }
+    >
+      <Law2App />
+    </Suspense>
+  );
 }
 
 createRoot(document.getElementById('root')!).render(<RootRouter />);

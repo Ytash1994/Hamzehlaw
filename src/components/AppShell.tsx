@@ -127,11 +127,14 @@ export const AppShell: React.FC<AppShellProps> = ({
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen((prev) => !prev);
+      } else if (e.key === 'Escape') {
+        if (showIosGuide) setShowIosGuide(false);
+        else if (mobileMenuOpen) setMobileMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [showIosGuide, mobileMenuOpen]);
 
   const renderSidebarContent = () => (
     <div className="flex flex-col h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800">
@@ -146,6 +149,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         </div>
         <button
+          type="button"
           onClick={() => setMobileMenuOpen(false)}
           className="lg:hidden p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
           aria-label="إغلاق القائمة"
@@ -169,6 +173,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                   const active = activeModule === item.id;
                   return (
                     <button
+                      type="button"
                       key={item.id}
                       onClick={() => {
                         onSelectModule(item.id);
@@ -194,6 +199,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
         {!isInstalled && (canInstall || isIOS) && (
           <button
+            type="button"
             onClick={() => (canInstall ? void installApp() : setShowIosGuide(true))}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
@@ -223,6 +229,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         </div>
 
         <button
+          type="button"
           onClick={onLogout}
           className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg transition-colors cursor-pointer"
         >
@@ -256,6 +263,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         <header className="sticky top-0 z-30 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-4 lg:px-6 flex items-center justify-between gap-4 no-print">
           <div className="flex items-center gap-3 min-w-0">
             <button
+              type="button"
               onClick={() => setMobileMenuOpen(true)}
               className="lg:hidden p-2 -mr-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               aria-label="فتح القائمة"
@@ -296,6 +304,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               onOpenCase={onOpenCase}
             />
             <button
+              type="button"
               onClick={onRefresh}
               disabled={refreshing}
               className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
@@ -305,6 +314,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
             <button
+              type="button"
               onClick={onToggleDark}
               className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               title={darkMode ? 'الوضع الفاتح' : 'الوضع الداكن'}
@@ -328,8 +338,17 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       {/* iOS PWA Guide Modal */}
       {showIosGuide && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-sm w-full p-5 space-y-3">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          onClick={() => setShowIosGuide(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="تثبيت التطبيق على iPhone / iPad"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-sm w-full p-5 space-y-3"
+          >
             <h3 className="text-base font-bold text-slate-900 dark:text-white">تثبيت التطبيق على iPhone / iPad</h3>
             <ol className="text-sm text-slate-600 dark:text-slate-300 space-y-2 list-decimal list-inside leading-relaxed">
               <li>اضغط على زر المشاركة (Share) في شريط متصفح Safari.</li>
@@ -337,6 +356,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <li>اضغط «إضافة» لتشغيل مكتبي القانوني كتطبيق مستقل.</li>
             </ol>
             <button
+              type="button"
               onClick={() => setShowIosGuide(false)}
               className="w-full py-2 text-sm font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer"
             >

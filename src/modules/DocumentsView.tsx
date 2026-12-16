@@ -34,6 +34,7 @@ import {
 import {
   addTimelineEvent,
   cleanText,
+  formatUserFriendlyError,
   makeSafeId,
   saveEntity,
   softDeleteEntity,
@@ -125,6 +126,8 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
   const [uploadError, setUploadError] = useState<string | null>(null);
 
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const canCreate = user.role !== 'accountant';
   const canUseAi = user.role !== 'accountant' && user.role !== 'secretary' && user.canUseAi !== false;
@@ -176,6 +179,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
     setNewLinkName('');
     setNewLinkUrl('');
     setUploadError(null);
+    setFormError(null);
     setModalOpen(true);
   };
 
@@ -198,6 +202,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
     setNewLinkName('');
     setNewLinkUrl('');
     setUploadError(null);
+    setFormError(null);
     setModalOpen(true);
   };
 
@@ -281,7 +286,14 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
     setFileAlert(null);
     if (att.storageKind === 'external_link') {
       if (isSafeHttpUrl(att.externalUrl)) {
-        window.open(att.externalUrl, '_blank', 'noopener,noreferrer');
+        const a = document.createElement('a');
+        a.href = att.externalUrl!;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
       } else {
         setFileAlert('الرابط الخارجي المسجّل غير صالح أو يستخدم بروتوكولاً غير آمن.');
       }
@@ -319,6 +331,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
     e.preventDefault();
     if (!title.trim()) return;
     setSaving(true);
+    setFormError(null);
     try {
       // Save newly added local files in IndexedDB
       for (const up of pendingUploads) {
@@ -385,6 +398,8 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
 
       setModalOpen(false);
       await onRefresh();
+    } catch (err) {
+      setFormError(formatUserFriendlyError(err, 'تعذّر حفظ المستند والمرفقات. يرجى المحاولة مجدداً.'));
     } finally {
       setSaving(false);
     }
@@ -393,10 +408,14 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setSaving(true);
+    setActionError(null);
     try {
       await softDeleteEntity(user, 'documents', deleteTarget.id, deleteTarget.title);
       setDeleteTarget(null);
       await onRefresh();
+    } catch (err) {
+      setDeleteTarget(null);
+      setActionError(formatUserFriendlyError(err, 'تعذّر نقل المستند إلى سلة المحذوفات.'));
     } finally {
       setSaving(false);
     }
@@ -426,6 +445,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
         </div>
         {canCreate && (
           <button
+            type="button"
             onClick={openNew}
             className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] transition-colors cursor-pointer shrink-0"
           >
@@ -434,6 +454,19 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
           </button>
         )}
       </div>
+
+      {actionError && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="underline cursor-pointer shrink-0"
+          >
+            إغلاق
+          </button>
+        </div>
+      )}
 
       {/* Spark Storage Notice */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -609,12 +642,14 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-1.5">
                           <button
+                            type="button"
                             onClick={() => {
                               setFileAlert(null);
                               setPreviewDoc(docItem);
                             }}
                             className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                             title="عرض المرفقات والتفاصيل"
+                            aria-label="عرض المرفقات والتفاصيل"
                           >
                             <Eye className="w-4 h-4" />
                           </button>
@@ -622,27 +657,33 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                             docItem.confidentialityLevel !== 'owner_only' &&
                             docItem.category !== 'id_document' && (
                               <button
+                                type="button"
                                 onClick={() => onSendDocumentToAi(docItem)}
                                 className="p-1.5 rounded-lg text-[#1E3A5F] dark:text-sky-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                                 title="فتح في المساعد الذكي (مع المرفقات)"
+                                aria-label="فتح المستند في المساعد الذكي"
                               >
                                 <Sparkles className="w-4 h-4" />
                               </button>
                             )}
                           {canEditDoc(docItem) && (
                             <button
+                              type="button"
                               onClick={() => openEdit(docItem)}
                               className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                               title="تعديل وإضافة مرفقات"
+                              aria-label="تعديل المستند والمرفقات"
                             >
                               <Edit2 className="w-4 h-4" />
                             </button>
                           )}
                           {canSoftDelete(user) && (
                             <button
+                              type="button"
                               onClick={() => setDeleteTarget(docItem)}
                               className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
                               title="نقل إلى سلة المحذوفات"
+                              aria-label="نقل المستند إلى سلة المحذوفات"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -662,10 +703,16 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
+        closeDisabled={saving}
         title={editing ? 'تعديل المستند والمرفقات' : 'تسجيل مستند قانوني وإرفاق ملفات'}
         subtitle="يمكنك رفع عدة ملفات دفعة واحدة أو على دفعات (PDF، صور، Word، نص) وإضافة روابط أرشيف"
       >
         <form onSubmit={handleSave} className="space-y-4">
+          {formError && (
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+              {formError}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
               <label className={labelClass}>عنوان المستند *</label>

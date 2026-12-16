@@ -18,6 +18,7 @@ import {
 import {
   addTimelineEvent,
   cleanText,
+  formatUserFriendlyError,
   makeSafeId,
   saveEntity,
   softDeleteEntity,
@@ -64,6 +65,8 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
   const [description, setDescription] = useState('');
   const [isReimbursableByClient, setIsReimbursableByClient] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const canFullFinance = canManageFinances(user);
   const canCreateAny = canAddCourtExpense(user);
@@ -113,6 +116,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
     setReceiptNumber('');
     setDescription('');
     setIsReimbursableByClient(user.role === 'secretary');
+    setFormError(null);
     setModalOpen(true);
   };
 
@@ -127,6 +131,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
     setReceiptNumber(entry.receiptNumber ?? '');
     setDescription(entry.description);
     setIsReimbursableByClient(entry.isReimbursableByClient);
+    setFormError(null);
     setModalOpen(true);
   };
 
@@ -135,6 +140,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
     const numericAmount = Number(amountJod);
     if (Number.isNaN(numericAmount) || numericAmount < 0 || !description.trim()) return;
     setSaving(true);
+    setFormError(null);
     try {
       const id = editing ? editing.id : makeSafeId('fin');
       const linkedCase = activeCases.find((c) => c.id === caseId);
@@ -178,6 +184,8 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
 
       setModalOpen(false);
       await onRefresh();
+    } catch (err) {
+      setFormError(formatUserFriendlyError(err, 'تعذّر حفظ القيد المالي. يرجى التحقق من البيانات والمحاولة مجدداً.'));
     } finally {
       setSaving(false);
     }
@@ -186,6 +194,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setSaving(true);
+    setActionError(null);
     try {
       await softDeleteEntity(
         user,
@@ -195,6 +204,9 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
       );
       setDeleteTarget(null);
       await onRefresh();
+    } catch (err) {
+      setDeleteTarget(null);
+      setActionError(formatUserFriendlyError(err, 'تعذّر نقل القيد المالي إلى سلة المحذوفات.'));
     } finally {
       setSaving(false);
     }
@@ -214,6 +226,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
         <div className="flex flex-wrap items-center gap-2">
           {user.role !== 'secretary' && selectedFilterClient && (
             <button
+              type="button"
               onClick={() => setStatementClient(selectedFilterClient)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/50 cursor-pointer"
             >
@@ -222,6 +235,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
             </button>
           )}
           <button
+            type="button"
             onClick={() => window.print()}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
           >
@@ -230,6 +244,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
           </button>
           {canCreateAny && (
             <button
+              type="button"
               onClick={openNew}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer"
             >
@@ -239,6 +254,32 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
           )}
         </div>
       </div>
+
+      {/* Print-only Letterhead for Full Financial Ledger */}
+      <div className="hidden print:flex items-center justify-between border-b-2 border-slate-300 pb-3 mb-4">
+        <div>
+          <div className="text-base font-bold text-slate-900">
+            {data.settings?.officeName || 'مكتب المحامي حمزه الشرعة'}
+          </div>
+          <div className="text-xs text-slate-600 mt-0.5">
+            كشف الأتعاب والمصاريف (بالدينار الأردني){selectedFilterClient ? ` — الموكل: ${selectedFilterClient.fullName}` : ''}
+          </div>
+        </div>
+        <div className="text-xs text-slate-600 tabular-nums">تاريخ الطباعة: {todayIso()}</div>
+      </div>
+
+      {actionError && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2 no-print">
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="underline cursor-pointer shrink-0"
+          >
+            إغلاق
+          </button>
+        </div>
+      )}
 
       {/* KPI Cards */}
       {user.role !== 'secretary' ? (
@@ -390,38 +431,46 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
                     <td className="py-3 px-4 no-print">
                       <div className="flex items-center gap-1.5">
                         <button
+                          type="button"
                           onClick={() => setReceiptEntry(entry)}
                           className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                           title="معاينة سند / إيصال للطباعة"
+                          aria-label="معاينة سند أو إيصال للطباعة"
                         >
                           <Printer className="w-4 h-4" />
                         </button>
                         {user.role !== 'secretary' && entry.clientId && (
                           <button
+                            type="button"
                             onClick={() => {
                               const cl = activeClients.find((c) => c.id === entry.clientId);
                               if (cl) setStatementClient(cl);
                             }}
                             className="p-1.5 rounded-lg text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
                             title="كشف حساب الموكل الرسمي"
+                            aria-label="كشف حساب الموكل الرسمي"
                           >
                             <FileSpreadsheet className="w-4 h-4" />
                           </button>
                         )}
                         {canFullFinance && (
                           <button
+                            type="button"
                             onClick={() => openEdit(entry)}
                             className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                             title="تعديل"
+                            aria-label="تعديل القيد المالي"
                           >
                             <Edit2 className="w-4 h-4" />
                           </button>
                         )}
                         {isOwner && (
                           <button
+                            type="button"
                             onClick={() => setDeleteTarget(entry)}
                             className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
                             title="نقل إلى سلة المحذوفات"
+                            aria-label="نقل القيد المالي إلى سلة المحذوفات"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -440,10 +489,16 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
+        closeDisabled={saving}
         title={editing ? 'تعديل قيد مالي' : 'تسجيل قيد مالي جديد'}
         subtitle="تُسجّل جميع المبالغ بالدينار الأردني (JOD)"
       >
         <form onSubmit={handleSave} className="space-y-4">
+          {formError && (
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+              {formError}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className={labelClass}>نوع القيد *</label>
@@ -649,12 +704,14 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
 
             <div className="flex items-center justify-end gap-2 no-print">
               <button
+                type="button"
                 onClick={() => setReceiptEntry(null)}
                 className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer"
               >
                 إغلاق
               </button>
               <button
+                type="button"
                 onClick={() => triggerIsolatedPrint()}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer"
               >

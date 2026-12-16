@@ -11,6 +11,8 @@ import {
 import {
   checkConflictOfInterest,
   cleanText,
+  computeNextSequentialCode,
+  formatUserFriendlyError,
   logAudit,
   makeSafeId,
   saveEntity,
@@ -57,6 +59,9 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
   const [status, setStatus] = useState<ClientStatus>('active');
   const [saving, setSaving] = useState(false);
   const [formConflicts, setFormConflicts] = useState<ConflictMatch[]>([]);
+  const [clientFormError, setClientFormError] = useState<string | null>(null);
+  const [oppFormError, setOppFormError] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
 
   // Opponent Modal State
   const [oppModalOpen, setOppModalOpen] = useState(false);
@@ -126,6 +131,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
     setNotes('');
     setStatus('active');
     setFormConflicts([]);
+    setClientFormError(null);
     setClientModalOpen(true);
   };
 
@@ -143,6 +149,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
     setNotes(c.notes ?? '');
     setStatus(c.status);
     setFormConflicts([]);
+    setClientFormError(null);
     setClientModalOpen(true);
   };
 
@@ -160,12 +167,17 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
     e.preventDefault();
     if (!fullName.trim() || !phone.trim()) return;
     setSaving(true);
+    setClientFormError(null);
     try {
       const isNew = !editingClient;
       const id = editingClient?.id ?? makeSafeId('cl');
       const clientCode =
         editingClient?.clientCode ??
-        `CL-${new Date().getFullYear()}-${String(data.clients.length + 1).padStart(3, '0')}`;
+        computeNextSequentialCode(
+          'CL',
+          data.clients.map((c) => c.clientCode),
+          3
+        );
 
       await saveEntity(
         user,
@@ -192,6 +204,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
       );
       setClientModalOpen(false);
       await onRefresh();
+    } catch (err) {
+      setClientFormError(formatUserFriendlyError(err, 'تعذّر حفظ بيانات الموكل. يرجى المحاولة مجدداً.'));
     } finally {
       setSaving(false);
     }
@@ -205,6 +219,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
     setOppPhone('');
     setOppLawyer('');
     setOppLawyerPhone('');
+    setOppFormError(null);
     setOppModalOpen(true);
   };
 
@@ -216,6 +231,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
     setOppPhone(o.phone ?? '');
     setOppLawyer(o.opposingLawyerName ?? '');
     setOppLawyerPhone(o.opposingLawyerPhone ?? '');
+    setOppFormError(null);
     setOppModalOpen(true);
   };
 
@@ -223,6 +239,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
     e.preventDefault();
     if (!oppName.trim()) return;
     setSaving(true);
+    setOppFormError(null);
     try {
       const isNew = !editingOpponent;
       const id = editingOpponent?.id ?? makeSafeId('opp');
@@ -249,6 +266,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
       setOppModalOpen(false);
       setEditingOpponent(null);
       await onRefresh();
+    } catch (err) {
+      setOppFormError(formatUserFriendlyError(err, 'تعذّر حفظ بيانات الخصم. يرجى المحاولة مجدداً.'));
     } finally {
       setSaving(false);
     }
@@ -257,10 +276,14 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
   const handleDeleteOpponent = async () => {
     if (!deleteOpponentTarget) return;
     setSaving(true);
+    setPageError(null);
     try {
       await softDeleteEntity(user, 'opponents', deleteOpponentTarget.id, deleteOpponentTarget.fullName);
       setDeleteOpponentTarget(null);
       await onRefresh();
+    } catch (err) {
+      setDeleteOpponentTarget(null);
+      setPageError(formatUserFriendlyError(err, 'تعذّر نقل الخصم إلى سلة المحذوفات.'));
     } finally {
       setSaving(false);
     }
@@ -270,22 +293,30 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
     e.preventDefault();
     const matches = checkConflictOfInterest(conflictQueryName, conflictQueryId, data.clients, data.opponents);
     setConflictResults(matches);
-    await logAudit(
-      user,
-      'conflict_check',
-      'clients',
-      'conflict_engine',
-      `فحص تضارب مصالح للاسم "${conflictQueryName}" — النتيجة: ${matches.length} تطابق`
-    );
+    try {
+      await logAudit(
+        user,
+        'conflict_check',
+        'clients',
+        'conflict_engine',
+        `فحص تضارب مصالح للاسم "${conflictQueryName}" — النتيجة: ${matches.length} تطابق`
+      );
+    } catch {
+      // Non-fatal: conflict check result is already displayed to the lawyer
+    }
   };
 
   const handleDeleteClient = async () => {
     if (!deleteTarget) return;
     setSaving(true);
+    setPageError(null);
     try {
       await softDeleteEntity(user, 'clients', deleteTarget.id, deleteTarget.fullName);
       setDeleteTarget(null);
       await onRefresh();
+    } catch (err) {
+      setDeleteTarget(null);
+      setPageError(formatUserFriendlyError(err, 'تعذّر نقل الموكل إلى سلة المحذوفات.'));
     } finally {
       setSaving(false);
     }
@@ -312,6 +343,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 w-fit">
           <button
+            type="button"
             onClick={() => setTab('clients')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
               tab === 'clients' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'
@@ -321,6 +353,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
           </button>
           {user.role !== 'accountant' && (
             <button
+              type="button"
               onClick={() => setTab('opponents')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
                 tab === 'opponents' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'
@@ -331,6 +364,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
           )}
           {user.role !== 'accountant' && (
             <button
+              type="button"
               onClick={() => setTab('conflict')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
                 tab === 'conflict' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'
@@ -344,6 +378,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
         <div className="flex items-center gap-2">
           {tab === 'clients' && canCreateClient(user) && (
             <button
+              type="button"
               onClick={openNewClientModal}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer whitespace-nowrap"
             >
@@ -353,6 +388,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
           )}
           {tab === 'opponents' && user.role !== 'accountant' && (
             <button
+              type="button"
               onClick={openNewOpponentModal}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer whitespace-nowrap"
             >
@@ -362,6 +398,19 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
           )}
         </div>
       </div>
+
+      {pageError && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+          <span>{pageError}</span>
+          <button
+            type="button"
+            onClick={() => setPageError(null)}
+            className="underline cursor-pointer shrink-0"
+          >
+            إغلاق
+          </button>
+        </div>
+      )}
 
       {/* Search & Filters */}
       {tab !== 'conflict' && (
@@ -436,26 +485,32 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-1.5">
                           <button
+                            type="button"
                             onClick={() => setSelectedClient(c)}
                             className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                             title="ملف الموكل"
+                            aria-label="عرض ملف الموكل"
                           >
                             <Eye className="w-4 h-4" />
                           </button>
                           {canEditClient(user) && (
                             <button
+                              type="button"
                               onClick={() => openEditClientModal(c)}
                               className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                               title="تعديل"
+                              aria-label="تعديل بيانات الموكل"
                             >
                               <Edit2 className="w-4 h-4" />
                             </button>
                           )}
                           {canSoftDelete(user) && (
                             <button
+                              type="button"
                               onClick={() => setDeleteTarget(c)}
                               className="p-1.5 rounded-md text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
                               title="نقل إلى سلة المحذوفات"
+                              aria-label="نقل الموكل إلى سلة المحذوفات"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -505,17 +560,21 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-1.5">
                           <button
+                            type="button"
                             onClick={() => openEditOpponentModal(o)}
                             className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                             title="تعديل بيانات الخصم"
+                            aria-label="تعديل بيانات الخصم"
                           >
                             <Edit2 className="w-4 h-4" />
                           </button>
                           {canSoftDelete(user) && (
                             <button
+                              type="button"
                               onClick={() => setDeleteOpponentTarget(o)}
                               className="p-1.5 rounded-md text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
                               title="نقل إلى سلة المحذوفات"
+                              aria-label="نقل الخصم إلى سلة المحذوفات"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -612,10 +671,16 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
       <Modal
         open={clientModalOpen}
         onClose={() => setClientModalOpen(false)}
+        closeDisabled={saving}
         title={editingClient ? 'تعديل بيانات الموكل' : 'إضافة موكل جديد'}
         subtitle="يتم فحص تضارب المصالح تلقائياً أثناء الإدخال"
       >
         <form onSubmit={handleSaveClient} className="space-y-4">
+          {clientFormError && (
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+              {clientFormError}
+            </div>
+          )}
           {formConflicts.length > 0 && (
             <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 space-y-1">
               <div className="font-semibold flex items-center gap-1.5">
@@ -760,10 +825,16 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
       <Modal
         open={oppModalOpen}
         onClose={() => setOppModalOpen(false)}
+        closeDisabled={saving}
         title={editingOpponent ? 'تعديل بيانات الخصم' : 'تسجيل خصم جديد'}
         maxWidthClass="max-w-lg"
       >
         <form onSubmit={handleSaveOpponent} className="space-y-4">
+          {oppFormError && (
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+              {oppFormError}
+            </div>
+          )}
           <div>
             <label className={labelClass}>اسم الخصم *</label>
             <input type="text" required maxLength={160} value={oppName} onChange={(e) => setOppName(e.target.value)} className={inputClass} />

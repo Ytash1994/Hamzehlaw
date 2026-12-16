@@ -87,6 +87,7 @@ async function fetchFirestoreDocWithToken(
     headers: {
       Authorization: `Bearer ${idToken}`,
     },
+    signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) return null;
   return (await res.json()) as FirestoreDocResponse;
@@ -159,6 +160,7 @@ export async function runPaginatedFirestoreQueryWithToken(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ structuredQuery: pagedQuery }),
+        ...(options.fetchImpl ? {} : { signal: AbortSignal.timeout(15_000) }),
       });
     } catch {
       throw new PartyLookupError(503, 'PAGINATION_NETWORK_ERROR');
@@ -495,6 +497,7 @@ async function defaultVerifyFirebaseAuth(req: AuthenticatedRequest, res: Respons
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ idToken }),
+        signal: AbortSignal.timeout(15_000),
       }
     );
     if (!verifyRes.ok) {
@@ -670,7 +673,15 @@ export function createApiApp(deps: ApiAppDependencies = {}): Express {
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     next();
   });
-  app.use(express.json({ limit: '24mb' }));
+  const defaultJsonParser = express.json({ limit: '1mb' });
+  const aiJsonParser = express.json({ limit: '24mb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/ai/assist') {
+      next();
+      return;
+    }
+    defaultJsonParser(req, res, next);
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'maktabi-alqanuni-api' });
@@ -683,6 +694,16 @@ export function createApiApp(deps: ApiAppDependencies = {}): Express {
 
   function checkAiRateLimit(uid: string): boolean {
     const now = Date.now();
+    if (userAiRequestTimestamps.size > 100) {
+      for (const [key, timestamps] of userAiRequestTimestamps.entries()) {
+        const active = timestamps.filter((ts) => now - ts < AI_RATE_WINDOW_MS);
+        if (active.length === 0) {
+          userAiRequestTimestamps.delete(key);
+        } else {
+          userAiRequestTimestamps.set(key, active);
+        }
+      }
+    }
     const recent = (userAiRequestTimestamps.get(uid) ?? []).filter((ts) => now - ts < AI_RATE_WINDOW_MS);
     if (recent.length >= AI_RATE_MAX_REQUESTS) {
       userAiRequestTimestamps.set(uid, recent);
@@ -766,7 +787,7 @@ export function createApiApp(deps: ApiAppDependencies = {}): Express {
       return resp as unknown as GeminiGenerateResult;
     });
 
-  app.post('/api/ai/assist', authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/ai/assist', aiJsonParser, authMiddleware, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
         taskType,

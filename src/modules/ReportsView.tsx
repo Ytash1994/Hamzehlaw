@@ -14,6 +14,7 @@ import {
 } from '../lib/jordanCatalog';
 import { logAudit } from '../lib/firestoreService';
 import { computeUnifiedFinancialTotals, downloadSafeCsv } from '../lib/exportUtils';
+import { canViewFinancials } from '../lib/permissions';
 import { inputClass, labelClass, StatusLabel } from '../components/UiPrimitives';
 
 interface ReportsViewProps {
@@ -30,7 +31,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
   const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   const canExport = user.role === 'owner' || user.canExport === true;
-  const canViewFinances = ['owner', 'senior_lawyer', 'accountant'].includes(user.role);
+  const canViewFinances = canViewFinancials(user);
   const today = todayIso();
 
   const activeCases = useMemo(
@@ -100,10 +101,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
   const workloadReport = useMemo(() => {
     const map = new Map<
       string,
-      { name: string; rankLabel?: string; activeCases: number; upcomingHearings: number; openTasks: number }
+      { uid: string; name: string; rankLabel?: string; activeCases: number; upcomingHearings: number; openTasks: number }
     >();
     for (const u of data.users.filter((x) => x.isActive)) {
       map.set(u.uid, {
+        uid: u.uid,
         name: u.fullName,
         rankLabel: u.professionalRank ? PROFESSIONAL_RANK_LABELS[u.professionalRank] : undefined,
         activeCases: 0,
@@ -113,6 +115,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
     }
     for (const c of data.cases.filter((x) => !x.isDeleted && !['closed', 'archived'].includes(x.status))) {
       const curr = map.get(c.assignedLawyerId) ?? {
+        uid: c.assignedLawyerId,
         name: c.assignedLawyerName,
         activeCases: 0,
         upcomingHearings: 0,
@@ -200,8 +203,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
       );
     }
 
-    await logAudit(user, 'export', 'reports', reportKind, `تصدير تقرير CSV من نوع (${reportKind})`);
-    setExportNotice('تم تصدير ملف CSV بترميز عربي UTF-8 وتوثيق العملية في سجل التدقيق.');
+    let auditLogged = true;
+    try {
+      await logAudit(user, 'export', 'reports', reportKind, `تصدير تقرير CSV من نوع (${reportKind})`);
+    } catch {
+      auditLogged = false;
+    }
+    setExportNotice(
+      auditLogged
+        ? 'تم تصدير ملف CSV بترميز عربي UTF-8 وتوثيق العملية في سجل التدقيق.'
+        : 'تم تصدير ملف CSV بترميز عربي UTF-8.'
+    );
     setTimeout(() => setExportNotice(null), 4000);
   };
 
@@ -224,6 +236,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
         </div>
         <div className="flex items-center gap-2">
           <button
+            type="button"
             onClick={() => window.print()}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
           >
@@ -232,6 +245,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
           </button>
           {canExport && (
             <button
+              type="button"
               onClick={() => void handleExportCsv()}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer"
             >
@@ -258,6 +272,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
               const active = reportKind === t.id;
               return (
                 <button
+                  type="button"
                   key={t.id}
                   onClick={() => setReportKind(t.id)}
                   className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
@@ -273,27 +288,34 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
             })}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
-          <div>
-            <label className={labelClass}>من تاريخ</label>
-            <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className={inputClass} />
+        {reportKind !== 'workload' ? (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div>
+              <label className={labelClass}>من تاريخ</label>
+              <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className={inputClass} />
+            </div>
+            <div>
+              <label className={labelClass}>إلى تاريخ</label>
+              <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className={inputClass} />
+            </div>
+            <div className="flex items-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setFromDate('');
+                  setToDate('');
+                }}
+                className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                إعادة ضبط الفترة
+              </button>
+            </div>
           </div>
-          <div>
-            <label className={labelClass}>إلى تاريخ</label>
-            <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className={inputClass} />
+        ) : (
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+            يعرض هذا التقرير الحالة الآنية للقضايا النشطة والجلسات القادمة والمهام المفتوحة لكل عضو في الفريق.
           </div>
-          <div className="flex items-end">
-            <button
-              onClick={() => {
-                setFromDate('');
-                setToDate('');
-              }}
-              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              إعادة ضبط الفترة
-            </button>
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Printable Header */}
@@ -308,7 +330,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
             </p>
           </div>
           <div className="text-xs text-slate-500 tabular-nums">
-            {fromDate || toDate ? `الفترة: ${fromDate || 'البداية'} ← ${toDate || 'الآن'}` : 'كامل السجل المتاح'}
+            {reportKind === 'workload'
+              ? 'اللقطة الحالية لأعباء الفريق'
+              : fromDate || toDate
+                ? `الفترة: ${fromDate || 'البداية'} ← ${toDate || 'الآن'}`
+                : 'كامل السجل المتاح'}
           </div>
         </div>
 
@@ -452,7 +478,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
         {/* FINANCES REPORT */}
         {reportKind === 'finances' && canViewFinances && (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className={`grid grid-cols-2 ${financeReport.totals.refunds > 0 ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-3`}>
               <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                 <div className="text-[11px] text-slate-500">اتفاقيات الأتعاب</div>
                 <div className="text-base font-bold tabular-nums mt-0.5">{formatJod(financeReport.totals.agreed)}</div>
@@ -463,6 +489,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
                   {formatJod(financeReport.totals.collected)}
                 </div>
               </div>
+              {financeReport.totals.refunds > 0 && (
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <div className="text-[11px] text-slate-500">المبالغ المستردة</div>
+                  <div className="text-base font-bold text-red-700 dark:text-red-400 tabular-nums mt-0.5">
+                    {formatJod(financeReport.totals.refunds)}
+                  </div>
+                </div>
+              )}
               <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                 <div className="text-[11px] text-slate-500">رسوم المحاكم</div>
                 <div className="text-base font-bold tabular-nums mt-0.5">{formatJod(financeReport.totals.court)}</div>
@@ -520,7 +554,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {workloadReport.map((w) => (
-                  <tr key={w.name}>
+                  <tr key={w.uid}>
                     <td className="py-2.5 px-3">
                       <div className="font-semibold">{w.name}</div>
                       {w.rankLabel && <div className="text-[11px] text-slate-500">{w.rankLabel}</div>}

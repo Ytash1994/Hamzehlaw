@@ -96,20 +96,54 @@ export interface AuthoritativeServerTime {
   serverEpochMs: number;
   serverIso: string;
   ammanDate: string;
-  source: 'firestore_server_timestamp' | 'injected_test_clock';
+  source: 'server_api' | 'firestore_server_timestamp' | 'injected_test_clock';
 }
 
 /**
- * Obtains authoritative server time directly from Google Firestore (`serverTimestamp()`),
- * enforced by `firestore.rules` (`data.updatedAt == request.time`) on Owner-only
- * `office_backup_status/clock_probe`, and converts it to Jordan's calendar date
- * (`Asia/Amman`). Completely immune to local device clock skew or tampering.
+ * Obtains authoritative server time in `Asia/Amman`:
+ * 1. In browser runtime against the primary Firestore instance, tries the zero-quota
+ *    `/api/server-time` endpoint first (saving 1 Firestore write + 1 read on every check).
+ * 2. Seamlessly falls back to Google Firestore (`serverTimestamp()`) enforced by
+ *    `firestore.rules` (`data.updatedAt == request.time`) on Owner-only
+ *    `office_backup_status/clock_probe`.
+ * Completely immune to local device clock skew or tampering.
  */
 export async function getAuthoritativeServerTime(
   actor: UserProfile,
   firestoreInstance: Firestore = db
 ): Promise<AuthoritativeServerTime> {
   assertOwnerBackupAuthority(actor, 'backup');
+
+  if (
+    firestoreInstance === db &&
+    typeof window !== 'undefined' &&
+    typeof fetch === 'function'
+  ) {
+    try {
+      const res = await fetch('/api/server-time', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (res.ok) {
+        const body = (await res.json()) as { serverEpochMs?: unknown };
+        if (
+          typeof body?.serverEpochMs === 'number' &&
+          Number.isFinite(body.serverEpochMs) &&
+          body.serverEpochMs > 0
+        ) {
+          const serverEpochMs = body.serverEpochMs;
+          return {
+            serverEpochMs,
+            serverIso: new Date(serverEpochMs).toISOString(),
+            ammanDate: formatAmmanDateKey(serverEpochMs),
+            source: 'server_api',
+          };
+        }
+      }
+    } catch {
+      // Fallback transparently to Firestore serverTimestamp probe below
+    }
+  }
 
   const probeRef = doc(firestoreInstance, 'office_backup_status', 'clock_probe');
   await setDoc(probeRef, {

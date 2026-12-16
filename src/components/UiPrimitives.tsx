@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useId } from 'react';
 import { X, AlertTriangle } from 'lucide-react';
 
 export const Modal: React.FC<{
@@ -7,22 +7,50 @@ export const Modal: React.FC<{
   title: string;
   subtitle?: string;
   maxWidthClass?: string;
+  closeDisabled?: boolean;
   children: React.ReactNode;
-}> = ({ open, onClose, title, subtitle, maxWidthClass = 'max-w-2xl', children }) => {
+}> = ({ open, onClose, title, subtitle, maxWidthClass = 'max-w-2xl', closeDisabled = false, children }) => {
+  const titleId = useId();
+
+  useEffect(() => {
+    if (!open || closeDisabled) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, closeDisabled, onClose]);
+
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto"
+      onClick={() => {
+        if (!closeDisabled) onClose();
+      }}
+    >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onClick={(e) => e.stopPropagation()}
         className={`w-full ${maxWidthClass} bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl my-auto max-h-[92vh] flex flex-col`}
       >
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4 shrink-0">
           <div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">{title}</h2>
+            <h2 id={titleId} className="text-base font-bold text-slate-900 dark:text-white">
+              {title}
+            </h2>
             {subtitle && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>}
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            disabled={closeDisabled}
+            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             aria-label="إغلاق"
           >
             <X className="w-4 h-4" />
@@ -46,6 +74,7 @@ export const EmptyState: React.FC<{
     {actionLabel && onAction && (
       <div className="pt-2">
         <button
+          type="button"
           onClick={onAction}
           className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] transition-colors cursor-pointer"
         >
@@ -79,7 +108,7 @@ export const ConfirmActionModal: React.FC<{
   danger,
   busy,
 }) => (
-  <Modal open={open} onClose={onClose} title={title} maxWidthClass="max-w-md">
+  <Modal open={open} onClose={onClose} title={title} maxWidthClass="max-w-md" closeDisabled={Boolean(busy)}>
     <div className="space-y-4">
       <div className="flex items-start gap-3">
         <AlertTriangle className={`w-5 h-5 shrink-0 mt-0.5 ${danger ? 'text-red-600' : 'text-amber-600'}`} />
@@ -87,6 +116,7 @@ export const ConfirmActionModal: React.FC<{
       </div>
       <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
         <button
+          type="button"
           onClick={onClose}
           disabled={busy}
           className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
@@ -94,6 +124,7 @@ export const ConfirmActionModal: React.FC<{
           {cancelLabel}
         </button>
         <button
+          type="button"
           onClick={onConfirm}
           disabled={busy || confirmDisabled}
           className={`px-4 py-2 text-xs font-medium rounded-lg text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${

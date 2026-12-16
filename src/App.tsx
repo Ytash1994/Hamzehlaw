@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -30,19 +30,20 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppShell } from './components/AppShell';
 import { LoginView } from './components/LoginView';
 import { DashboardView } from './modules/DashboardView';
-import { ClientsView } from './modules/ClientsView';
-import { CasesView } from './modules/CasesView';
-import { HearingsView } from './modules/HearingsView';
-import { ProceduresView } from './modules/ProceduresView';
-import { DocumentsView } from './modules/DocumentsView';
-import { PoaView } from './modules/PoaView';
-import { TasksView } from './modules/TasksView';
-import { FinancesView } from './modules/FinancesView';
-import { ReportsView } from './modules/ReportsView';
-import { UsersView } from './modules/UsersView';
-import { AiAssistantView } from './modules/AiAssistantView';
-import { AuditLogsView } from './modules/AuditLogsView';
-import { SettingsView } from './modules/SettingsView';
+
+const ClientsView = lazy(() => import('./modules/ClientsView').then((m) => ({ default: m.ClientsView })));
+const CasesView = lazy(() => import('./modules/CasesView').then((m) => ({ default: m.CasesView })));
+const HearingsView = lazy(() => import('./modules/HearingsView').then((m) => ({ default: m.HearingsView })));
+const ProceduresView = lazy(() => import('./modules/ProceduresView').then((m) => ({ default: m.ProceduresView })));
+const DocumentsView = lazy(() => import('./modules/DocumentsView').then((m) => ({ default: m.DocumentsView })));
+const PoaView = lazy(() => import('./modules/PoaView').then((m) => ({ default: m.PoaView })));
+const TasksView = lazy(() => import('./modules/TasksView').then((m) => ({ default: m.TasksView })));
+const FinancesView = lazy(() => import('./modules/FinancesView').then((m) => ({ default: m.FinancesView })));
+const ReportsView = lazy(() => import('./modules/ReportsView').then((m) => ({ default: m.ReportsView })));
+const UsersView = lazy(() => import('./modules/UsersView').then((m) => ({ default: m.UsersView })));
+const AiAssistantView = lazy(() => import('./modules/AiAssistantView').then((m) => ({ default: m.AiAssistantView })));
+const AuditLogsView = lazy(() => import('./modules/AuditLogsView').then((m) => ({ default: m.AuditLogsView })));
+const SettingsView = lazy(() => import('./modules/SettingsView').then((m) => ({ default: m.SettingsView })));
 
 const TRIAL_ADMIN_EMAIL = 'admin@hamza-law.jo';
 
@@ -100,6 +101,8 @@ function AppContent() {
   // Track which deferred heavy slices (auditLogs, aiInteractions, invites, backupStatus) have been loaded
   const loadedDeferredRef = useRef<Set<OfficeDataSlice>>(new Set());
   const [auditLogsLimit, setAuditLogsLimit] = useState(DEFAULT_AUDIT_LOGS_LIMIT);
+  const auditLogsLimitRef = useRef(auditLogsLimit);
+  auditLogsLimitRef.current = auditLogsLimit;
   const [loadingDeferred, setLoadingDeferred] = useState(false);
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
@@ -147,7 +150,7 @@ function AppContent() {
       if (!options?.silent) setLoadingData(true);
       try {
         const partial = await loadOfficeDataSlices(profile, slices, {
-          auditLogsLimit: options?.auditLogsLimit ?? auditLogsLimit,
+          auditLogsLimit: options?.auditLogsLimit ?? auditLogsLimitRef.current,
         });
         setData((prev) => ({ ...prev, ...partial }));
         for (const s of slices) {
@@ -163,7 +166,7 @@ function AppContent() {
         if (!options?.silent) setLoadingData(false);
       }
     },
-    [auditLogsLimit]
+    []
   );
 
   // Lazily fetch heavy deferred collections ONLY when the user navigates to their screen
@@ -627,106 +630,115 @@ function AppContent() {
         </div>
       )}
 
-      {effectiveModule === 'dashboard' && (
-        <DashboardView
-          user={userProfile}
-          data={data}
-          onNavigate={handleSelectModule}
-          onOpenCase={handleOpenCase}
-        />
-      )}
-      {effectiveModule === 'clients' && (
-        <ClientsView
-          user={userProfile}
-          data={data}
-          onRefresh={() => handleModuleRefresh('clients')}
-          onOpenCase={handleOpenCase}
-        />
-      )}
-      {effectiveModule === 'cases' && (
-        <CasesView
-          user={userProfile}
-          data={data}
-          selectedCaseId={selectedCaseId}
-          onSelectCase={setSelectedCaseId}
-          onRefresh={() => handleModuleRefresh('cases')}
-          onOpenAiForCase={handleOpenAiForCase}
-        />
-      )}
-      {effectiveModule === 'hearings' && (
-        <HearingsView
-          user={userProfile}
-          data={data}
-          onRefresh={() => handleModuleRefresh('hearings')}
-          onOpenCase={handleOpenCase}
-        />
-      )}
-      {effectiveModule === 'procedures' && (
-        <ProceduresView
-          user={userProfile}
-          data={data}
-          onRefresh={() => handleModuleRefresh('procedures')}
-          onOpenCase={handleOpenCase}
-        />
-      )}
-      {effectiveModule === 'documents' && (
-        <DocumentsView
-          user={userProfile}
-          data={data}
-          onRefresh={() => handleModuleRefresh('documents')}
-          onOpenCase={handleOpenCase}
-          onSendDocumentToAi={handleSendDocumentToAi}
-        />
-      )}
-      {effectiveModule === 'poa' && (
-        <PoaView user={userProfile} data={data} onRefresh={() => handleModuleRefresh('poa')} />
-      )}
-      {effectiveModule === 'tasks' && (
-        <TasksView user={userProfile} data={data} onRefresh={() => handleModuleRefresh('tasks')} />
-      )}
-      {effectiveModule === 'finances' && (
-        <FinancesView
-          user={userProfile}
-          data={data}
-          onRefresh={() => handleModuleRefresh('finances')}
-          onOpenCase={handleOpenCase}
-        />
-      )}
-      {effectiveModule === 'reports' && (
-        <ReportsView user={userProfile} data={data} />
-      )}
-      {effectiveModule === 'users' && (
-        <UsersView user={userProfile} data={data} onRefresh={() => handleModuleRefresh('users')} />
-      )}
-      {effectiveModule === 'ai_assistant' && (
-        <AiAssistantView
-          user={userProfile}
-          data={data}
-          preloadedCaseId={aiPreloadCaseId}
-          preloadedDoc={aiPreloadDoc}
-          onClearPreload={() => {
-            setAiPreloadCaseId(null);
-            setAiPreloadDoc(null);
-          }}
-          onRefresh={() => handleModuleRefresh('ai_assistant')}
-        />
-      )}
-      {effectiveModule === 'audit_logs' && (
-        <AuditLogsView
-          data={data}
-          loading={loadingDeferred || loadingData}
-          currentLimit={auditLogsLimit}
-          onLoadMore={() => void handleLoadMoreAuditLogs()}
-        />
-      )}
-      {effectiveModule === 'settings' && (
-        <SettingsView
-          user={userProfile}
-          data={data}
-          onRefresh={() => handleModuleRefresh('settings')}
-          initialTab={settingsInitialTab}
-        />
-      )}
+      <Suspense
+        fallback={
+          <div className="py-16 flex flex-col items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <div className="w-6 h-6 border-2 border-[#1E3A5F] border-t-transparent rounded-full animate-spin" />
+            <span>جارٍ تحميل القسم...</span>
+          </div>
+        }
+      >
+        {effectiveModule === 'dashboard' && (
+          <DashboardView
+            user={userProfile}
+            data={data}
+            onNavigate={handleSelectModule}
+            onOpenCase={handleOpenCase}
+          />
+        )}
+        {effectiveModule === 'clients' && (
+          <ClientsView
+            user={userProfile}
+            data={data}
+            onRefresh={() => handleModuleRefresh('clients')}
+            onOpenCase={handleOpenCase}
+          />
+        )}
+        {effectiveModule === 'cases' && (
+          <CasesView
+            user={userProfile}
+            data={data}
+            selectedCaseId={selectedCaseId}
+            onSelectCase={setSelectedCaseId}
+            onRefresh={() => handleModuleRefresh('cases')}
+            onOpenAiForCase={handleOpenAiForCase}
+          />
+        )}
+        {effectiveModule === 'hearings' && (
+          <HearingsView
+            user={userProfile}
+            data={data}
+            onRefresh={() => handleModuleRefresh('hearings')}
+            onOpenCase={handleOpenCase}
+          />
+        )}
+        {effectiveModule === 'procedures' && (
+          <ProceduresView
+            user={userProfile}
+            data={data}
+            onRefresh={() => handleModuleRefresh('procedures')}
+            onOpenCase={handleOpenCase}
+          />
+        )}
+        {effectiveModule === 'documents' && (
+          <DocumentsView
+            user={userProfile}
+            data={data}
+            onRefresh={() => handleModuleRefresh('documents')}
+            onOpenCase={handleOpenCase}
+            onSendDocumentToAi={handleSendDocumentToAi}
+          />
+        )}
+        {effectiveModule === 'poa' && (
+          <PoaView user={userProfile} data={data} onRefresh={() => handleModuleRefresh('poa')} />
+        )}
+        {effectiveModule === 'tasks' && (
+          <TasksView user={userProfile} data={data} onRefresh={() => handleModuleRefresh('tasks')} />
+        )}
+        {effectiveModule === 'finances' && (
+          <FinancesView
+            user={userProfile}
+            data={data}
+            onRefresh={() => handleModuleRefresh('finances')}
+            onOpenCase={handleOpenCase}
+          />
+        )}
+        {effectiveModule === 'reports' && (
+          <ReportsView user={userProfile} data={data} />
+        )}
+        {effectiveModule === 'users' && (
+          <UsersView user={userProfile} data={data} onRefresh={() => handleModuleRefresh('users')} />
+        )}
+        {effectiveModule === 'ai_assistant' && (
+          <AiAssistantView
+            user={userProfile}
+            data={data}
+            preloadedCaseId={aiPreloadCaseId}
+            preloadedDoc={aiPreloadDoc}
+            onClearPreload={() => {
+              setAiPreloadCaseId(null);
+              setAiPreloadDoc(null);
+            }}
+            onRefresh={() => handleModuleRefresh('ai_assistant')}
+          />
+        )}
+        {effectiveModule === 'audit_logs' && (
+          <AuditLogsView
+            data={data}
+            loading={loadingDeferred || loadingData}
+            currentLimit={auditLogsLimit}
+            onLoadMore={() => void handleLoadMoreAuditLogs()}
+          />
+        )}
+        {effectiveModule === 'settings' && (
+          <SettingsView
+            user={userProfile}
+            data={data}
+            onRefresh={() => handleModuleRefresh('settings')}
+            initialTab={settingsInitialTab}
+          />
+        )}
+      </Suspense>
     </AppShell>
   );
 }

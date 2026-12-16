@@ -1185,12 +1185,12 @@ service cloud.firestore {
         isOwner() ||
         (
           isSignedIn() && uid == request.auth.uid &&
-          exists(/databases/$(database)/documents/user_invites/$(request.auth.token.email)) &&
-          get(/databases/$(database)/documents/user_invites/$(request.auth.token.email)).data.isActive == true &&
-          incoming().role == get(/databases/$(database)/documents/user_invites/$(request.auth.token.email)).data.role &&
-          inviteRankMatches(incoming(), get(/databases/$(database)/documents/user_invites/$(request.auth.token.email)).data) &&
-          incoming().scope == get(/databases/$(database)/documents/user_invites/$(request.auth.token.email)).data.scope &&
-          incoming().email == request.auth.token.email &&
+          exists(/databases/$(database)/documents/user_invites/$(request.auth.token.email.lower())) &&
+          get(/databases/$(database)/documents/user_invites/$(request.auth.token.email.lower())).data.isActive == true &&
+          incoming().role == get(/databases/$(database)/documents/user_invites/$(request.auth.token.email.lower())).data.role &&
+          inviteRankMatches(incoming(), get(/databases/$(database)/documents/user_invites/$(request.auth.token.email.lower())).data) &&
+          incoming().scope == get(/databases/$(database)/documents/user_invites/$(request.auth.token.email.lower())).data.scope &&
+          incoming().email.lower() == request.auth.token.email.lower() &&
           incoming().isActive == true &&
           (!('canExport' in incoming()) || incoming().canExport == (incoming().role in ['owner', 'senior_lawyer', 'accountant'])) &&
           (!('canUseAi' in incoming()) || incoming().canUseAi == (incoming().role != 'accountant')) &&
@@ -1211,7 +1211,7 @@ service cloud.firestore {
     }
 
     match /user_invites/{inviteId} {
-      allow get: if isSignedIn() && (isOwner() || request.auth.token.email == inviteId);
+      allow get: if isSignedIn() && (isOwner() || request.auth.token.email.lower() == inviteId);
       allow list: if isOwner();
       allow create, update: if isOwner() && isValidUserInvite(incoming());
       allow delete: if isOwner();

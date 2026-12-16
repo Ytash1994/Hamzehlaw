@@ -5,6 +5,7 @@ import { HEARING_STATUS_LABELS, todayIso } from '../lib/jordanCatalog';
 import {
   addTimelineEvent,
   cleanText,
+  formatUserFriendlyError,
   makeSafeId,
   saveEntity,
   softDeleteEntity,
@@ -42,6 +43,8 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
   const [minutesSummary, setMinutesSummary] = useState('');
   const [scheduleNextDate, setScheduleNextDate] = useState('');
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Hearing | null>(null);
 
   const activeCases = useMemo(() => data.cases.filter((c) => !c.isDeleted), [data.cases]);
@@ -65,6 +68,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
     setStatus('scheduled');
     setMinutesSummary('');
     setScheduleNextDate('');
+    setFormError(null);
     setModalOpen(true);
   };
 
@@ -78,6 +82,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
     setStatus(h.status);
     setMinutesSummary(h.minutesSummary ?? '');
     setScheduleNextDate(h.nextHearingDate ?? '');
+    setFormError(null);
     setModalOpen(true);
   };
 
@@ -86,6 +91,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
     const legalCase = activeCases.find((c) => c.id === caseId);
     if (!legalCase || !purpose.trim()) return;
     setSaving(true);
+    setFormError(null);
     try {
       const isNew = !editingHearing;
       const id = editingHearing?.id ?? makeSafeId('hrg');
@@ -173,6 +179,8 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
 
       setModalOpen(false);
       await onRefresh();
+    } catch (err) {
+      setFormError(formatUserFriendlyError(err, 'تعذّر حفظ بيانات الجلسة. يرجى المحاولة مجدداً.'));
     } finally {
       setSaving(false);
     }
@@ -181,6 +189,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
   const handleDeleteHearing = async () => {
     if (!deleteTarget) return;
     setSaving(true);
+    setActionError(null);
     try {
       await softDeleteEntity(
         user,
@@ -190,6 +199,9 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
       );
       setDeleteTarget(null);
       await onRefresh();
+    } catch (err) {
+      setDeleteTarget(null);
+      setActionError(formatUserFriendlyError(err, 'تعذّر نقل الجلسة إلى سلة المحذوفات.'));
     } finally {
       setSaving(false);
     }
@@ -221,12 +233,14 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
         <div className="flex items-center gap-2">
           <div className="inline-flex p-1 bg-slate-200/70 dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800">
             <button
+              type="button"
               onClick={() => setViewMode('list')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${viewMode === 'list' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}
             >
               عرض القائمة
             </button>
             <button
+              type="button"
               onClick={() => setViewMode('calendar')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${viewMode === 'calendar' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}
             >
@@ -241,6 +255,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
         </div>
 
         <button
+          type="button"
           onClick={openNew}
           disabled={activeCases.length === 0}
           className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer disabled:opacity-50 whitespace-nowrap"
@@ -249,6 +264,19 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
           جدولة جلسة
         </button>
       </div>
+
+      {actionError && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="underline cursor-pointer shrink-0"
+          >
+            إغلاق
+          </button>
+        </div>
+      )}
 
       {viewMode === 'list' ? (
         hearings.length === 0 ? (
@@ -296,6 +324,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-2">
                           <button
+                            type="button"
                             onClick={() => openEdit(h)}
                             className="inline-flex items-center gap-1 text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline cursor-pointer whitespace-nowrap"
                           >
@@ -304,9 +333,11 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
                           </button>
                           {canSoftDelete(user) && (
                             <button
+                              type="button"
                               onClick={() => setDeleteTarget(h)}
                               className="p-1.5 rounded-md text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
                               title="نقل إلى سلة المحذوفات"
+                              aria-label="نقل الجلسة إلى سلة المحذوفات"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -382,8 +413,18 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
         </div>
       )}
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editingHearing ? 'تحديث الجلسة وتسجيل المحضر' : 'جدولة جلسة قضائية جديدة'}>
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        closeDisabled={saving}
+        title={editingHearing ? 'تحديث الجلسة وتسجيل المحضر' : 'جدولة جلسة قضائية جديدة'}
+      >
         <form onSubmit={handleSave} className="space-y-4">
+          {formError && (
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+              {formError}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
               <label className={labelClass}>القضية *</label>

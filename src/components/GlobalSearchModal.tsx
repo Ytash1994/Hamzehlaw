@@ -244,6 +244,9 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
       dir="rtl"
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="البحث الشامل في سجلات المكتب"
         className="w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >

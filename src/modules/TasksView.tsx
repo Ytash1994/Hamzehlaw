@@ -1,9 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Edit2, Trash2 } from 'lucide-react';
+import { Plus, Edit2, Trash2, AlertCircle } from 'lucide-react';
 import type { OfficeDataBundle, OfficeTask, TaskPriority, TaskStatus, UserProfile } from '../types/legal';
 import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, todayIso } from '../lib/jordanCatalog';
-import { cleanText, makeSafeId, saveEntity, softDeleteEntity } from '../lib/firestoreService';
-import { canSoftDelete } from '../lib/permissions';
+import {
+  cleanText,
+  formatUserFriendlyError,
+  makeSafeId,
+  saveEntity,
+  softDeleteEntity,
+} from '../lib/firestoreService';
+import { canFullEditTask, canSoftDelete } from '../lib/permissions';
 import { ConfirmActionModal, EmptyState, inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
 
 interface TasksViewProps {
@@ -26,7 +32,10 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
   const [taskStatus, setTaskStatus] = useState<TaskStatus>('todo');
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<OfficeTask | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
+  const allowFullEdit = canFullEditTask(user);
   const activeUsers = useMemo(() => data.users.filter((u) => u.isActive), [data.users]);
   const activeCases = useMemo(() => data.cases.filter((c) => !c.isDeleted), [data.cases]);
 
@@ -45,6 +54,8 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
   );
 
   const openNewTask = () => {
+    setFormError(null);
+    setActionError(null);
     setEditingTask(null);
     setTitle('');
     setDescription('');
@@ -57,6 +68,8 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
   };
 
   const openEditTask = (t: OfficeTask) => {
+    setFormError(null);
+    setActionError(null);
     setEditingTask(t);
     setTitle(t.title);
     setDescription(t.description ?? '');
@@ -72,33 +85,52 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
     e.preventDefault();
     if (!title.trim()) return;
     setSaving(true);
+    setFormError(null);
     try {
       const isNew = !editingTask;
       const id = editingTask?.id ?? makeSafeId('tsk');
-      const assignee = activeUsers.find((u) => u.uid === assignedToUserId) ?? user;
-      const linkedCase = activeCases.find((c) => c.id === caseId);
-      await saveEntity(
-        user,
-        'tasks',
-        id,
-        {
-          title: cleanText(title, 200),
-          description: cleanText(description, 2000),
-          caseId: linkedCase?.id ?? '',
-          caseNumberSnapshot: linkedCase?.caseNumber ?? '',
-          assignedToUserId: assignee.uid,
-          assignedToName: cleanText(assignee.fullName, 120),
-          assignedByUserId: editingTask?.assignedByUserId ?? user.uid,
-          priority,
-          dueDate,
-          status: isNew ? ('todo' as TaskStatus) : taskStatus,
-          isDeleted: editingTask?.isDeleted ?? false,
-        },
-        isNew,
-        isNew ? `إنشاء مهمة: ${title} للمستخدم ${assignee.fullName}` : `تعديل مهمة: ${title}`
-      );
+
+      if (!isNew && !allowFullEdit) {
+        // Scoped assignees are permitted by Firestore rules to update status & description only
+        await saveEntity(
+          user,
+          'tasks',
+          id,
+          {
+            status: taskStatus,
+            description: cleanText(description, 2000),
+          },
+          false,
+          `تحديث حالة وتفاصيل المهمة: ${editingTask.title}`
+        );
+      } else {
+        const assignee = activeUsers.find((u) => u.uid === assignedToUserId) ?? user;
+        const linkedCase = activeCases.find((c) => c.id === caseId);
+        await saveEntity(
+          user,
+          'tasks',
+          id,
+          {
+            title: cleanText(title, 200),
+            description: cleanText(description, 2000),
+            caseId: linkedCase?.id ?? '',
+            caseNumberSnapshot: linkedCase?.caseNumber ?? '',
+            assignedToUserId: allowFullEdit ? assignee.uid : user.uid,
+            assignedToName: cleanText(allowFullEdit ? assignee.fullName : user.fullName, 120),
+            assignedByUserId: editingTask?.assignedByUserId ?? user.uid,
+            priority,
+            dueDate,
+            status: isNew ? ('todo' as TaskStatus) : taskStatus,
+            isDeleted: editingTask?.isDeleted ?? false,
+          },
+          isNew,
+          isNew ? `إنشاء مهمة: ${title} للمستخدم ${assignee.fullName}` : `تعديل مهمة: ${title}`
+        );
+      }
       setModalOpen(false);
       await onRefresh();
+    } catch (err) {
+      setFormError(formatUserFriendlyError(err, 'تعذّر حفظ المهمة. يُرجى المحاولة مجدداً.'));
     } finally {
       setSaving(false);
     }
@@ -106,16 +138,19 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
 
   const updateTaskStatus = async (task: OfficeTask, nextStatus: TaskStatus) => {
     setSaving(true);
+    setActionError(null);
     try {
       await saveEntity(
         user,
         'tasks',
         task.id,
-        { ...task, status: nextStatus },
+        { status: nextStatus },
         false,
         `تغيير حالة المهمة «${task.title}» إلى ${TASK_STATUS_LABELS[nextStatus]}`
       );
       await onRefresh();
+    } catch (err) {
+      setActionError(formatUserFriendlyError(err, 'تعذّر تحديث حالة المهمة. يُرجى المحاولة مجدداً.'));
     } finally {
       setSaving(false);
     }
@@ -124,28 +159,46 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
   const handleDelete = async () => {
     if (!deleteTarget) return;
     setSaving(true);
+    setActionError(null);
     try {
       await softDeleteEntity(user, 'tasks', deleteTarget.id, deleteTarget.title);
       setDeleteTarget(null);
       await onRefresh();
+    } catch (err) {
+      setDeleteTarget(null);
+      setActionError(formatUserFriendlyError(err, 'تعذّر نقل المهمة إلى سلة المحذوفات.'));
     } finally {
       setSaving(false);
     }
   };
 
+  const restrictedEditMode = Boolean(editingTask && !allowFullEdit);
+
   return (
     <div className="space-y-5">
+      {actionError && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            {actionError}
+          </span>
+          <button type="button" onClick={() => setActionError(null)} className="underline cursor-pointer shrink-0">
+            إغلاق
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex p-1 bg-slate-200/70 dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800">
-            <button onClick={() => setScopeFilter('all')} className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${scopeFilter === 'all' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}>
+            <button type="button" onClick={() => setScopeFilter('all')} className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${scopeFilter === 'all' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}>
               جميع المهام المصرح بها
             </button>
-            <button onClick={() => setScopeFilter('mine')} className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${scopeFilter === 'mine' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}>
+            <button type="button" onClick={() => setScopeFilter('mine')} className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${scopeFilter === 'mine' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}>
               مهامي فقط
             </button>
           </div>
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={`${inputClass} w-auto text-xs`}>
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={`${inputClass} w-auto text-xs`} aria-label="تصفية حسب حالة المهمة">
             <option value="open">المفتوحة</option>
             <option value="all">الكل</option>
             {Object.entries(TASK_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -153,6 +206,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
         </div>
 
         <button
+          type="button"
           onClick={openNewTask}
           className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer whitespace-nowrap"
         >
@@ -203,6 +257,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
                       <select
                         value={t.status}
                         disabled={saving}
+                        aria-label={`تغيير حالة المهمة ${t.title}`}
                         onChange={(e) => void updateTaskStatus(t, e.target.value as TaskStatus)}
                         className="text-xs px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                       >
@@ -212,17 +267,21 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-1.5">
                         <button
+                          type="button"
                           onClick={() => openEditTask(t)}
                           className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                           title="تعديل المهمة"
+                          aria-label={`تعديل المهمة ${t.title}`}
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
                         {canSoftDelete(user) && (
                           <button
+                            type="button"
                             onClick={() => setDeleteTarget(t)}
                             className="p-1.5 rounded-md text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
                             title="نقل إلى سلة المحذوفات"
+                            aria-label={`نقل المهمة ${t.title} إلى سلة المحذوفات`}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -237,30 +296,47 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
         </div>
       )}
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editingTask ? 'تعديل المهمة' : 'إنشاء مهمة جديدة'}>
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} closeDisabled={saving} title={editingTask ? 'تعديل المهمة' : 'إنشاء مهمة جديدة'}>
         <form onSubmit={handleSave} className="space-y-4">
+          {formError && (
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {formError}
+            </div>
+          )}
+          {restrictedEditMode && (
+            <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
+              صلاحيتك على هذه المهمة تتيح تحديث «الحالة» و«تفاصيل المهمة» فقط.
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="sm:col-span-2"><label className={labelClass}>عنوان المهمة *</label><input type="text" required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} /></div>
+            <div className="sm:col-span-2">
+              <label className={labelClass}>عنوان المهمة *</label>
+              <input type="text" required maxLength={200} disabled={restrictedEditMode} value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} />
+            </div>
             <div>
               <label className={labelClass}>المكلّف بالتنفيذ</label>
-              <select value={assignedToUserId} onChange={(e) => setAssignedToUserId(e.target.value)} className={inputClass}>
+              <select value={assignedToUserId} disabled={!allowFullEdit} onChange={(e) => setAssignedToUserId(e.target.value)} className={inputClass}>
                 {activeUsers.map((u) => <option key={u.uid} value={u.uid}>{u.fullName}</option>)}
               </select>
             </div>
             <div>
               <label className={labelClass}>القضية المرتبطة (اختياري)</label>
-              <select value={caseId} onChange={(e) => setCaseId(e.target.value)} className={inputClass}>
+              <select value={caseId} disabled={restrictedEditMode} onChange={(e) => setCaseId(e.target.value)} className={inputClass}>
                 <option value="">مهمة إدارية عامة</option>
                 {activeCases.map((c) => <option key={c.id} value={c.id}>{c.caseNumber} — {c.title}</option>)}
               </select>
             </div>
             <div>
               <label className={labelClass}>الأولوية</label>
-              <select value={priority} onChange={(e) => setPriority(e.target.value as TaskPriority)} className={inputClass}>
+              <select value={priority} disabled={restrictedEditMode} onChange={(e) => setPriority(e.target.value as TaskPriority)} className={inputClass}>
                 {Object.entries(TASK_PRIORITY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </div>
-            <div><label className={labelClass}>تاريخ الاستحقاق *</label><input type="date" required value={dueDate} onChange={(e) => setDueDate(e.target.value)} className={`${inputClass} font-mono`} /></div>
+            <div>
+              <label className={labelClass}>تاريخ الاستحقاق *</label>
+              <input type="date" required disabled={restrictedEditMode} value={dueDate} onChange={(e) => setDueDate(e.target.value)} className={`${inputClass} font-mono`} />
+            </div>
             {editingTask && (
               <div className="sm:col-span-2">
                 <label className={labelClass}>الحالة</label>
@@ -269,10 +345,13 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
                 </select>
               </div>
             )}
-            <div className="sm:col-span-2"><label className={labelClass}>تفاصيل المهمة</label><textarea rows={3} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} className={inputClass} /></div>
+            <div className="sm:col-span-2">
+              <label className={labelClass}>تفاصيل المهمة</label>
+              <textarea rows={3} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} className={inputClass} />
+            </div>
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button>
+            <button type="button" onClick={() => setModalOpen(false)} disabled={saving} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button>
             <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
               {saving ? 'جارٍ الحفظ...' : editingTask ? 'حفظ التعديلات' : 'حفظ المهمة'}
             </button>

@@ -70,6 +70,8 @@ import {
 import {
   addTimelineEvent,
   cleanText,
+  computeNextSequentialCode,
+  formatUserFriendlyError,
   makeSafeId,
   saveCaseWithPartySync,
   saveEntity,
@@ -150,6 +152,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
   const [saving, setSaving] = useState(false);
   const [caseSyncError, setCaseSyncError] = useState<string | null>(null);
   const [pageSyncError, setPageSyncError] = useState<string | null>(null);
+  const [subFormError, setSubFormError] = useState<string | null>(null);
+  const [detailActionError, setDetailActionError] = useState<string | null>(null);
   const [syncBaseCase, setSyncBaseCase] = useState<LegalCase | null | undefined>(undefined);
   const [deleteTarget, setDeleteTarget] = useState<LegalCase | null>(null);
   const [subDeleteTarget, setSubDeleteTarget] = useState<{
@@ -330,7 +334,11 @@ export const CasesView: React.FC<CasesViewProps> = ({
       const id = editingCase?.id ?? makeSafeId('case');
       const internalFileNumber =
         editingCase?.internalFileNumber ??
-        `HS-${new Date().getFullYear()}-${String(data.cases.length + 1).padStart(4, '0')}`;
+        computeNextSequentialCode(
+          'HS',
+          data.cases.map((c) => c.internalFileNumber),
+          4
+        );
       const assigned = lawyers.find((l) => l.uid === assignedLawyerId) ?? user;
       const chosenOpponents = activeOpponents.filter((o) => selectedOpponentIds.includes(o.id)).slice(0, 15);
       const parsedAgreedFees = agreedFeesJod ? Number(agreedFeesJod) : 0;
@@ -350,7 +358,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
         opponentNamesSnapshot: chosenOpponents.map((o) => cleanText(o.fullName, 160)),
         assignedLawyerId: assigned.uid,
         assignedLawyerName: cleanText(assigned.fullName, 120),
-        collaboratorUserIds: [],
+        collaboratorUserIds: editingCase?.collaboratorUserIds ?? [],
         poaId: poaId || undefined,
         registrationDate,
         status,
@@ -441,8 +449,13 @@ export const CasesView: React.FC<CasesViewProps> = ({
         onSelectCase(id);
         setActiveTab('overview');
       }
-    } catch {
-      setCaseSyncError('تعذّر حفظ بيانات القضية أو مزامنة صلاحيات الأطراف المرتبطة. يُرجى المحاولة مجدداً.');
+    } catch (err) {
+      setCaseSyncError(
+        formatUserFriendlyError(
+          err,
+          'تعذّر حفظ بيانات القضية أو مزامنة صلاحيات الأطراف المرتبطة. يُرجى المحاولة مجدداً.'
+        )
+      );
     } finally {
       setSaving(false);
     }
@@ -453,6 +466,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
     e.preventDefault();
     if (!currentCase || !hPurpose.trim()) return;
     setSaving(true);
+    setSubFormError(null);
     try {
       const id = makeSafeId('hrg');
       await saveEntity(
@@ -493,6 +507,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
       setHPurpose('');
       setHMinutes('');
       await onRefresh();
+    } catch (err) {
+      setSubFormError(formatUserFriendlyError(err, 'تعذّر حفظ الجلسة. يرجى المحاولة مجدداً.'));
     } finally {
       setSaving(false);
     }
@@ -502,6 +518,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
     e.preventDefault();
     if (!currentCase || !pTitle.trim()) return;
     setSaving(true);
+    setSubFormError(null);
     try {
       const id = makeSafeId('prc');
       await saveEntity(
@@ -536,6 +553,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
       setPTitle('');
       setPDesc('');
       await onRefresh();
+    } catch (err) {
+      setSubFormError(formatUserFriendlyError(err, 'تعذّر حفظ الإجراء القانوني. يرجى المحاولة مجدداً.'));
     } finally {
       setSaving(false);
     }
@@ -562,25 +581,43 @@ export const CasesView: React.FC<CasesViewProps> = ({
 
   const handleOpenCaseAttachment = async (att: DocumentAttachmentMeta, download = false) => {
     setDocNotice(null);
-    if (att.storageKind === 'external_link' && isSafeHttpUrl(att.externalUrl)) {
-      window.open(att.externalUrl, '_blank', 'noopener,noreferrer');
+    if (att.storageKind === 'external_link') {
+      if (isSafeHttpUrl(att.externalUrl)) {
+        const a = document.createElement('a');
+        a.href = att.externalUrl!;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      } else {
+        setDocNotice('الرابط الخارجي المسجّل غير صالح أو يستخدم بروتوكولاً غير آمن.');
+      }
       return;
     }
-    const stored = await getLocalAttachment(att.id);
-    if (!stored) {
-      setDocNotice(`الملف «${att.name}» محفوظ محلياً على الجهاز الذي رُفع منه فقط.`);
-      return;
-    }
-    const url = URL.createObjectURL(stored.blob);
-    if (download) {
+    try {
+      const stored = await getLocalAttachment(att.id);
+      if (!stored) {
+        setDocNotice(`الملف «${att.name}» محفوظ محلياً على الجهاز الذي رُفع منه فقط.`);
+        return;
+      }
+      const url = URL.createObjectURL(stored.blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = stored.name;
+      a.style.display = 'none';
+      if (download) {
+        a.download = stored.name || att.name;
+      } else {
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+      }
+      document.body.appendChild(a);
       a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
-    } else {
-      window.open(url, '_blank', 'noopener,noreferrer');
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), download ? 10_000 : 60_000);
+    } catch {
+      setDocNotice('تعذّر فتح أو تحميل المرفق من المخزن المحلي للمتصفح.');
     }
   };
 
@@ -588,6 +625,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
     e.preventDefault();
     if (!currentCase || !dTitle.trim()) return;
     setSaving(true);
+    setSubFormError(null);
     try {
       const id = makeSafeId('doc');
       const attachmentsMeta: DocumentAttachmentMeta[] = [];
@@ -644,6 +682,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
       setDSummary('');
       setDPendingFiles([]);
       await onRefresh();
+    } catch (err) {
+      setSubFormError(formatUserFriendlyError(err, 'تعذّر حفظ المستند والمرفقات. يرجى المحاولة مجدداً.'));
     } finally {
       setSaving(false);
     }
@@ -666,6 +706,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
           : 'first_instance_appeal_30'
     );
     setJAutoCreateProc(true);
+    setSubFormError(null);
     setJudgModalOpen(true);
   };
 
@@ -679,6 +720,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
     setJAppealable(j.isAppealable);
     setJDeadline(j.appealDeadline ?? '');
     setJAutoCreateProc(false);
+    setSubFormError(null);
     setJudgModalOpen(true);
   };
 
@@ -693,6 +735,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
     e.preventDefault();
     if (!currentCase || !jNum.trim() || !jSummary.trim()) return;
     setSaving(true);
+    setSubFormError(null);
     try {
       const isNew = !editingJudgment;
       const id = editingJudgment?.id ?? makeSafeId('jdg');
@@ -762,6 +805,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
       setJSummary('');
       setJDeadline('');
       await onRefresh();
+    } catch (err) {
+      setSubFormError(formatUserFriendlyError(err, 'تعذّر حفظ الحكم القضائي. يرجى المحاولة مجدداً.'));
     } finally {
       setSaving(false);
     }
@@ -771,6 +816,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
     e.preventDefault();
     if (!currentCase || !noteText.trim()) return;
     setSaving(true);
+    setDetailActionError(null);
     try {
       const isNew = !editingNote;
       const id = editingNote?.id ?? makeSafeId('note');
@@ -806,6 +852,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
       setNoteText('');
       setEditingNote(null);
       await onRefresh();
+    } catch (err) {
+      setDetailActionError(formatUserFriendlyError(err, 'تعذّر حفظ الملاحظة. يرجى المحاولة مجدداً.'));
     } finally {
       setSaving(false);
     }
@@ -814,10 +862,14 @@ export const CasesView: React.FC<CasesViewProps> = ({
   const handleConfirmSubDelete = async () => {
     if (!subDeleteTarget) return;
     setSaving(true);
+    setDetailActionError(null);
     try {
       await softDeleteEntity(user, subDeleteTarget.collection, subDeleteTarget.id, subDeleteTarget.label);
       setSubDeleteTarget(null);
       await onRefresh();
+    } catch (err) {
+      setSubDeleteTarget(null);
+      setDetailActionError(formatUserFriendlyError(err, 'تعذّر نقل السجل إلى سلة المحذوفات.'));
     } finally {
       setSaving(false);
     }
@@ -827,6 +879,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
     e.preventDefault();
     if (!currentCase || !fAmount || !fDesc.trim()) return;
     setSaving(true);
+    setSubFormError(null);
     try {
       const id = makeSafeId('fin');
       const finalType: FinancialEntryType = user.role === 'secretary' ? 'court_expense' : fType;
@@ -865,6 +918,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
       setFReceipt('');
       setFDesc('');
       await onRefresh();
+    } catch (err) {
+      setSubFormError(formatUserFriendlyError(err, 'تعذّر حفظ القيد المالي. يرجى المحاولة مجدداً.'));
     } finally {
       setSaving(false);
     }
@@ -880,6 +935,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
     <Modal
       open={caseModalOpen}
       onClose={closeCaseModal}
+      closeDisabled={saving}
       title={editingCase ? 'تعديل ملف القضية' : 'فتح ملف قضية جديد'}
       maxWidthClass="max-w-3xl"
     >
@@ -1047,6 +1103,18 @@ export const CasesView: React.FC<CasesViewProps> = ({
 
     return (
       <div className="space-y-5">
+        {detailActionError && (
+          <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+            <span>{detailActionError}</span>
+            <button
+              type="button"
+              onClick={() => setDetailActionError(null)}
+              className="underline cursor-pointer shrink-0"
+            >
+              إغلاق
+            </button>
+          </div>
+        )}
         {/* Back & Header */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
           <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
@@ -1559,8 +1627,22 @@ export const CasesView: React.FC<CasesViewProps> = ({
         )}
 
         {/* Sub-modals for Case Detail */}
-        <Modal open={hearingModalOpen} onClose={() => setHearingModalOpen(false)} title="إضافة جلسة جديدة للقضية" maxWidthClass="max-w-lg">
+        <Modal
+          open={hearingModalOpen}
+          onClose={() => {
+            setSubFormError(null);
+            setHearingModalOpen(false);
+          }}
+          closeDisabled={saving}
+          title="إضافة جلسة جديدة للقضية"
+          maxWidthClass="max-w-lg"
+        >
           <form onSubmit={handleAddHearing} className="space-y-4">
+            {subFormError && (
+              <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+                {subFormError}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-4">
               <div><label className={labelClass}>تاريخ الجلسة *</label><input type="date" required value={hDate} onChange={(e) => setHDate(e.target.value)} className={`${inputClass} font-mono`} /></div>
               <div><label className={labelClass}>الوقت *</label><input type="time" required value={hTime} onChange={(e) => setHTime(e.target.value)} className={`${inputClass} font-mono`} /></div>
@@ -1578,8 +1660,22 @@ export const CasesView: React.FC<CasesViewProps> = ({
           </form>
         </Modal>
 
-        <Modal open={procModalOpen} onClose={() => setProcModalOpen(false)} title="إضافة إجراء قانوني للقضية" maxWidthClass="max-w-lg">
+        <Modal
+          open={procModalOpen}
+          onClose={() => {
+            setSubFormError(null);
+            setProcModalOpen(false);
+          }}
+          closeDisabled={saving}
+          title="إضافة إجراء قانوني للقضية"
+          maxWidthClass="max-w-lg"
+        >
           <form onSubmit={handleAddProcedure} className="space-y-4">
+            {subFormError && (
+              <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+                {subFormError}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className={labelClass}>نوع الإجراء</label>
@@ -1599,8 +1695,22 @@ export const CasesView: React.FC<CasesViewProps> = ({
           </form>
         </Modal>
 
-        <Modal open={docModalOpen} onClose={() => setDocModalOpen(false)} title="رفع ملفات وفهرسة مستند في القضية" maxWidthClass="max-w-lg">
+        <Modal
+          open={docModalOpen}
+          onClose={() => {
+            setSubFormError(null);
+            setDocModalOpen(false);
+          }}
+          closeDisabled={saving}
+          title="رفع ملفات وفهرسة مستند في القضية"
+          maxWidthClass="max-w-lg"
+        >
           <form onSubmit={handleAddCaseDocument} className="space-y-4">
+            {subFormError && (
+              <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+                {subFormError}
+              </div>
+            )}
             <div><label className={labelClass}>عنوان المستند *</label><input type="text" required maxLength={200} value={dTitle} onChange={(e) => setDTitle(e.target.value)} className={inputClass} /></div>
             <div>
               <label className={labelClass}>التصنيف</label>
@@ -1634,8 +1744,22 @@ export const CasesView: React.FC<CasesViewProps> = ({
           </form>
         </Modal>
 
-        <Modal open={judgModalOpen} onClose={() => setJudgModalOpen(false)} title={editingJudgment ? 'تعديل الحكم القضائي' : 'تسجيل حكم قضائي'} maxWidthClass="max-w-lg">
+        <Modal
+          open={judgModalOpen}
+          onClose={() => {
+            setSubFormError(null);
+            setJudgModalOpen(false);
+          }}
+          closeDisabled={saving}
+          title={editingJudgment ? 'تعديل الحكم القضائي' : 'تسجيل حكم قضائي'}
+          maxWidthClass="max-w-lg"
+        >
           <form onSubmit={handleSaveJudgment} className="space-y-4">
+            {subFormError && (
+              <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+                {subFormError}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-4">
               <div><label className={labelClass}>رقم القرار / الحكم *</label><input type="text" required maxLength={60} value={jNum} onChange={(e) => setJNum(e.target.value)} className={`${inputClass} font-mono`} /></div>
               <div><label className={labelClass}>تاريخ الصدور *</label><input type="date" required value={jDate} onChange={(e) => setJDate(e.target.value)} className={`${inputClass} font-mono`} /></div>
@@ -1695,8 +1819,22 @@ export const CasesView: React.FC<CasesViewProps> = ({
           </form>
         </Modal>
 
-        <Modal open={finModalOpen} onClose={() => setFinModalOpen(false)} title="إضافة قيد أتعاب أو مصاريف للقضية" maxWidthClass="max-w-lg">
+        <Modal
+          open={finModalOpen}
+          onClose={() => {
+            setSubFormError(null);
+            setFinModalOpen(false);
+          }}
+          closeDisabled={saving}
+          title="إضافة قيد أتعاب أو مصاريف للقضية"
+          maxWidthClass="max-w-lg"
+        >
           <form onSubmit={handleAddCaseFinance} className="space-y-4">
+            {subFormError && (
+              <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+                {subFormError}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className={labelClass}>نوع القيد</label>

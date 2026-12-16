@@ -20,6 +20,7 @@ import {
   todayIso,
 } from '../lib/jordanCatalog';
 import { computeUnifiedFinancialTotals } from '../lib/exportUtils';
+import { canViewFinancials } from '../lib/permissions';
 import { StatusLabel } from '../components/UiPrimitives';
 
 interface DashboardViewProps {
@@ -43,9 +44,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     );
     const activeClients = data.clients.filter((c) => !c.isDeleted && c.status === 'active');
 
-    const weekEnd = new Date();
-    weekEnd.setDate(weekEnd.getDate() + 7);
-    const weekEndIso = weekEnd.toISOString().slice(0, 10);
+    const [ty, tm, td] = today.split('-').map(Number);
+    const weekEnd = new Date(Date.UTC(ty, (tm || 1) - 1, (td || 1) + 7));
+    const weekEndIso = `${weekEnd.getUTCFullYear()}-${String(weekEnd.getUTCMonth() + 1).padStart(2, '0')}-${String(weekEnd.getUTCDate()).padStart(2, '0')}`;
 
     const upcomingHearings = data.hearings
       .filter((h) => !h.isDeleted && h.status === 'scheduled' && h.hearingDate >= today)
@@ -69,9 +70,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       activeCasesCount: activeCases.length,
       activeClientsCount: activeClients.length,
       weekHearingsCount: weekHearings.length,
+      totalScheduledHearingsCount: upcomingHearings.length,
       upcomingHearings: upcomingHearings.slice(0, 6),
       criticalProceduresCount: overdueProcedures.length,
       urgentProcedures: urgentProcedures.slice(0, 6),
+      totalOpenTasksCount: openTasks.length,
       openTasks: openTasks.slice(0, 6),
       totalPaid: finTotals.netCollected,
       outstandingFees: finTotals.outstanding,
@@ -86,7 +89,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return diffDays > 7;
   }, [user.role, data.settings?.lastBackupAt]);
 
-  const showFinancialKpi = user.role === 'owner' || user.role === 'accountant' || user.role === 'senior_lawyer';
+  const showFinancialKpi = canViewFinancials(user);
 
   return (
     <div className="space-y-6">
@@ -103,6 +106,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="flex items-center gap-2">
           {user.role !== 'accountant' && (
             <button
+              type="button"
               onClick={() => onNavigate('cases')}
               className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] transition-colors whitespace-nowrap cursor-pointer"
             >
@@ -111,6 +115,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
           {user.role !== 'accountant' && (
             <button
+              type="button"
               onClick={() => onNavigate('ai_assistant')}
               className="px-4 py-2 text-xs font-medium border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
             >
@@ -130,6 +135,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </span>
           </div>
           <button
+            type="button"
             onClick={() => onNavigate('settings')}
             className="text-xs font-semibold text-[#1E3A5F] dark:text-sky-400 hover:underline whitespace-nowrap cursor-pointer"
           >
@@ -162,7 +168,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {metrics.weekHearingsCount}
           </div>
           <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            إجمالي المجدولة: <span className="font-mono tabular-nums">{metrics.upcomingHearings.length}</span>
+            إجمالي المجدولة: <span className="font-mono tabular-nums">{metrics.totalScheduledHearingsCount}</span>
           </div>
         </div>
 
@@ -185,7 +191,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {showFinancialKpi ? <Banknote className="w-4 h-4" /> : <CheckSquare className="w-4 h-4" />}
           </div>
           <div className="mt-2 text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-            {showFinancialKpi ? formatJod(metrics.outstandingFees) : metrics.openTasks.length}
+            {showFinancialKpi ? formatJod(metrics.outstandingFees) : metrics.totalOpenTasksCount}
           </div>
           <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             {showFinancialKpi ? (
@@ -205,6 +211,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">الجلسات القادمة</h2>
               <button
+                type="button"
                 onClick={() => onNavigate('hearings')}
                 className="text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline flex items-center gap-1 cursor-pointer"
               >
@@ -254,6 +261,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">الإجراءات والمدد القانونية</h2>
               <button
+                type="button"
                 onClick={() => onNavigate('procedures')}
                 className="text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline flex items-center gap-1 cursor-pointer"
               >
@@ -304,6 +312,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">المهام المفتوحة</h2>
             <button
+              type="button"
               onClick={() => onNavigate('tasks')}
               className="text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline flex items-center gap-1 cursor-pointer"
             >
