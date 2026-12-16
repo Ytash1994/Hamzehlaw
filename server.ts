@@ -1117,20 +1117,48 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
+    const indexHtmlPath = path.join(distPath, 'index.html');
     app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'نقطة النهاية المطلوبة غير موجودة.' });
+        return;
+      }
+      if (!fs.existsSync(indexHtmlPath)) {
+        res.status(503).send('Application bundle is not built yet.');
+        return;
+      }
+      res.sendFile(indexHtmlPath, (err) => {
+        if (err) next(err);
+      });
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Maktabi Al-Qanuni server running on http://0.0.0.0:${PORT}`);
+  });
+
+  httpServer.on('error', (err) => {
+    console.error('Server listen error:', err instanceof Error ? err.message : String(err));
+    process.exit(1);
   });
 }
 
+function resolveRealPathSafe(targetPath: string): string {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return path.resolve(targetPath);
+  }
+}
+
 const isDirectExecution =
-  Boolean(process.argv[1]) && path.resolve(process.argv[1]) === path.resolve(__filename);
+  Boolean(process.argv[1]) &&
+  resolveRealPathSafe(process.argv[1]) === resolveRealPathSafe(__filename);
 
 if (isDirectExecution) {
-  startServer();
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
 }
