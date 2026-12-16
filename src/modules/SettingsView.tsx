@@ -1008,7 +1008,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Settings className="w-5 h-5 text-[#1E3A5F] dark:text-sky-400" />
+            <Settings className="w-5 h-5 text-[#9E4735] dark:text-[#DF8671]" />
             {isOwner ? 'الإعدادات، الخصوصية، وسلة المحذوفات' : 'النسخ الاحتياطي المشفّر للمكتب'}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -1018,14 +1018,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-1 self-start">
+        <div className="flex items-center gap-1.5 clay-card-sm p-1 self-start">
           {isOwner && (
             <button
               type="button"
               onClick={() => setTab('general')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
                 tab === 'general'
-                  ? 'bg-[#1E3A5F] text-white'
+                  ? 'clay-btn-primary'
                   : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
@@ -1038,7 +1038,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onClick={() => setTab('trash')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
                 tab === 'trash'
-                  ? 'bg-[#1E3A5F] text-white'
+                  ? 'clay-btn-primary'
                   : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
@@ -1050,7 +1050,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             onClick={() => setTab('backup')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
               tab === 'backup'
-                ? 'bg-[#1E3A5F] text-white'
+                ? 'clay-btn-primary'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
@@ -1076,7 +1076,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* TAB 1: GENERAL & PDPL */}
       {tab === 'general' && isOwner && (
         <form onSubmit={handleSaveSettings} className="space-y-5">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="clay-card p-5 space-y-4">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white border-b border-slate-100 dark:border-slate-800 pb-2.5">
               بيانات مكتب المحاماة الرسمية
             </h2>
@@ -1118,7 +1118,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="clay-card p-5 space-y-4">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white border-b border-slate-100 dark:border-slate-800 pb-2.5">
               سياسات الاحتفاظ بالبيانات والامتثال لقانون حماية البيانات الشخصية الأردني (24 لسنة 2023)
             </h2>
@@ -1195,7 +1195,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </label>
             </div>
 
-            <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 text-xs">
+            <div className="p-3.5 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-center justify-between gap-4 text-xs">
               <div>
                 <div className="font-semibold text-slate-800 dark:text-slate-200">وضع التخزين السحابي الحالي</div>
                 <div className="text-slate-500 mt-0.5">
@@ -1209,7 +1209,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="submit"
                 disabled={savingSettings}
-                className="px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer disabled:opacity-50"
+                className="px-5 py-2.5 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer disabled:opacity-50"
               >
                 {savingSettings ? 'جارٍ الحفظ...' : 'حفظ الإعدادات'}
               </button>
@@ -1217,10 +1217,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           {/* Production Readiness Checklist */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+          <div className="clay-card p-5 space-y-3">
             <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2.5">
               <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#1E3A5F] dark:text-sky-400" />
+                <ShieldCheck className="w-4 h-4 text-[#9E4735] dark:text-[#DF8671]" />
                 قائمة جاهزية الإطلاق الإنتاجي للمكتب
               </h2>
               <span className="text-[11px] text-slate-500">مراجعة أمنية وتشغيلية سريعة</span>
@@ -1236,7 +1236,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <StatusLabel tone="warning" text="مرحلة تجربة" />
               </div>
 
-              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-2">
+              <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-start justify-between gap-2">
                 <div>
                   <div className="font-semibold text-slate-900 dark:text-white">إقرار نقل البيانات (PDPL م.15)</div>
                   <div className="text-[11px] text-slate-500 mt-0.5">
@@ -1251,7 +1251,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
               </div>
 
-              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-2">
+              <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-start justify-between gap-2">
                 <div>
                   <div className="font-semibold text-slate-900 dark:text-white">النسخة الاحتياطية المشفّرة</div>
                   <div className="text-[11px] text-slate-500 mt-0.5">
@@ -1263,7 +1263,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <StatusLabel tone={backupRecent ? 'success' : 'warning'} text={backupRecent ? 'محدّثة' : 'مطلوبة'} />
               </div>
 
-              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-2">
+              <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-start justify-between gap-2">
                 <div>
                   <div className="font-semibold text-slate-900 dark:text-white">وضع الاستضافة (Zero-Blaze)</div>
                   <div className="text-[11px] text-slate-500 mt-0.5">
@@ -1279,8 +1279,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* TAB 2: TRASH RECOVERY */}
       {tab === 'trash' && isOwner && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="clay-card overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-center justify-between">
             <div>
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                 سلة المحذوفات الآمنة ({trashItems.length})
@@ -1293,7 +1293,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {trashItems.length === 0 ? (
             <div className="p-10 text-center text-xs text-slate-500">سلة المحذوفات فارغة حالياً.</div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
               {trashItems.map((item) => {
                 const overdue = isTrashRetentionOverdue(item.deletedAt);
                 return (
@@ -1350,10 +1350,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="space-y-5">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               {/* CARD 1: Manual Complete Encrypted Backup (V3: ALL Firestore + IndexedDB Attachments) */}
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+              <div className="clay-card p-5 space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <HardDriveDownload className="w-5 h-5 text-[#1E3A5F] dark:text-sky-400" />
+                    <HardDriveDownload className="w-5 h-5 text-[#9E4735] dark:text-[#DF8671]" />
                     <div>
                       <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                         النسخة الاحتياطية الكاملة المشفّرة (V3)
@@ -1385,7 +1385,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   ) : null}
                 </div>
 
-                <div className="text-xs text-slate-600 dark:text-slate-300 p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+                <div className="text-xs text-slate-600 dark:text-slate-300 p-3.5 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span>آخر نسخة معتمدة (توقيت الأردن):</span>
                     <span className="font-semibold text-slate-900 dark:text-white">
@@ -1417,7 +1417,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   )}
                   {backupStatus?.lastBackupError && backupStatus.lastAttemptStatus === 'failed' && (
-                    <div className="text-[11px] text-red-600 dark:text-red-400 pt-1 border-t border-slate-200 dark:border-slate-800">
+                    <div className="text-[11px] text-red-600 dark:text-red-400 pt-1 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                       فشل آخر محاولة (مع الإبقاء على النسخة المعتمدة السابقة سليمة): {backupStatus.lastBackupError}
                     </div>
                   )}
@@ -1486,7 +1486,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="button"
                   onClick={() => void handleCreateBackup()}
                   disabled={backupBusy}
-                  className="w-full py-2.5 px-4 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer disabled:opacity-50"
+                  className="w-full py-2.5 px-4 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer disabled:opacity-50"
                 >
                   {backupBusy
                     ? 'جارٍ تصدير Firestore والمرفقات والتشفير والتحقق الكامل...'
@@ -1495,10 +1495,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               {/* CARD 2: Activity-Triggered Automatic Daily Backup (Asia/Amman — Zero-Blaze) */}
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+              <div className="clay-card p-5 space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <CalendarClock className="w-5 h-5 text-[#1E3A5F] dark:text-sky-400" />
+                    <CalendarClock className="w-5 h-5 text-[#9E4735] dark:text-[#DF8671]" />
                     <div>
                       <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                         النسخ الاحتياطي التلقائي اليومي (الساعة 3:00 عصراً بتوقيت الأردن)
@@ -1515,13 +1515,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                     <div className="text-[11px] text-slate-500">آخر يوم أردني معتمد</div>
                     <div className="font-semibold text-slate-900 dark:text-white mt-1 tabular-nums">
                       {backupStatus?.approvedBackupDateAmman || 'لم يُعتمد يوم بعد'}
                     </div>
                   </div>
-                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                     <div className="text-[11px] text-slate-500">النسخ المشفّرة المحفوظة محلياً</div>
                     <div className="font-semibold text-slate-900 dark:text-white mt-1 tabular-nums">
                       {localEncryptedBackups.filter((b) => b.approved).length} / 7
@@ -1553,7 +1553,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 )}
 
                 {/* Device-bound non-extractable WebCrypto auto-daily setup */}
-                <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5 text-xs">
+                <div className="p-3.5 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 space-y-2.5 text-xs">
                   <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between gap-2">
                     <span>إعداد النسخ التلقائي على هذا الجهاز (بدون تخزين نص صريح)</span>
                     {autoDeviceEnabled && (
@@ -1576,7 +1576,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         type="button"
                         onClick={() => void handleRetryAutoDailyNow()}
                         disabled={autoDeviceBusy}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#1E3A5F] text-[#1E3A5F] dark:text-sky-400 dark:border-sky-500 font-semibold hover:bg-white dark:hover:bg-slate-900 cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#9E4735] text-[#9E4735] dark:text-[#DF8671] dark:border-[#DF8671] font-semibold hover:bg-white dark:hover:bg-slate-900 cursor-pointer disabled:opacity-50"
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${autoDeviceBusy ? 'animate-spin' : ''}`} />
                         {autoDeviceBusy ? 'جارٍ الفحص والتشغيل...' : 'فحص وتشغيل النسخة اليومية التلقائية الآن'}
@@ -1609,7 +1609,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         type="button"
                         onClick={() => void handleEnableAutoDailyDevice()}
                         disabled={autoDeviceBusy}
-                        className="px-4 py-1.5 text-[11px] font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer disabled:opacity-50"
+                        className="px-4 py-1.5 text-[11px] font-semibold rounded-lg clay-btn-primary cursor-pointer disabled:opacity-50"
                       >
                         {autoDeviceBusy ? 'جارٍ التفعيل...' : 'تفعيل النسخ اليومي التلقائي على هذا الجهاز'}
                       </button>
@@ -1619,12 +1619,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                 {/* Local Encrypted Complete Backups Available for 1-Click Off-Device Download */}
                 {localEncryptedBackups.filter((b) => b.approved).length > 0 && (
-                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+                  <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 space-y-2 text-xs">
                     <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                      <HardDrive className="w-4 h-4 text-[#1E3A5F] dark:text-sky-400" />
+                      <HardDrive className="w-4 h-4 text-[#9E4735] dark:text-[#DF8671]" />
                       النسخ الكاملة المعتمدة المحفوظة محلياً (قابلة للتنزيل على قرص خارجي):
                     </div>
-                    <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                    <div className="divide-y divide-[#8E5C4A]/15 dark:divide-[#EBD0C0]/10">
                       {localEncryptedBackups
                         .filter((b) => b.approved)
                         .slice(0, 4)
@@ -1644,7 +1644,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             <button
                               type="button"
                               onClick={() => triggerFileDownload(item.fileName, item.content)}
-                              className="px-2.5 py-1 rounded-md border border-[#1E3A5F] text-[#1E3A5F] dark:text-sky-400 dark:border-sky-500 font-semibold hover:bg-white dark:hover:bg-slate-900 cursor-pointer shrink-0"
+                              className="px-2.5 py-1 rounded-md border border-[#9E4735] text-[#9E4735] dark:text-[#DF8671] dark:border-[#DF8671] font-semibold hover:bg-white dark:hover:bg-slate-900 cursor-pointer shrink-0"
                             >
                               تنزيل (.enc.json)
                             </button>
@@ -1691,10 +1691,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             {/* CARD 3: Owner-Only Encrypted IndexedDB Binary Attachments Vault */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="clay-card p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
                 <div className="flex items-center gap-2.5">
-                  <FolderArchive className="w-5 h-5 text-[#1E3A5F] dark:text-sky-400" />
+                  <FolderArchive className="w-5 h-5 text-[#9E4735] dark:text-[#DF8671]" />
                   <div>
                     <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                       خزنة المرفقات المحلية المشفّرة (IndexedDB Vault)
@@ -1722,25 +1722,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               {vaultCoverage && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                     <div className="text-[11px] text-slate-500">ملفات مخزّنة على هذا الجهاز</div>
                     <div className="font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
                       {vaultCoverage.localStoredCount} ({formatFileSize(vaultCoverage.localStoredTotalBytes)})
                     </div>
                   </div>
-                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                     <div className="text-[11px] text-slate-500">مراجع local_device في Firestore</div>
                     <div className="font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
                       {vaultCoverage.referencedInFirestoreCount}
                     </div>
                   </div>
-                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                     <div className="text-[11px] text-slate-500">متوفرة محلياً الآن</div>
                     <div className="font-bold text-emerald-700 dark:text-emerald-400 mt-1 tabular-nums">
                       {vaultCoverage.matchedLocallyCount}
                     </div>
                   </div>
-                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                     <div className="text-[11px] text-slate-500">مفقودة على هذا الجهاز</div>
                     <div
                       className={`font-bold mt-1 tabular-nums ${
@@ -1763,7 +1763,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 {/* Export Vault */}
-                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="p-4 rounded-xl bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 space-y-3">
                   <div className="text-xs font-bold text-slate-900 dark:text-white">
                     تصدير خزنة المرفقات المحلية المشفّرة
                   </div>
@@ -1805,14 +1805,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     type="button"
                     onClick={() => void handleExportAttachmentsVault()}
                     disabled={vaultExportBusy}
-                    className="w-full py-2 px-4 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer disabled:opacity-50"
+                    className="w-full py-2 px-4 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer disabled:opacity-50"
                   >
                     {vaultExportBusy ? 'جارٍ التشفير وفحص كل مرفق...' : 'تصدير خزنة المرفقات المشفّرة الآن'}
                   </button>
                 </div>
 
                 {/* Import Vault */}
-                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="p-4 rounded-xl bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 space-y-3">
                   <div className="text-xs font-bold text-slate-900 dark:text-white">
                     استيراد خزنة مرفقات مشفّرة (بدون حذف الموجود)
                   </div>
@@ -1889,10 +1889,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             {/* CARD 4: Separate Owner-Only Guided Restore */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="clay-card p-5 space-y-4">
               <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
                 <div className="flex items-center gap-2.5">
-                  <Upload className="w-5 h-5 text-[#1E3A5F] dark:text-sky-400" />
+                  <Upload className="w-5 h-5 text-[#9E4735] dark:text-[#DF8671]" />
                   <div>
                     <h2 className="text-sm font-bold text-slate-900 dark:text-white">استعادة نسخة احتياطية</h2>
                     <p className="text-xs text-slate-500">
@@ -1933,13 +1933,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 type="button"
                 onClick={() => void handleDryRunVerify()}
                 disabled={!restoreRawText || verifyingBackup}
-                className="px-5 py-2 text-xs font-semibold rounded-lg border border-[#1E3A5F] text-[#1E3A5F] dark:text-sky-400 dark:border-sky-500 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-40"
+                className="px-5 py-2 text-xs font-semibold rounded-lg border border-[#9E4735] text-[#9E4735] dark:text-[#DF8671] dark:border-[#DF8671] hover:bg-[#EFE4D8]/65 dark:hover:bg-[#2F2731]/75 cursor-pointer disabled:opacity-40"
               >
                 {verifyingBackup ? 'جارٍ فحص التشفير ومعاينة قاعدة البيانات...' : 'فحص السلامة ومعاينة النسخة'}
               </button>
 
               {dryRunResult && (
-                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-4 text-xs">
+                <div className="p-4 rounded-xl bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 space-y-4 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                       <ShieldCheck className="w-4 h-4 text-emerald-600" />
@@ -2041,7 +2041,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   ) : null}
 
-                  <div className="p-2.5 rounded-lg bg-sky-50/70 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-900 text-sky-900 dark:text-sky-200 text-[11px]">
+                  <div className="p-2.5 rounded-lg bg-sky-50/70 dark:bg-[#2E1E1D]/20 border border-sky-200 dark:border-sky-900 text-sky-900 dark:text-sky-200 text-[11px]">
                     <strong>نطاق حسابات تسجيل الدخول (Firebase Auth):</strong> {dryRunResult.preview.authScopeNoticeAr}
                   </div>
 
@@ -2058,7 +2058,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   )}
 
-                  <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+                  <div className="overflow-x-auto border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 rounded-lg">
                     <table className="w-full text-[11px] text-right">
                       <thead className="bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300">
                         <tr>
@@ -2069,7 +2069,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           <th className="px-3 py-2 font-semibold">مختلف المحتوى</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      <tbody className="divide-y divide-[#8E5C4A]/15 dark:divide-[#EBD0C0]/10">
                         {dryRunResult.preview.perCollection
                           .filter((row) => row.inBackup > 0)
                           .map((row) => (
@@ -2089,7 +2089,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </table>
                   </div>
 
-                  <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <div className="space-y-2 pt-2 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                     <div className="font-bold text-slate-900 dark:text-white">سياسة التعامل مع السجلات الموجودة مسبقاً:</div>
                     <label className="flex items-start gap-2 cursor-pointer">
                       <input

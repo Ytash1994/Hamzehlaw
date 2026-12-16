@@ -473,7 +473,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
           <button
             type="button"
             onClick={openNew}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg clay-btn-primary transition-colors cursor-pointer shrink-0"
           >
             <Plus className="w-4 h-4" />
             تسجيل مستند وإرفاق ملفات
@@ -495,9 +495,9 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
       )}
 
       {/* Spark Storage Notice */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="clay-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start gap-3">
-          <FolderArchive className="w-5 h-5 text-[#1E3A5F] dark:text-sky-400 shrink-0 mt-0.5" />
+          <FolderArchive className="w-5 h-5 text-[#9E4735] dark:text-[#DF8671] shrink-0 mt-0.5" />
           <div className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
             <span className="font-semibold text-slate-900 dark:text-white">
               إرفاق متعدد بوضع Spark المجاني (Zero-Blaze):
@@ -511,7 +511,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
       </div>
 
       {/* Filters */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="clay-card p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="relative">
           <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
           <input
@@ -572,10 +572,10 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
           onAction={canCreate ? openNew : undefined}
         />
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="clay-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-right text-sm">
-              <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+              <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-xs text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="py-3 px-4 font-medium">المستند</th>
                   <th className="py-3 px-4 font-medium">التصنيف</th>
@@ -587,14 +587,14 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                   <th className="py-3 px-4 font-medium">إجراءات</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
                 {filteredDocs.map((docItem) => {
                   const docAtts = parseAttachmentsJson(docItem.attachmentsJson);
                   return (
-                    <tr key={docItem.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                    <tr key={docItem.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
                       <td className="py-3 px-4">
                         <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-                          <FileText className="w-4 h-4 text-[#1E3A5F] dark:text-sky-400 shrink-0" />
+                          <FileText className="w-4 h-4 text-[#9E4735] dark:text-[#DF8671] shrink-0" />
                           <span>{docItem.title}</span>
                         </div>
                         {docItem.fileName && (
@@ -611,7 +611,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenCase(docItem.caseId!)}
-                            className="text-[#1E3A5F] dark:text-sky-400 hover:underline font-medium tabular-nums cursor-pointer"
+                            className="text-[#9E4735] dark:text-[#DF8671] hover:underline font-medium tabular-nums cursor-pointer"
                           >
                             {docItem.caseNumberSnapshot || 'فتح القضية'}
                           </button>
@@ -627,7 +627,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                               setFileAlert(null);
                               setPreviewDoc(docItem);
                             }}
-                            className="inline-flex items-center gap-1 text-[#1E3A5F] dark:text-sky-400 hover:underline font-semibold cursor-pointer tabular-nums"
+                            className="inline-flex items-center gap-1 text-[#9E4735] dark:text-[#DF8671] hover:underline font-semibold cursor-pointer tabular-nums"
                           >
                             <Paperclip className="w-3.5 h-3.5" />
                             {docAtts.length} {docAtts.length === 1 ? 'مرفق' : 'مرفقات'}
@@ -637,7 +637,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                             href={docItem.storagePathOrUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[#1E3A5F] dark:text-sky-400 hover:underline"
+                            className="inline-flex items-center gap-1 text-[#9E4735] dark:text-[#DF8671] hover:underline"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
                             رابط خارجي
@@ -687,7 +687,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onSendDocumentToAi(docItem)}
-                                className="p-1.5 rounded-lg text-[#1E3A5F] dark:text-sky-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                className="p-1.5 rounded-lg text-[#9E4735] dark:text-[#DF8671] hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                                 title="فتح في المساعد الذكي (مع المرفقات)"
                                 aria-label="فتح المستند في المساعد الذكي"
                               >
@@ -758,7 +758,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
             <div className="sm:col-span-2 p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
-                  <Upload className="w-4 h-4 text-[#1E3A5F] dark:text-sky-400" />
+                  <Upload className="w-4 h-4 text-[#9E4735] dark:text-[#DF8671]" />
                   إرفاق ملفات من جهازك (متعدد — حتى {MAX_ATTACHMENTS_PER_DOC} مرفقاً)
                 </div>
                 <span className="text-[11px] text-slate-500 tabular-nums">
@@ -771,7 +771,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                 multiple
                 accept=".pdf,image/*,.doc,.docx,.txt"
                 onChange={handleSelectFiles}
-                className="block w-full text-xs text-slate-600 dark:text-slate-300 file:ml-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#1E3A5F] file:text-white hover:file:bg-[#162C49] cursor-pointer"
+                className="block w-full text-xs text-slate-600 dark:text-slate-300 file:ml-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#9E4735] file:text-white hover:file:bg-[#853828] cursor-pointer"
               />
 
               {/* Optional external link attachment adder */}
@@ -812,10 +812,10 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                   {attachments.map((att) => (
                     <div
                       key={att.id}
-                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs"
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-xs"
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        <Paperclip className="w-3.5 h-3.5 text-[#1E3A5F] dark:text-sky-400 shrink-0" />
+                        <Paperclip className="w-3.5 h-3.5 text-[#9E4735] dark:text-[#DF8671] shrink-0" />
                         <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
                           {att.name}
                         </span>
@@ -965,14 +965,14 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
             <button
               type="button"
               onClick={() => setModalOpen(false)}
-              className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
+              className="px-4 py-2 text-xs font-medium rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 text-slate-700 dark:text-slate-300 cursor-pointer"
             >
               إلغاء
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer disabled:opacity-50"
+              className="px-4 py-2 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer disabled:opacity-50"
             >
               {saving ? 'جارٍ الحفظ...' : editing ? 'حفظ التعديلات والمرفقات' : 'حفظ المستند والمرفقات'}
             </button>
@@ -999,11 +999,11 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-3 p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs">
+            <div className="grid grid-cols-2 gap-3 p-3.5 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-xs">
               <div>
                 <div className="text-slate-500">مستوى السرية</div>
                 <div className="font-semibold text-slate-900 dark:text-white mt-0.5 flex items-center gap-1">
-                  <Shield className="w-3.5 h-3.5 text-[#1E3A5F] dark:text-sky-400" />
+                  <Shield className="w-3.5 h-3.5 text-[#9E4735] dark:text-[#DF8671]" />
                   {CONFIDENTIALITY_LABELS[previewDoc.confidentialityLevel]}
                 </div>
               </div>
@@ -1030,11 +1030,11 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
             {/* Attachments List with Preview & Download */}
             <div className="space-y-2">
               <div className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                <Paperclip className="w-3.5 h-3.5 text-[#1E3A5F] dark:text-sky-400" />
+                <Paperclip className="w-3.5 h-3.5 text-[#9E4735] dark:text-[#DF8671]" />
                 المرفقات والملفات ({previewAttachments.length})
               </div>
               {previewAttachments.length === 0 ? (
-                <div className="text-xs text-slate-500 p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <div className="text-xs text-slate-500 p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                   لا توجد ملفات مرفقة حالياً — يمكنك الضغط على «تعديل» لإرفاق ملف واحد أو عدة ملفات.
                 </div>
               ) : (
@@ -1042,7 +1042,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                   {previewAttachments.map((att) => (
                     <div
                       key={att.id}
-                      className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs"
+                      className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-xs"
                     >
                       <div className="min-w-0">
                         <div className="font-semibold text-slate-900 dark:text-white truncate">
@@ -1067,7 +1067,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                           <button
                             type="button"
                             onClick={() => void handleDownloadOrOpenAttachment(att, false)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg clay-btn-primary cursor-pointer"
                           >
                             <Download className="w-3.5 h-3.5" />
                             تحميل
@@ -1083,7 +1083,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
             {previewDoc.storagePathOrUrl && (
               <div>
                 <div className="text-xs font-medium text-slate-500 mb-1">المرجع / الموقع الورقي</div>
-                <div className="text-xs text-slate-800 dark:text-slate-200 bg-slate-50 dark:bg-slate-950 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800">
+                <div className="text-xs text-slate-800 dark:text-slate-200 bg-[#EFE4D8]/65 dark:bg-[#1A161C] p-2.5 rounded-lg border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                   {previewDoc.storagePathOrUrl}
                 </div>
               </div>
@@ -1091,7 +1091,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
 
             <div>
               <div className="text-xs font-medium text-slate-500 mb-1">الملخص المفهرس</div>
-              <div className="text-xs leading-relaxed text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-950 p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 whitespace-pre-wrap max-h-60 overflow-y-auto">
+              <div className="text-xs leading-relaxed text-slate-700 dark:text-slate-300 bg-[#EFE4D8]/65 dark:bg-[#1A161C] p-3.5 rounded-lg border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 whitespace-pre-wrap max-h-60 overflow-y-auto">
                 {previewDoc.extractedTextSummary || 'لا يوجد ملخص نصي مسجّل لهذا المستند.'}
               </div>
             </div>
@@ -1107,7 +1107,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                     setPreviewDoc(null);
                     onSendDocumentToAi(target);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   تجهيز للتحليل في المساعد الذكي
@@ -1120,7 +1120,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setPreviewDoc(null)}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 text-slate-700 dark:text-slate-300 cursor-pointer"
               >
                 إغلاق
               </button>

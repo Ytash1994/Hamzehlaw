@@ -266,7 +266,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
               setInviteOpen(true);
             }}
             disabled={totalSeatsUsed >= MAX_OFFICE_USERS}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer disabled:opacity-50"
           >
             <Plus className="w-4 h-4" />
             دعوة عضو جديد ({totalSeatsUsed}/{MAX_OFFICE_USERS})
@@ -275,10 +275,10 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
       </div>
 
       {/* Team Members */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+      <div className="clay-card overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-center justify-between">
           <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <UserCheck className="w-4 h-4 text-[#1E3A5F] dark:text-sky-400" />
+            <UserCheck className="w-4 h-4 text-[#9E4735] dark:text-[#DF8671]" />
             أعضاء المكتب المسجّلون ({data.users.length})
           </h2>
           <span className="text-xs text-slate-500 tabular-nums">
@@ -287,7 +287,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-right text-sm">
-            <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
+            <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-xs text-slate-500">
               <tr>
                 <th className="py-3 px-4 font-medium">الاسم والبريد الإلكتروني</th>
                 <th className="py-3 px-4 font-medium">الدور الأمني</th>
@@ -298,7 +298,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                 {isOwner && <th className="py-3 px-4 font-medium">إدارة</th>}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
               {data.users.map((u) => (
                 <tr key={u.uid}>
                   <td className="py-3 px-4">
@@ -350,13 +350,13 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
 
       {/* Pending Invites (Owner only) */}
       {isOwner && pendingInvites.length > 0 && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+        <div className="clay-card overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
               الدعوات المعلّقة بانتظار تسجيل الدخول ({pendingInvites.length})
             </h2>
           </div>
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+          <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
             {pendingInvites.map((inv) => (
               <div key={inv.id} className="px-5 py-3 flex items-center justify-between gap-4">
                 <div>
@@ -383,16 +383,16 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
       )}
 
       {/* RBAC Matrix Reference */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2">
-          <Shield className="w-4 h-4 text-[#1E3A5F] dark:text-sky-400" />
+      <div className="clay-card overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-center gap-2">
+          <Shield className="w-4 h-4 text-[#9E4735] dark:text-[#DF8671]" />
           <h2 className="text-sm font-bold text-slate-900 dark:text-white">
             مصفوفة الصلاحيات المطبّقة في قواعد Firestore Security Rules
           </h2>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-right text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-500">
+            <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-slate-500">
               <tr>
                 <th className="py-2.5 px-4 font-medium">الدور</th>
                 <th className="py-2.5 px-4 font-medium">القضايا</th>
@@ -402,7 +402,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                 <th className="py-2.5 px-4 font-medium">الحوكمة والإدارة</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
               {ROLE_MATRIX.map((row) => (
                 <tr key={row.role}>
                   <td className="py-2.5 px-4 font-semibold text-slate-900 dark:text-white">
@@ -421,8 +421,8 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
       </div>
 
       {/* Professional Ranks Hierarchy Reference (Organizational Only) */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+      <div className="clay-card overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-slate-900 dark:text-white">
             التدرّج المهني للرتب داخل المكتب (تصنيف تنظيمي مستقل عن الأدوار الأمنية)
           </h2>
@@ -432,7 +432,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
             {PROFESSIONAL_RANK_OPTIONS.map((rankKey, idx) => (
               <div
                 key={rankKey}
-                className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+                className="p-3 rounded-lg border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]"
               >
                 <div className="text-[11px] text-slate-500">المستوى {idx + 1}</div>
                 <div className="font-bold text-slate-900 dark:text-white mt-0.5">
@@ -553,14 +553,14 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
             <button
               type="button"
               onClick={() => setInviteOpen(false)}
-              className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer"
+              className="px-4 py-2 text-xs font-medium rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer"
             >
               إلغاء
             </button>
             <button
               type="submit"
               disabled={busy}
-              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer disabled:opacity-50"
+              className="px-4 py-2 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer disabled:opacity-50"
             >
               {busy ? 'جارٍ الحفظ...' : 'إرسال الدعوة وحفظ الصلاحية'}
             </button>
@@ -701,14 +701,14 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
               <button
                 type="button"
                 onClick={() => setEditingUser(null)}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer"
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer"
               >
                 إلغاء
               </button>
               <button
                 type="submit"
                 disabled={busy}
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer disabled:opacity-50"
               >
                 {busy ? 'جارٍ الحفظ...' : 'حفظ الصلاحيات'}
               </button>

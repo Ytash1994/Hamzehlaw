@@ -248,7 +248,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-[#EFE4D8]/65 dark:hover:bg-[#2F2731]/75 cursor-pointer"
           >
             <Printer className="w-4 h-4" />
             طباعة الكشف
@@ -257,7 +257,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
             <button
               type="button"
               onClick={openNew}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               {user.role === 'secretary' ? 'تسجيل رسم / مصروف محكمة' : 'قيد مالي جديد'}
@@ -295,25 +295,25 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
       {/* KPI Cards */}
       {user.role !== 'secretary' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="clay-card p-4">
             <div className="text-xs text-slate-500 dark:text-slate-400">إجمالي اتفاقيات الأتعاب</div>
             <div className="text-xl font-bold text-slate-900 dark:text-white mt-1.5 tabular-nums">
               {formatJod(summary.agreed)}
             </div>
           </div>
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="clay-card p-4">
             <div className="text-xs text-slate-500 dark:text-slate-400">المقبوض من الأتعاب</div>
             <div className="text-xl font-bold text-emerald-700 dark:text-emerald-400 mt-1.5 tabular-nums">
               {formatJod(summary.collected)}
             </div>
           </div>
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="clay-card p-4">
             <div className="text-xs text-slate-500 dark:text-slate-400">الرصيد المتبقي للتحصيل</div>
             <div className="text-xl font-bold text-amber-700 dark:text-amber-400 mt-1.5 tabular-nums">
               {formatJod(summary.outstanding)}
             </div>
           </div>
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="clay-card p-4">
             <div className="text-xs text-slate-500 dark:text-slate-400">رسوم المحاكم والمصاريف</div>
             <div className="text-xl font-bold text-slate-900 dark:text-white mt-1.5 tabular-nums">
               {formatJod(summary.courtExpenses + summary.officeExpenses)}
@@ -324,9 +324,9 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
           </div>
         </div>
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex items-center justify-between">
+        <div className="clay-card p-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <Banknote className="w-5 h-5 text-[#1E3A5F] dark:text-sky-400" />
+            <Banknote className="w-5 h-5 text-[#9E4735] dark:text-[#DF8671]" />
             <div>
               <div className="text-xs text-slate-500">إجمالي مصاريف ورسوم المحاكم المسجّلة</div>
               <div className="text-lg font-bold text-slate-900 dark:text-white tabular-nums">
@@ -338,7 +338,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
       )}
 
       {/* Filters */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 no-print">
+      <div className="clay-card p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 no-print">
         <div className="relative">
           <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
           <input
@@ -375,10 +375,10 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
           onAction={canCreateAny ? openNew : undefined}
         />
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="clay-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-right text-sm">
-              <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+              <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-xs text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="py-3 px-4 font-medium">التاريخ</th>
                   <th className="py-3 px-4 font-medium">نوع القيد</th>
@@ -389,9 +389,9 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
                   <th className="py-3 px-4 font-medium no-print">إجراءات</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
                 {entries.map((entry) => (
-                  <tr key={entry.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                  <tr key={entry.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
                     <td className="py-3 px-4 text-xs tabular-nums text-slate-600 dark:text-slate-300">
                       {entry.entryDate}
                     </td>
@@ -417,7 +417,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
                         <button
                           type="button"
                           onClick={() => onOpenCase(entry.caseId!)}
-                          className="text-[11px] text-[#1E3A5F] dark:text-sky-400 hover:underline tabular-nums cursor-pointer"
+                          className="text-[11px] text-[#9E4735] dark:text-[#DF8671] hover:underline tabular-nums cursor-pointer"
                         >
                           قضية: {entry.caseNumberSnapshot || entry.caseId}
                         </button>
@@ -646,14 +646,14 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
             <button
               type="button"
               onClick={() => setModalOpen(false)}
-              className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
+              className="px-4 py-2 text-xs font-medium rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 text-slate-700 dark:text-slate-300 cursor-pointer"
             >
               إلغاء
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer disabled:opacity-50"
+              className="px-4 py-2 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer disabled:opacity-50"
             >
               {saving ? 'جارٍ الحفظ...' : editing ? 'حفظ التعديلات' : 'تسجيل القيد'}
             </button>
@@ -671,7 +671,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
         {receiptEntry && (
           <div className="space-y-4">
             <div className="print-sheet-target p-5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div className="flex items-center justify-between border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 pb-3">
                 <div>
                   <div className="text-base font-bold text-slate-900 dark:text-white">
                     {data.settings?.officeName || 'مكتب المحامي حمزه الشرعة'}
@@ -687,7 +687,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
               </div>
 
               <div className="text-center py-2">
-                <div className="text-sm font-bold text-[#1E3A5F] dark:text-sky-400">
+                <div className="text-sm font-bold text-[#9E4735] dark:text-[#DF8671]">
                   {FINANCIAL_TYPE_LABELS[receiptEntry.entryType]}
                 </div>
                 <div className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums mt-1">
@@ -721,14 +721,14 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
               <button
                 type="button"
                 onClick={() => setReceiptEntry(null)}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer"
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer"
               >
                 إغلاق
               </button>
               <button
                 type="button"
                 onClick={() => triggerIsolatedPrint()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
                 طباعة السند

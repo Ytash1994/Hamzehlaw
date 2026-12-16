@@ -1082,7 +1082,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                       className={`flex items-center gap-2 text-xs px-2 py-1.5 rounded ${
                         limitReached ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
                       } ${
-                        checked ? 'bg-[#1E3A5F]/10 text-[#1E3A5F] dark:text-sky-300 font-semibold' : 'hover:bg-slate-50 dark:hover:bg-slate-900'
+                        checked ? 'bg-[#9E4735]/10 text-[#9E4735] dark:text-[#E5937F] font-semibold' : 'hover:bg-slate-50 dark:hover:bg-slate-900'
                       }`}
                     >
                       <input
@@ -1170,10 +1170,10 @@ export const CasesView: React.FC<CasesViewProps> = ({
         </div>
 
         <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-          <button type="button" onClick={closeCaseModal} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
+          <button type="button" onClick={closeCaseModal} className="px-4 py-2 text-xs rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer">
             إلغاء
           </button>
-          <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer disabled:opacity-50">
+          <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer disabled:opacity-50">
             {saving ? 'جارٍ الحفظ...' : editingCase ? 'حفظ التعديلات' : 'إنشاء ملف القضية'}
           </button>
         </div>
@@ -1213,7 +1213,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
           </div>
         )}
         {/* Back & Header */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+        <div className="clay-card p-5 space-y-4">
           <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
             <div className="space-y-1.5">
               <button
@@ -1241,7 +1241,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenAiForCase(currentCase.id)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   تحليل بالمساعد الذكي
@@ -1251,7 +1251,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => openEditCase(currentCase)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-[#EFE4D8]/65 dark:hover:bg-[#2F2731]/75 cursor-pointer"
                 >
                   <Edit2 className="w-3.5 h-3.5" />
                   تعديل الملف
@@ -1272,7 +1272,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                   onClick={() => setActiveTab(t.id)}
                   className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[#1E3A5F] text-white'
+                      ? 'clay-btn-primary'
                       : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
@@ -1292,7 +1292,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
         {/* Tab 1: Overview */}
         {activeTab === 'overview' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-            <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="lg:col-span-2 clay-card p-5 space-y-4">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">بيانات القضية الأساسية</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                 <div><span className="text-slate-500">الموكل:</span> <strong className="text-slate-900 dark:text-white">{currentCase.clientNameSnapshot} ({CLIENT_ROLE_LABELS[currentCase.clientRole]})</strong></div>
@@ -1314,7 +1314,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
               </div>
             </div>
 
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+            <div className="clay-card p-5 space-y-3">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">ملخص الترابط</h3>
               <div className="space-y-2.5 text-xs">
                 <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
@@ -1352,11 +1352,11 @@ export const CasesView: React.FC<CasesViewProps> = ({
 
         {/* Tab 2: Hearings */}
         {activeTab === 'hearings' && (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="clay-card p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold">جلسات القضية</h3>
               {user.role !== 'accountant' && (
-                <button type="button" onClick={() => setHearingModalOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
+                <button type="button" onClick={() => setHearingModalOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer">
                   <Plus className="w-3.5 h-3.5" /> إضافة جلسة
                 </button>
               )}
@@ -1364,7 +1364,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
             {caseRelated.hearings.length === 0 ? (
               <p className="text-xs text-slate-500 py-4 text-center">لا توجد جلسات مسجلة لهذه القضية.</p>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
                 {caseRelated.hearings.map((h) => (
                   <div key={h.id} className="py-3.5 space-y-1">
                     <div className="flex items-center justify-between gap-2">
@@ -1396,11 +1396,11 @@ export const CasesView: React.FC<CasesViewProps> = ({
 
         {/* Tab 3: Procedures */}
         {activeTab === 'procedures' && (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="clay-card p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold">الإجراءات والمدد القانونية</h3>
               {user.role !== 'accountant' && (
-                <button type="button" onClick={() => setProcModalOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
+                <button type="button" onClick={() => setProcModalOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer">
                   <Plus className="w-3.5 h-3.5" /> إضافة إجراء
                 </button>
               )}
@@ -1408,7 +1408,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
             {caseRelated.procedures.length === 0 ? (
               <p className="text-xs text-slate-500 py-4 text-center">لا توجد إجراءات مسجلة لهذه القضية.</p>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
                 {caseRelated.procedures.map((p) => (
                   <div key={p.id} className="py-3.5 flex items-start justify-between gap-4">
                     <div>
@@ -1441,7 +1441,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
 
         {/* Tab 4: Documents */}
         {activeTab === 'documents' && (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="clay-card p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold">مستندات ومرفقات القضية</h3>
               {user.role !== 'accountant' && (
@@ -1454,7 +1454,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                     setDPendingFiles([]);
                     setDocModalOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" /> رفع ملفات / فهرسة مستند
                 </button>
@@ -1468,7 +1468,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
             {caseRelated.documents.length === 0 ? (
               <p className="text-xs text-slate-500 py-4 text-center">لا توجد مستندات مفهرسة لهذه القضية.</p>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
                 {caseRelated.documents.map((d) => {
                   const atts = parseAttachmentsJson(d.attachmentsJson);
                   return (
@@ -1492,14 +1492,14 @@ export const CasesView: React.FC<CasesViewProps> = ({
                       {atts.length > 0 && (
                         <div className="flex flex-wrap gap-2">
                           {atts.map((att) => (
-                            <div key={att.id} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-xs">
+                            <div key={att.id} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#EFE4D8] dark:bg-[#1A161C] text-xs">
                               <Paperclip className="w-3 h-3 text-slate-500" />
                               <span className="max-w-[180px] truncate">{att.name}</span>
                               <span className="text-[10px] font-mono text-slate-500">({formatFileSize(att.sizeBytes)})</span>
                               <button
                                 type="button"
                                 onClick={() => void handleOpenCaseAttachment(att, false)}
-                                className="text-[#1E3A5F] dark:text-sky-400 hover:underline cursor-pointer"
+                                className="text-[#9E4735] dark:text-[#DF8671] hover:underline cursor-pointer"
                                 title="فتح"
                               >
                                 فتح
@@ -1522,7 +1522,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                             href={d.storagePathOrUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-xs font-mono text-[#1E3A5F] dark:text-sky-400 hover:underline break-all"
+                            className="inline-flex items-center gap-1 text-xs font-mono text-[#9E4735] dark:text-[#DF8671] hover:underline break-all"
                           >
                             <ExternalLink className="w-3 h-3 shrink-0" />
                             {d.storagePathOrUrl}
@@ -1542,11 +1542,11 @@ export const CasesView: React.FC<CasesViewProps> = ({
 
         {/* Tab 5: Judgments */}
         {activeTab === 'judgments' && (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="clay-card p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold">الأحكام والقرارات القضائية</h3>
               {['owner', 'senior_lawyer', 'associate_lawyer'].includes(user.role) && (
-                <button type="button" onClick={openNewJudgment} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
+                <button type="button" onClick={openNewJudgment} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer">
                   <Plus className="w-3.5 h-3.5" /> تسجيل حكم
                 </button>
               )}
@@ -1554,7 +1554,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
             {caseRelated.judgments.length === 0 ? (
               <p className="text-xs text-slate-500 py-4 text-center">لم تُسجّل أحكام لهذه القضية بعد.</p>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
                 {caseRelated.judgments.map((j) => (
                   <div key={j.id} className="py-3.5 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
@@ -1596,12 +1596,12 @@ export const CasesView: React.FC<CasesViewProps> = ({
 
         {/* Tab 6: Notes */}
         {activeTab === 'notes' && (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="clay-card p-5 space-y-4">
             <h3 className="text-sm font-bold">الملاحظات الداخلية والسرية</h3>
             {user.role !== 'accountant' && (
               <form onSubmit={handleSaveNote} className="space-y-3 pb-4 border-b border-slate-100 dark:border-slate-800">
                 {editingNote && (
-                  <div className="flex items-center justify-between text-xs text-[#1E3A5F] dark:text-sky-400 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 rounded-lg">
+                  <div className="flex items-center justify-between text-xs text-[#9E4735] dark:text-[#DF8671] bg-[#EFE4D8]/65 dark:bg-[#1A161C] px-3 py-1.5 rounded-lg">
                     <span>جارٍ تعديل ملاحظة مسجّلة...</span>
                     <button
                       type="button"
@@ -1634,13 +1634,13 @@ export const CasesView: React.FC<CasesViewProps> = ({
                     {user.role !== 'secretary' && <option value="lawyers_only">المحامون فقط</option>}
                     {user.role === 'owner' && <option value="owner_only">سري — المالك فقط</option>}
                   </select>
-                  <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
+                  <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer">
                     {editingNote ? 'حفظ تعديل الملاحظة' : 'إضافة ملاحظة'}
                   </button>
                 </div>
               </form>
             )}
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
               {caseRelated.notes.length === 0 ? (
                 <p className="text-xs text-slate-500 py-4 text-center">لا توجد ملاحظات مسجلة.</p>
               ) : (
@@ -1686,11 +1686,11 @@ export const CasesView: React.FC<CasesViewProps> = ({
 
         {/* Tab 7: Finances */}
         {activeTab === 'finances' && (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="clay-card p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold">الأتعاب والمصاريف الخاصة بالقضية</h3>
               {(canManageFinances(user) || canAddCourtExpense(user)) && (
-                <button type="button" onClick={() => setFinModalOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
+                <button type="button" onClick={() => setFinModalOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer">
                   <Plus className="w-3.5 h-3.5" /> إضافة قيد مالي
                 </button>
               )}
@@ -1698,7 +1698,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
             {caseRelated.finances.length === 0 ? (
               <p className="text-xs text-slate-500 py-4 text-center">لا توجد حركات مالية مسجلة لهذه القضية.</p>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
                 {caseRelated.finances.map((f) => (
                   <div key={f.id} className="py-3 flex items-center justify-between gap-4 text-xs">
                     <div>
@@ -1715,7 +1715,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
 
         {/* Tab 8: Timeline */}
         {activeTab === 'timeline' && (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+          <div className="clay-card p-5 space-y-4">
             <h3 className="text-sm font-bold">السجل الزمني غير القابل للتعديل لأحداث القضية</h3>
             {caseRelated.timeline.length === 0 ? (
               <p className="text-xs text-slate-500 py-4 text-center">لم تُسجّل أحداث بعد.</p>
@@ -1765,7 +1765,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
               </select>
             </div>
             <div><label className={labelClass}>ملخص المحضر / القرار</label><textarea rows={3} maxLength={4000} value={hMinutes} onChange={(e) => setHMinutes(e.target.value)} className={inputClass} /></div>
-            <div className="flex justify-end gap-2"><button type="button" onClick={() => setHearingModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">حفظ الجلسة</button></div>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setHearingModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer">حفظ الجلسة</button></div>
           </form>
         </Modal>
 
@@ -1800,7 +1800,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
               <input type="checkbox" checked={pStatutory} onChange={(e) => setPStatutory(e.target.checked)} />
               موعد قانوني حتمي يترتب على فواته سقوط حق (مثل مدة الاستئناف / التمييز)
             </label>
-            <div className="flex justify-end gap-2"><button type="button" onClick={() => setProcModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">حفظ الإجراء</button></div>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setProcModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer">حفظ الإجراء</button></div>
           </form>
         </Modal>
 
@@ -1829,15 +1829,15 @@ export const CasesView: React.FC<CasesViewProps> = ({
             </div>
             <div>
               <label className={labelClass}>إرفاق ملفات من جهازك (PDF / Word / صور — حتى 15 ملفاً)</label>
-              <label className="flex flex-col items-center justify-center gap-1.5 p-4 border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-lg cursor-pointer hover:border-[#1E3A5F] text-xs text-slate-600 dark:text-slate-300">
-                <Upload className="w-5 h-5 text-[#1E3A5F] dark:text-sky-400" />
+              <label className="flex flex-col items-center justify-center gap-1.5 p-4 border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-lg cursor-pointer hover:border-[#9E4735] text-xs text-slate-600 dark:text-slate-300">
+                <Upload className="w-5 h-5 text-[#9E4735] dark:text-[#DF8671]" />
                 <span>اضغط لاختيار ملف أو عدة ملفات</span>
                 <input type="file" multiple accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp,.txt" onChange={handleCaseFileSelection} className="hidden" />
               </label>
               {dPendingFiles.length > 0 && (
                 <div className="mt-2 space-y-1.5">
                   {dPendingFiles.map((f, idx) => (
-                    <div key={`${f.name}-${idx}`} className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <div key={`${f.name}-${idx}`} className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                       <span className="truncate">{f.name} ({formatFileSize(f.size)})</span>
                       <button type="button" onClick={() => setDPendingFiles((prev) => prev.filter((_, i) => i !== idx))} className="text-red-600 cursor-pointer">
                         <X className="w-3.5 h-3.5" />
@@ -1849,7 +1849,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
             </div>
             <div><label className={labelClass}>رابط الأرشيف الإلكتروني (Drive) أو رقم الملف الورقي (اختياري)</label><input type="text" maxLength={600} value={dStorageRef} onChange={(e) => setDStorageRef(e.target.value)} placeholder="https://... أو خزانة 2 / ملف 14" className={inputClass} /></div>
             <div><label className={labelClass}>ملخص / نص مستخرج للبحث المكتبي</label><textarea rows={3} maxLength={12000} value={dSummary} onChange={(e) => setDSummary(e.target.value)} className={inputClass} /></div>
-            <div className="flex justify-end gap-2"><button type="button" onClick={() => setDocModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">{saving ? 'جارٍ الحفظ...' : 'حفظ المستند والمرفقات'}</button></div>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setDocModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer">{saving ? 'جارٍ الحفظ...' : 'حفظ المستند والمرفقات'}</button></div>
           </form>
         </Modal>
 
@@ -1886,13 +1886,13 @@ export const CasesView: React.FC<CasesViewProps> = ({
               </div>
             </div>
             <div><label className={labelClass}>منطوق الحكم والملخص *</label><textarea rows={4} required maxLength={4000} value={jSummary} onChange={(e) => setJSummary(e.target.value)} className={inputClass} /></div>
-            <div className="space-y-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            <div className="space-y-3 p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
               <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
                 <input type="checkbox" checked={jAppealable} onChange={(e) => setJAppealable(e.target.checked)} />
                 الحكم قابل للطعن (استئناف / تمييز / اعتراض)
               </label>
               {jAppealable && (
-                <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <div className="space-y-2.5 pt-2 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                   <div className="flex flex-col sm:flex-row gap-2 items-end">
                     <div className="flex-1 w-full">
                       <label className={labelClass}>حساب مدة الطعن الأردنية تلقائياً</label>
@@ -1905,7 +1905,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                     <button
                       type="button"
                       onClick={handleApplyJudgmentDeadline}
-                      className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium border border-[#1E3A5F] text-[#1E3A5F] dark:text-sky-400 dark:border-sky-400 rounded-lg hover:bg-[#1E3A5F]/5 cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium border border-[#9E4735] text-[#9E4735] dark:text-[#DF8671] dark:border-sky-400 rounded-lg hover:bg-[#9E4735]/5 cursor-pointer whitespace-nowrap"
                     >
                       <Calculator className="w-3.5 h-3.5" />
                       احتساب الموعد
@@ -1924,7 +1924,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                 </div>
               )}
             </div>
-            <div className="flex justify-end gap-2"><button type="button" onClick={() => setJudgModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">{saving ? 'جارٍ الحفظ...' : editingJudgment ? 'حفظ التعديلات' : 'حفظ الحكم'}</button></div>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setJudgModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer">{saving ? 'جارٍ الحفظ...' : editingJudgment ? 'حفظ التعديلات' : 'حفظ الحكم'}</button></div>
           </form>
         </Modal>
 
@@ -1964,7 +1964,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
               <div><label className={labelClass}>رقم السند / الإيصال</label><input type="text" maxLength={60} value={fReceipt} onChange={(e) => setFReceipt(e.target.value)} className={`${inputClass} font-mono`} /></div>
             </div>
             <div><label className={labelClass}>البيان / الوصف *</label><input type="text" required maxLength={500} value={fDesc} onChange={(e) => setFDesc(e.target.value)} className={inputClass} /></div>
-            <div className="flex justify-end gap-2"><button type="button" onClick={() => setFinModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">حفظ القيد</button></div>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setFinModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer">إلغاء</button><button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer">حفظ القيد</button></div>
           </form>
         </Modal>
 
@@ -2031,7 +2031,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
           <button
             type="button"
             onClick={openNewCase}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             فتح ملف قضية جديد
@@ -2047,11 +2047,11 @@ export const CasesView: React.FC<CasesViewProps> = ({
           onAction={canCreateCase(user) && activeClients.length > 0 ? openNewCase : undefined}
         />
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="clay-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-right border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs text-slate-500">
+                <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-slate-500">
                   <th className="py-3 px-4 font-medium">رقم القضية</th>
                   <th className="py-3 px-4 font-medium">موضوع القضية</th>
                   <th className="py-3 px-4 font-medium">الموكل</th>
@@ -2061,7 +2061,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                   <th className="py-3 px-4 font-medium">إجراءات</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+              <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10 text-sm">
                 {filteredCases.map((c) => (
                   <tr
                     key={c.id}
@@ -2069,9 +2069,9 @@ export const CasesView: React.FC<CasesViewProps> = ({
                       onSelectCase(c.id);
                       setActiveTab('overview');
                     }}
-                    className="hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
+                    className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50 cursor-pointer"
                   >
-                    <td className="py-3 px-4 font-mono text-xs font-semibold text-[#1E3A5F] dark:text-sky-400">
+                    <td className="py-3 px-4 font-mono text-xs font-semibold text-[#9E4735] dark:text-[#DF8671]">
                       <div>{c.caseNumber}</div>
                       <div className="text-[11px] text-slate-400 font-normal">{c.internalFileNumber}</div>
                     </td>

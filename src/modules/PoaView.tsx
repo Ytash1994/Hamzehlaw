@@ -152,7 +152,7 @@ export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
           <button
             type="button"
             onClick={openNew}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             تسجيل وكالة جديدة
@@ -168,11 +168,11 @@ export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
           onAction={canCreateOrEdit && activeClients.length > 0 ? openNew : undefined}
         />
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="clay-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-right border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs text-slate-500">
+                <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-slate-500">
                   <th className="py-3 px-4 font-medium">رقم الوكالة</th>
                   <th className="py-3 px-4 font-medium">الموكل</th>
                   <th className="py-3 px-4 font-medium">النوع</th>
@@ -183,11 +183,11 @@ export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
                   <th className="py-3 px-4 font-medium">إجراءات</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+              <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10 text-sm">
                 {poas.map((p) => {
                   const expiredSoon = Boolean(p.expiryDate && p.expiryDate < todayIso() && p.status === 'active');
                   return (
-                    <tr key={p.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <tr key={p.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
                       <td className="py-3 px-4 font-mono text-xs font-semibold">{p.poaNumber}</td>
                       <td className="py-3 px-4 font-medium text-slate-900 dark:text-white">{p.clientNameSnapshot}</td>
                       <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{POA_TYPE_LABELS[p.poaType]}</td>
@@ -291,10 +291,10 @@ export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <button type="button" onClick={() => setModalOpen(false)} disabled={saving} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
+            <button type="button" onClick={() => setModalOpen(false)} disabled={saving} className="px-4 py-2 text-xs rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer">
               إلغاء
             </button>
-            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer disabled:opacity-50">
+            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer disabled:opacity-50">
               {saving ? 'جارٍ الحفظ...' : 'حفظ الوكالة'}
             </button>
           </div>

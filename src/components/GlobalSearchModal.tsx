@@ -239,7 +239,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[1px] flex items-start justify-center p-4 pt-16 sm:pt-24 no-print"
+      className="fixed inset-0 z-50 bg-[#1F1715]/55 backdrop-blur-[2px] flex items-start justify-center p-4 pt-16 sm:pt-24 no-print"
       onClick={onClose}
       dir="rtl"
     >
@@ -247,39 +247,39 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="البحث الشامل في سجلات المكتب"
-        className="w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
+        className="w-full max-w-2xl clay-card overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-slate-200 dark:border-slate-800">
-          <Search className="w-5 h-5 text-[#1E3A5F] dark:text-sky-400 shrink-0" />
+        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
+          <Search className="w-5 h-5 text-[#9E4735] dark:text-[#DF8671] shrink-0" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="ابحث في القضايا، الموكلين، الخصوم، الوكالات، المستندات، الجلسات، أو أرقام السندات..."
-            className="flex-1 bg-transparent text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
+            className="flex-1 bg-transparent text-sm text-[#2C2422] dark:text-[#F5EDE4] placeholder:text-[#96837B] focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="p-1.5 rounded-xl text-[#7E6D67] hover:text-[#2C2422] dark:hover:text-[#F5EDE4] hover:bg-[#EFE4D8] dark:hover:bg-[#2F2731] cursor-pointer"
             aria-label="إغلاق البحث"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="max-h-[60vh] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+        <div className="max-h-[60vh] overflow-y-auto divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
           {query.trim().length < 2 ? (
-            <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400 space-y-2">
-              <p className="font-medium text-slate-700 dark:text-slate-300">
+            <div className="p-8 text-center text-xs text-[#6E5F5A] dark:text-[#B6A69E] space-y-2">
+              <p className="font-semibold text-[#3E322F] dark:text-[#E5D5CC]">
                 اكتب حرفين على الأقل للبحث الفوري في كامل سجلات مكتب المحامي حمزه الشرعة
               </p>
               <p>يدعم البحث العربي الذكي (تجاهل الهمزات والتاء المربوطة) وأرقام القضايا والهواتف والسندات.</p>
             </div>
           ) : results.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+            <div className="p-8 text-center text-xs text-[#6E5F5A] dark:text-[#B6A69E]">
               لم يتم العثور على نتائج مطابقة لعبارة «{query}».
             </div>
           ) : (
@@ -290,33 +290,33 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                   key={hit.id}
                   type="button"
                   onClick={hit.onSelect}
-                  className="w-full text-right px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                  className="w-full text-right px-4 py-3 hover:bg-[#EFE4D8]/65 dark:hover:bg-[#2F2731]/65 transition-colors flex items-center justify-between gap-3 cursor-pointer"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-[#1E3A5F] dark:text-sky-400 flex items-center justify-center shrink-0">
+                    <div className="w-8 h-8 rounded-xl clay-recessed text-[#9E4735] dark:text-[#DF8671] flex items-center justify-center shrink-0">
                       <Icon className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
-                          {hit.group}
+                        <span className="text-[11px] font-semibold text-[#9E4735] dark:text-[#DF8671] shrink-0">
+                          {hit.group} ·
                         </span>
-                        <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                        <span className="text-xs font-semibold text-[#2C2422] dark:text-[#F5EDE4] truncate">
                           {hit.title}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      <div className="text-[11px] text-[#6E5F5A] dark:text-[#B6A69E] truncate mt-0.5">
                         {hit.subtitle}
                       </div>
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {hit.badge && (
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      <span className="text-[11px] text-[#6E5F5A] dark:text-[#B6A69E] tabular-nums">
                         {hit.badge}
                       </span>
                     )}
-                    <ArrowUpLeft className="w-3.5 h-3.5 text-slate-400" />
+                    <ArrowUpLeft className="w-3.5 h-3.5 text-[#9E8B83]" />
                   </div>
                 </button>
               );
@@ -324,7 +324,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
           )}
         </div>
 
-        <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
+        <div className="px-4 py-2.5 bg-[#EFE4D8]/60 dark:bg-[#1A161C] border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-center justify-between text-[11px] text-[#6E5F5A] dark:text-[#B6A69E]">
           <span>اختصار البحث السريع: Ctrl + K</span>
           <span className="tabular-nums">{results.length > 0 ? `${results.length} نتيجة` : 'ESC للإغلاق'}</span>
         </div>

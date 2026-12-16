@@ -198,7 +198,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex p-1 bg-slate-200/70 dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800">
+          <div className="inline-flex p-1 bg-slate-200/70 dark:bg-slate-900 rounded-lg border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
             <button type="button" onClick={() => setScopeFilter('all')} className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${scopeFilter === 'all' ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'}`}>
               جميع المهام المصرح بها
             </button>
@@ -216,7 +216,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
         <button
           type="button"
           onClick={openNewTask}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer whitespace-nowrap"
         >
           <Plus className="w-4 h-4" />
           إضافة مهمة
@@ -231,11 +231,11 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
           onAction={openNewTask}
         />
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="clay-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-right border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs text-slate-500">
+                <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-slate-500">
                   <th className="py-3 px-4 font-medium">المهمة</th>
                   <th className="py-3 px-4 font-medium">القضية</th>
                   <th className="py-3 px-4 font-medium">المكلّف</th>
@@ -245,9 +245,9 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
                   <th className="py-3 px-4 font-medium">إجراءات</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+              <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10 text-sm">
                 {tasks.map((t) => (
-                  <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                  <tr key={t.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
                     <td className="py-3 px-4">
                       <div className="font-semibold text-slate-900 dark:text-white">{t.title}</div>
                       {t.description && <div className="text-xs text-slate-500 truncate max-w-md">{t.description}</div>}
@@ -313,7 +313,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
             </div>
           )}
           {restrictedEditMode && (
-            <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
+            <div className="p-2.5 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-xs text-slate-600 dark:text-slate-400">
               صلاحيتك على هذه المهمة تتيح تحديث «الحالة» و«تفاصيل المهمة» فقط.
             </div>
           )}
@@ -364,8 +364,8 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <button type="button" onClick={() => setModalOpen(false)} disabled={saving} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button>
-            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
+            <button type="button" onClick={() => setModalOpen(false)} disabled={saving} className="px-4 py-2 text-xs rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer">إلغاء</button>
+            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer">
               {saving ? 'جارٍ الحفظ...' : editingTask ? 'حفظ التعديلات' : 'حفظ المهمة'}
             </button>
           </div>

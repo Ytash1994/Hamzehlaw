@@ -246,7 +246,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <div className="inline-flex p-1 bg-slate-200/70 dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800">
+          <div className="inline-flex p-1 bg-slate-200/70 dark:bg-slate-900 rounded-lg border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
             <button
               type="button"
               onClick={() => setViewMode('list')}
@@ -273,7 +273,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
           type="button"
           onClick={openNew}
           disabled={activeCases.length === 0}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer disabled:opacity-50 whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer disabled:opacity-50 whitespace-nowrap"
         >
           <Plus className="w-4 h-4" />
           جدولة جلسة
@@ -302,11 +302,11 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
             onAction={activeCases.length > 0 ? openNew : undefined}
           />
         ) : (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <div className="clay-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-right border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs text-slate-500">
+                  <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-slate-500">
                     <th className="py-3 px-4 font-medium">التاريخ والوقت</th>
                     <th className="py-3 px-4 font-medium">القضية</th>
                     <th className="py-3 px-4 font-medium">المحكمة</th>
@@ -315,9 +315,9 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
                     <th className="py-3 px-4 font-medium">إجراء</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10 text-sm">
                   {hearings.map((h) => (
-                    <tr key={h.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <tr key={h.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
                       <td className="py-3 px-4 font-mono text-xs tabular-nums">
                         <div className="font-semibold text-slate-900 dark:text-white">{h.hearingDate}</div>
                         <div className="text-slate-500">{h.hearingTime}</div>
@@ -341,7 +341,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
                           <button
                             type="button"
                             onClick={() => openEdit(h)}
-                            className="inline-flex items-center gap-1 text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline cursor-pointer whitespace-nowrap"
+                            className="inline-flex items-center gap-1 text-xs text-[#9E4735] dark:text-[#DF8671] hover:underline cursor-pointer whitespace-nowrap"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             المحضر / التحديث
@@ -367,14 +367,14 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
           </div>
         )
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-4">
+        <div className="clay-card p-4 space-y-4">
           <div className="flex items-center justify-between">
             <button
               type="button"
               onClick={() =>
                 setMonthCursor((m) => (m.month === 0 ? { year: m.year - 1, month: 11 } : { ...m, month: m.month - 1 }))
               }
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              className="p-2 rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 hover:bg-[#EFE4D8]/65 dark:hover:bg-[#2F2731]/75 cursor-pointer"
               aria-label="الشهر السابق"
             >
               <ChevronRight className="w-4 h-4" />
@@ -385,7 +385,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
               onClick={() =>
                 setMonthCursor((m) => (m.month === 11 ? { year: m.year + 1, month: 0 } : { ...m, month: m.month + 1 }))
               }
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              className="p-2 rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 hover:bg-[#EFE4D8]/65 dark:hover:bg-[#2F2731]/75 cursor-pointer"
               aria-label="الشهر التالي"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -405,7 +405,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
                   className={`min-h-[88px] p-1.5 rounded-lg border text-right ${
                     cell.dateIso
                       ? isToday
-                        ? 'border-[#1E3A5F] bg-[#1E3A5F]/5 dark:bg-sky-950/20'
+                        ? 'border-[#9E4735] bg-[#9E4735]/5 dark:bg-[#2E1E1D]/20'
                         : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30'
                       : 'border-transparent'
                   }`}
@@ -417,7 +417,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
                         key={h.id}
                         type="button"
                         onClick={() => openEdit(h)}
-                        className="w-full text-right text-[11px] px-1.5 py-0.5 rounded bg-[#1E3A5F] text-white truncate block cursor-pointer"
+                        className="w-full text-right text-[11px] px-1.5 py-0.5 rounded clay-btn-primary truncate block cursor-pointer"
                       >
                         {h.hearingTime} {h.caseNumberSnapshot}
                       </button>
@@ -476,8 +476,8 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
             )}
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button>
-            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer disabled:opacity-50">
+            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer">إلغاء</button>
+            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer disabled:opacity-50">
               {saving ? 'جارٍ الحفظ...' : 'حفظ الجلسة'}
             </button>
           </div>

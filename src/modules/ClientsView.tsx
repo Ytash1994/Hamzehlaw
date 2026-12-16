@@ -356,7 +356,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
     <div className="space-y-5">
       {/* Toolbar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 w-fit">
+        <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-900 rounded-lg border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 w-fit">
           <button
             type="button"
             onClick={() => setTab('clients')}
@@ -395,7 +395,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
             <button
               type="button"
               onClick={openNewClientModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
               إضافة موكل
@@ -405,7 +405,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
             <button
               type="button"
               onClick={openNewOpponentModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
               تسجيل خصم
@@ -465,11 +465,11 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
             onAction={canCreateClient(user) ? openNewClientModal : undefined}
           />
         ) : (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <div className="clay-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-right border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs text-slate-500 dark:text-slate-400">
+                  <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-slate-500 dark:text-slate-400">
                     <th className="py-3 px-4 font-medium">الرمز</th>
                     <th className="py-3 px-4 font-medium">اسم الموكل</th>
                     <th className="py-3 px-4 font-medium">التصنيف</th>
@@ -480,9 +480,9 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
                     <th className="py-3 px-4 font-medium">إجراءات</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10 text-sm">
                   {activeClients.map((c) => (
-                    <tr key={c.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <tr key={c.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
                       <td className="py-3 px-4 font-mono text-xs text-slate-500">{c.clientCode}</td>
                       <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">{c.fullName}</td>
                       <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{CLIENT_TYPE_LABELS[c.clientType]}</td>
@@ -551,11 +551,11 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
             onAction={openNewOpponentModal}
           />
         ) : (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <div className="clay-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-right border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs text-slate-500">
+                  <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-slate-500">
                     <th className="py-3 px-4 font-medium">اسم الخصم</th>
                     <th className="py-3 px-4 font-medium">التصنيف</th>
                     <th className="py-3 px-4 font-medium">الرقم الوطني / التجاري</th>
@@ -564,9 +564,9 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
                     <th className="py-3 px-4 font-medium">إجراءات</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10 text-sm">
                   {activeOpponents.map((o) => (
-                    <tr key={o.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <tr key={o.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
                       <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">{o.fullName}</td>
                       <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{CLIENT_TYPE_LABELS[o.opponentType]}</td>
                       <td className="py-3 px-4 font-mono text-xs">{o.nationalOrCommercialId || '—'}</td>
@@ -607,7 +607,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
 
       {/* Conflict of Interest Engine */}
       {tab === 'conflict' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5 max-w-2xl">
+        <div className="clay-card p-6 space-y-5 max-w-2xl">
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-white">محرك فحص تضارب المصالح (Conflict Check)</h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
@@ -647,7 +647,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
             <div className="sm:col-span-2">
               <button
                 type="submit"
-                className="px-5 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer"
+                className="px-5 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer"
               >
                 إجراء الفحص وتوثيقه
               </button>
@@ -655,7 +655,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
           </form>
 
           {conflictResults !== null && (
-            <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
+            <div className="pt-4 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
               {conflictResults.length === 0 ? (
                 <div className="p-4 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex items-center gap-3 text-xs text-emerald-800 dark:text-emerald-300">
                   <UserCheck className="w-5 h-5 shrink-0" />
@@ -670,7 +670,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
                   {conflictResults.map((m) => (
                     <div
                       key={`${m.source}-${m.id}`}
-                      className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs"
+                      className="p-3.5 rounded-lg border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-center justify-between text-xs"
                     >
                       <div>
                         <div className="font-semibold text-slate-900 dark:text-white">{m.name}</div>
@@ -828,14 +828,14 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
             <button
               type="button"
               onClick={() => setClientModalOpen(false)}
-              className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
+              className="px-4 py-2 text-xs font-medium rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 text-slate-700 dark:text-slate-300 cursor-pointer"
             >
               إلغاء
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer disabled:opacity-50"
+              className="px-4 py-2 text-xs font-medium rounded-lg clay-btn-primary cursor-pointer disabled:opacity-50"
             >
               {saving ? 'جارٍ الحفظ...' : editingClient ? 'حفظ التعديلات' : 'حفظ الموكل'}
             </button>
@@ -888,10 +888,10 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setOppModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
+            <button type="button" onClick={() => setOppModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer">
               إلغاء
             </button>
-            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer disabled:opacity-50">
+            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer disabled:opacity-50">
               {saving ? 'جارٍ الحفظ...' : editingOpponent ? 'حفظ التعديلات' : 'حفظ الخصم'}
             </button>
           </div>
@@ -907,7 +907,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
       >
         {selectedClient && clientDetailsStats && (
           <div className="space-y-5">
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs bg-slate-50 dark:bg-slate-950 p-4 rounded-lg border border-slate-200 dark:border-slate-800">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs bg-[#EFE4D8]/65 dark:bg-[#1A161C] p-4 rounded-lg border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
               <div>
                 <div className="text-slate-500">الهاتف</div>
                 <div className="font-mono font-semibold mt-0.5">{selectedClient.phone}</div>
@@ -930,7 +930,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
               </div>
               <div>
                 <div className="text-slate-500">الرصيد المتبقي</div>
-                <div className="font-mono font-semibold mt-0.5 text-[#1E3A5F] dark:text-sky-400">
+                <div className="font-mono font-semibold mt-0.5 text-[#9E4735] dark:text-[#DF8671]">
                   {formatJod(clientDetailsStats.balance)}
                 </div>
               </div>
@@ -945,7 +945,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
                     setSelectedClient(null);
                     setStatementClient(target);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" />
                   إصدار كشف حساب الموكل الرسمي
@@ -958,7 +958,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
               {clientDetailsStats.cases.length === 0 ? (
                 <p className="text-xs text-slate-500">لا توجد قضايا مسجلة لهذا الموكل بعد.</p>
               ) : (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg">
+                <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10 border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 rounded-lg">
                   {clientDetailsStats.cases.map((c) => (
                     <button
                       key={c.id}
@@ -967,7 +967,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
                         setSelectedClient(null);
                         onOpenCase(c.id);
                       }}
-                      className="w-full px-3.5 py-2.5 text-right hover:bg-slate-50 dark:hover:bg-slate-800/50 flex items-center justify-between text-xs cursor-pointer"
+                      className="w-full px-3.5 py-2.5 text-right hover:bg-[#EFE4D8]/65 dark:hover:bg-[#2F2731]/75/50 flex items-center justify-between text-xs cursor-pointer"
                     >
                       <span className="font-semibold text-slate-900 dark:text-white">{c.title}</span>
                       <span className="font-mono text-slate-500">{c.caseNumber} · {c.courtName}</span>

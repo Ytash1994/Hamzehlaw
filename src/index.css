@@ -2,9 +2,52 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
+  :root {
+    --clay-canvas: #F4EAE0;
+    --clay-canvas-glow: rgba(158, 71, 53, 0.06);
+    --clay-surface: #FBF7F2;
+    --clay-surface-recessed: #EFE4D8;
+    --clay-border: rgba(142, 92, 74, 0.14);
+    --clay-sidebar: #2A2429;
+    --clay-sidebar-elevated: #362E35;
+    --clay-accent: #9E4735;
+    --clay-accent-hover: #853828;
+    --clay-bronze: #B6833A;
+    --clay-ink: #2C2422;
+    --clay-muted: #6E5F5A;
+    --clay-shadow: 0 12px 26px -10px rgba(74, 42, 33, 0.12), 0 4px 10px -4px rgba(74, 42, 33, 0.06), inset 0 2px 4px rgba(255, 255, 255, 0.85), inset 0 -2px 5px rgba(158, 71, 53, 0.05);
+    --clay-shadow-sm: 0 6px 14px -6px rgba(74, 42, 33, 0.10), inset 0 1.5px 3px rgba(255, 255, 255, 0.85), inset 0 -1.5px 3px rgba(158, 71, 53, 0.04);
+    --clay-recessed-shadow: inset 0 2px 5px rgba(74, 42, 33, 0.08), inset 0 -1px 2px rgba(255, 255, 255, 0.72);
+    --clay-btn-shadow: 0 8px 18px -6px rgba(158, 71, 53, 0.42), inset 0 2px 3px rgba(255, 255, 255, 0.28), inset 0 -2px 4px rgba(60, 20, 12, 0.22);
+  }
+
+  .dark {
+    --clay-canvas: #161317;
+    --clay-canvas-glow: rgba(198, 101, 80, 0.07);
+    --clay-surface: #221D24;
+    --clay-surface-recessed: #1A161C;
+    --clay-border: rgba(235, 208, 192, 0.10);
+    --clay-sidebar: #1B171D;
+    --clay-sidebar-elevated: #28222B;
+    --clay-accent: #C4634E;
+    --clay-accent-hover: #AF523E;
+    --clay-bronze: #D2A35A;
+    --clay-ink: #F5EDE4;
+    --clay-muted: #B6A69E;
+    --clay-shadow: 0 14px 28px -10px rgba(0, 0, 0, 0.48), 0 4px 12px -4px rgba(0, 0, 0, 0.28), inset 0 1.5px 2px rgba(255, 238, 226, 0.08), inset 0 -2px 6px rgba(0, 0, 0, 0.35);
+    --clay-shadow-sm: 0 8px 16px -6px rgba(0, 0, 0, 0.38), inset 0 1px 2px rgba(255, 238, 226, 0.07), inset 0 -1.5px 4px rgba(0, 0, 0, 0.28);
+    --clay-recessed-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.42), inset 0 -1px 2px rgba(255, 238, 226, 0.05);
+    --clay-btn-shadow: 0 8px 18px -6px rgba(196, 99, 78, 0.38), inset 0 1.5px 2px rgba(255, 255, 255, 0.22), inset 0 -2px 4px rgba(0, 0, 0, 0.32);
+  }
+
   html {
     font-family: 'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif;
     direction: rtl;
+  }
+
+  body {
+    background-color: var(--clay-canvas);
+    color: var(--clay-ink);
   }
 
   .font-mono,
@@ -17,6 +60,80 @@
   }
 }
 
+@layer components {
+  .clay-canvas-bg {
+    background-color: var(--clay-canvas);
+    background-image:
+      radial-gradient(circle at 12% 14%, var(--clay-canvas-glow) 0%, transparent 45%),
+      radial-gradient(circle at 88% 82%, rgba(182, 131, 58, 0.06) 0%, transparent 45%);
+  }
+
+  .clay-card {
+    background-color: var(--clay-surface);
+    border: 1px solid var(--clay-border);
+    box-shadow: var(--clay-shadow);
+    border-radius: 1.25rem;
+  }
+
+  .clay-card-sm {
+    background-color: var(--clay-surface);
+    border: 1px solid var(--clay-border);
+    box-shadow: var(--clay-shadow-sm);
+    border-radius: 1rem;
+  }
+
+  .clay-recessed {
+    background-color: var(--clay-surface-recessed);
+    border: 1px solid var(--clay-border);
+    box-shadow: var(--clay-recessed-shadow);
+  }
+
+  .clay-sidebar-shell {
+    background-color: var(--clay-sidebar);
+    box-shadow: inset -1px 0 0 rgba(255, 238, 226, 0.06), 0 10px 28px -12px rgba(24, 15, 13, 0.35);
+  }
+
+  .clay-btn-primary {
+    background: linear-gradient(180deg, #AE513E 0%, #9E4735 100%);
+    color: #FFFDF9;
+    box-shadow: var(--clay-btn-shadow);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), filter 150ms ease, box-shadow 150ms ease;
+  }
+
+  .clay-btn-primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+
+  .clay-btn-primary:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+
+  .clay-btn-secondary {
+    background-color: var(--clay-surface);
+    color: var(--clay-ink);
+    border: 1px solid var(--clay-border);
+    box-shadow: var(--clay-shadow-sm);
+    transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms ease;
+  }
+
+  .clay-btn-secondary:hover:not(:disabled) {
+    background-color: var(--clay-surface-recessed);
+  }
+
+  .clay-seal-badge {
+    background: linear-gradient(145deg, #B55B46 0%, #8E3B2B 100%);
+    color: #FDF7EF;
+    box-shadow: 0 6px 14px -4px rgba(158, 71, 53, 0.42), inset 0 2px 3px rgba(255, 240, 230, 0.32), inset 0 -2px 4px rgba(62, 20, 12, 0.25);
+  }
+
+  .clay-bronze-badge {
+    background: linear-gradient(145deg, #C9984D 0%, #A6752F 100%);
+    color: #FFFDF9;
+    box-shadow: 0 6px 14px -4px rgba(166, 117, 47, 0.38), inset 0 2px 3px rgba(255, 246, 224, 0.35), inset 0 -2px 4px rgba(82, 52, 14, 0.22);
+  }
+}
+
 @media print {
   .no-print {
     display: none !important;
@@ -24,6 +141,13 @@
   body {
     background: #ffffff !important;
     color: #0f172a !important;
+  }
+  .clay-card,
+  .clay-card-sm,
+  .clay-recessed {
+    background: #ffffff !important;
+    box-shadow: none !important;
+    border-color: #cbd5e1 !important;
   }
   /* Isolated modal/voucher/statement print mode */
   body.printing-sheet * {

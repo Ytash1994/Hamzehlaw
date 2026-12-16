@@ -8,6 +8,7 @@ import {
   Clock,
   CheckSquare,
   HardDriveDownload,
+  Scale,
 } from 'lucide-react';
 import type { ModuleId, OfficeDataBundle, UserProfile } from '../types/legal';
 import {
@@ -29,6 +30,21 @@ interface DashboardViewProps {
   onNavigate: (module: ModuleId, options?: { settingsTab?: 'general' | 'trash' | 'backup' }) => void;
   onOpenCase: (caseId: string) => void;
 }
+
+const ARABIC_MONTH_NAMES = [
+  'كانون الثاني',
+  'شباط',
+  'آذار',
+  'نيسان',
+  'أيار',
+  'حزيران',
+  'تموز',
+  'آب',
+  'أيلول',
+  'تشرين الأول',
+  'تشرين الثاني',
+  'كانون الأول',
+];
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   user,
@@ -66,6 +82,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     const finTotals = computeUnifiedFinancialTotals(data.financialEntries, data.cases);
 
+    // Real 6-month activity chart buckets (cases opened vs hearings scheduled/held)
+    const months: Array<{ ym: string; label: string; casesCount: number; hearingsCount: number }> = [];
+    for (let offset = 5; offset >= 0; offset--) {
+      const dt = new Date(Date.UTC(ty || new Date().getUTCFullYear(), (tm || 1) - 1 - offset, 1));
+      const ym = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+      months.push({
+        ym,
+        label: ARABIC_MONTH_NAMES[dt.getUTCMonth()] || ym,
+        casesCount: 0,
+        hearingsCount: 0,
+      });
+    }
+    for (const c of data.cases) {
+      if (c.isDeleted) continue;
+      const ym = (c.registrationDate || '').slice(0, 7);
+      const bucket = months.find((m) => m.ym === ym);
+      if (bucket) bucket.casesCount += 1;
+    }
+    for (const h of data.hearings) {
+      if (h.isDeleted) continue;
+      const ym = (h.hearingDate || '').slice(0, 7);
+      const bucket = months.find((m) => m.ym === ym);
+      if (bucket) bucket.hearingsCount += 1;
+    }
+    const maxMonthlyCount = Math.max(
+      1,
+      ...months.map((m) => Math.max(m.casesCount, m.hearingsCount))
+    );
+
     return {
       activeCasesCount: activeCases.length,
       activeClientsCount: activeClients.length,
@@ -78,6 +123,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       openTasks: openTasks.slice(0, 6),
       totalPaid: finTotals.netCollected,
       outstandingFees: finTotals.outstanding,
+      monthlyActivity: months,
+      maxMonthlyCount,
     };
   }, [data, today]);
 
@@ -96,19 +143,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Header Summary */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+          <h1 className="text-xl sm:text-2xl font-bold text-[#2C2422] dark:text-[#F5EDE4]">
             مرحباً، {user.fullName}
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            {data.settings?.officeName || 'مكتب المحامي حمزه الشرعة'} · {new Date().toLocaleDateString('ar-JO', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+          <p className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] mt-1">
+            {data.settings?.officeName || 'مكتب المحامي حمزه الشرعة'} ·{' '}
+            {new Date().toLocaleDateString('ar-JO', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           {user.role !== 'accountant' && (
             <button
               type="button"
               onClick={() => onNavigate('cases')}
-              className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] transition-colors whitespace-nowrap cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold clay-btn-primary rounded-xl whitespace-nowrap cursor-pointer"
             >
               إدارة القضايا
             </button>
@@ -117,7 +165,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('ai_assistant')}
-              className="px-4 py-2 text-xs font-medium border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold clay-btn-secondary rounded-xl whitespace-nowrap cursor-pointer"
             >
               المساعد القانوني الذكي
             </button>
@@ -127,9 +175,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Backup Reminder for Owner */}
       {backupOverdue && (
-        <div className="bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800/70 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-xs text-amber-800 dark:text-amber-300">
-            <HardDriveDownload className="w-4 h-4 shrink-0" />
+        <div className="clay-card-sm px-4 py-3.5 border border-amber-400/50 dark:border-amber-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-amber-900 dark:text-amber-300">
+            <HardDriveDownload className="w-4 h-4 shrink-0 text-[#B6833A]" />
             <span>
               تذكير أمني: لم يتم أخذ نسخة احتياطية مشفّرة لبيانات المكتب خلال الأيام السبعة الماضية.
             </span>
@@ -137,65 +185,69 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('settings', { settingsTab: 'backup' })}
-            className="text-xs font-semibold text-[#1E3A5F] dark:text-sky-400 hover:underline whitespace-nowrap cursor-pointer"
+            className="text-xs font-bold text-[#9E4735] dark:text-[#DF8671] hover:underline whitespace-nowrap cursor-pointer"
           >
             أخذ نسخة احتياطية الآن
           </button>
         </div>
       )}
 
-      {/* 4-Column KPI Strip */}
+      {/* 4-Column Sculpted Marble Clay KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
-            <span>القضايا النشطة</span>
-            <Briefcase className="w-4 h-4" />
+        <div className="clay-card p-5 flex flex-col items-center text-center">
+          <div className="w-11 h-11 rounded-full clay-seal-badge flex items-center justify-center mb-3">
+            <Briefcase className="w-5 h-5" />
           </div>
-          <div className="mt-2 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+          <div className="text-xs font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">القضايا النشطة</div>
+          <div className="mt-1.5 text-3xl font-bold font-mono tabular-nums text-[#2C2422] dark:text-[#F5EDE4]">
             {metrics.activeCasesCount}
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            موكلون نشطون: <span className="font-mono tabular-nums">{metrics.activeClientsCount}</span>
+          <div className="mt-1.5 text-[11px] text-[#7E6D67] dark:text-[#B6A69E]">
+            موكلون نشطون: <span className="font-mono tabular-nums font-semibold">{metrics.activeClientsCount}</span>
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
-            <span>جلسات الأسبوع القادم</span>
-            <Calendar className="w-4 h-4" />
+        <div className="clay-card p-5 flex flex-col items-center text-center">
+          <div className="w-11 h-11 rounded-full clay-bronze-badge flex items-center justify-center mb-3">
+            <Calendar className="w-5 h-5" />
           </div>
-          <div className="mt-2 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+          <div className="text-xs font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">جلسات الأسبوع القادم</div>
+          <div className="mt-1.5 text-3xl font-bold font-mono tabular-nums text-[#2C2422] dark:text-[#F5EDE4]">
             {metrics.weekHearingsCount}
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            إجمالي المجدولة: <span className="font-mono tabular-nums">{metrics.totalScheduledHearingsCount}</span>
+          <div className="mt-1.5 text-[11px] text-[#7E6D67] dark:text-[#B6A69E]">
+            إجمالي المجدولة: <span className="font-mono tabular-nums font-semibold">{metrics.totalScheduledHearingsCount}</span>
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
-            <span>إجراءات ومواعيد حرجة</span>
-            <AlertTriangle className="w-4 h-4 text-amber-600" />
+        <div className="clay-card p-5 flex flex-col items-center text-center">
+          <div className="w-11 h-11 rounded-full clay-seal-badge flex items-center justify-center mb-3">
+            <AlertTriangle className="w-5 h-5" />
           </div>
-          <div className="mt-2 text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+          <div className="text-xs font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">إجراءات ومواعيد حرجة</div>
+          <div className="mt-1.5 text-3xl font-bold font-mono tabular-nums text-[#9E4735] dark:text-[#E5937F]">
             {metrics.criticalProceduresCount}
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          <div className="mt-1.5 text-[11px] text-[#7E6D67] dark:text-[#B6A69E]">
             مدد طعن أو مواعيد متأخرة
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
-            <span>{showFinancialKpi ? 'الأتعاب المستحقة (JOD)' : 'المهام المفتوحة'}</span>
-            {showFinancialKpi ? <Banknote className="w-4 h-4" /> : <CheckSquare className="w-4 h-4" />}
+        <div className="clay-card p-5 flex flex-col items-center text-center">
+          <div className="w-11 h-11 rounded-full clay-bronze-badge flex items-center justify-center mb-3">
+            {showFinancialKpi ? <Banknote className="w-5 h-5" /> : <CheckSquare className="w-5 h-5" />}
           </div>
-          <div className="mt-2 text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+          <div className="text-xs font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">
+            {showFinancialKpi ? 'الأتعاب المستحقة (JOD)' : 'المهام المفتوحة'}
+          </div>
+          <div className="mt-1.5 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-[#2C2422] dark:text-[#F5EDE4]">
             {showFinancialKpi ? formatJod(metrics.outstandingFees) : metrics.totalOpenTasksCount}
           </div>
-          <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          <div className="mt-1.5 text-[11px] text-[#7E6D67] dark:text-[#B6A69E]">
             {showFinancialKpi ? (
-              <>المحصّل: <span className="font-mono tabular-nums">{formatJod(metrics.totalPaid)}</span></>
+              <>
+                المحصّل: <span className="font-mono tabular-nums font-semibold">{formatJod(metrics.totalPaid)}</span>
+              </>
             ) : (
               'مهام قيد المتابعة والتنفيذ'
             )}
@@ -203,24 +255,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* Main Grid */}
+      {/* Main Grid: Upcoming Hearings + Sculpted Clay Activity Bar Chart */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Upcoming Hearings */}
         {user.role !== 'accountant' && (
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">الجلسات القادمة</h2>
+          <section className="clay-card overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Scale className="w-4 h-4 text-[#9E4735] dark:text-[#DF8671]" />
+                <h2 className="text-sm font-bold text-[#2C2422] dark:text-[#F5EDE4]">جدول الجلسات القادمة</h2>
+              </div>
               <button
                 type="button"
                 onClick={() => onNavigate('hearings')}
-                className="text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline flex items-center gap-1 cursor-pointer"
+                className="text-xs font-semibold text-[#9E4735] dark:text-[#DF8671] hover:underline flex items-center gap-1 cursor-pointer"
               >
                 عرض التقويم <ArrowLeft className="w-3.5 h-3.5" />
               </button>
             </div>
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
               {metrics.upcomingHearings.length === 0 ? (
-                <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                <div className="p-6 text-center text-xs text-[#6E5F5A] dark:text-[#B6A69E]">
                   لا توجد جلسات مجدولة قادمة حالياً.
                 </div>
               ) : (
@@ -228,13 +283,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div
                     key={h.id}
                     onClick={() => onOpenCase(h.caseId)}
-                    className="px-5 py-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors cursor-pointer flex items-center justify-between gap-4"
+                    className="px-5 py-3.5 hover:bg-[#EFE4D8]/55 dark:hover:bg-[#2F2731]/55 transition-colors cursor-pointer flex items-center justify-between gap-4"
                   >
                     <div className="min-w-0">
-                      <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                      <div className="text-sm font-semibold text-[#2C2422] dark:text-[#F5EDE4] truncate">
                         {h.caseTitleSnapshot || h.purpose}
                       </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-2">
+                      <div className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] mt-0.5 flex flex-wrap items-center gap-x-2">
                         <span className="font-mono">{h.caseNumberSnapshot || '—'}</span>
                         <span>·</span>
                         <span>{h.courtNameSnapshot || 'المحكمة'}</span>
@@ -243,10 +298,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       </div>
                     </div>
                     <div className="text-left shrink-0">
-                      <div className="text-xs font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+                      <div className="text-xs font-mono tabular-nums font-semibold text-[#9E4735] dark:text-[#DF8671]">
                         {h.hearingDate}
                       </div>
-                      <div className="text-[11px] font-mono tabular-nums text-slate-500">{h.hearingTime}</div>
+                      <div className="text-[11px] font-mono tabular-nums text-[#6E5F5A] dark:text-[#B6A69E]">
+                        {h.hearingTime}
+                      </div>
                     </div>
                   </div>
                 ))
@@ -255,22 +312,75 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </section>
         )}
 
+        {/* Sculpted Clay Monthly Cases & Hearings Overview */}
+        <section className="clay-card p-5 flex flex-col justify-between space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-[#2C2422] dark:text-[#F5EDE4]">
+                نظرة على النشاط الشهري (آخر 6 أشهر)
+              </h2>
+              <p className="text-[11px] text-[#6E5F5A] dark:text-[#B6A69E] mt-0.5">
+                توزيع القضايا المفتوحة والجلسات المجدولة فعلياً من سجلات المكتب
+              </p>
+            </div>
+            <div className="flex items-center gap-3 text-[11px] text-[#5E4E4A] dark:text-[#D9C7BE]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#9E4735]" />
+                قضايا مفتوحة
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#C9984D]" />
+                جلسات
+              </span>
+            </div>
+          </div>
+
+          <div className="clay-recessed rounded-2xl p-4 sm:p-5">
+            <div className="h-44 flex items-end justify-between gap-3 sm:gap-5">
+              {metrics.monthlyActivity.map((m) => {
+                const caseH = m.casesCount > 0 ? Math.max(14, Math.round((m.casesCount / metrics.maxMonthlyCount) * 100)) : 6;
+                const hearingH =
+                  m.hearingsCount > 0 ? Math.max(14, Math.round((m.hearingsCount / metrics.maxMonthlyCount) * 100)) : 6;
+                return (
+                  <div key={m.ym} className="flex-1 h-full flex flex-col items-center justify-end gap-2 min-w-0">
+                    <div className="w-full flex-1 flex items-end justify-center gap-1.5">
+                      <div
+                        title={`قضايا ${m.label}: ${m.casesCount}`}
+                        style={{ height: `${caseH}%` }}
+                        className="w-3 sm:w-4 rounded-t-full rounded-b-md bg-gradient-to-b from-[#B55B46] to-[#8E3B2B] shadow-sm transition-all"
+                      />
+                      <div
+                        title={`جلسات ${m.label}: ${m.hearingsCount}`}
+                        style={{ height: `${hearingH}%` }}
+                        className="w-3 sm:w-4 rounded-t-full rounded-b-md bg-gradient-to-b from-[#D5A763] to-[#B6833A] shadow-sm transition-all"
+                      />
+                    </div>
+                    <div className="text-[10px] sm:text-[11px] font-medium text-[#5E4E4A] dark:text-[#C5B3AA] truncate max-w-full">
+                      {m.label}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
         {/* Critical Statutory Procedures */}
         {user.role !== 'accountant' && (
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">الإجراءات والمدد القانونية</h2>
+          <section className="clay-card overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-center justify-between">
+              <h2 className="text-sm font-bold text-[#2C2422] dark:text-[#F5EDE4]">الإجراءات والمدد القانونية</h2>
               <button
                 type="button"
                 onClick={() => onNavigate('procedures')}
-                className="text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline flex items-center gap-1 cursor-pointer"
+                className="text-xs font-semibold text-[#9E4735] dark:text-[#DF8671] hover:underline flex items-center gap-1 cursor-pointer"
               >
                 عرض الكل <ArrowLeft className="w-3.5 h-3.5" />
               </button>
             </div>
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
               {metrics.urgentProcedures.length === 0 ? (
-                <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                <div className="p-6 text-center text-xs text-[#6E5F5A] dark:text-[#B6A69E]">
                   لا توجد إجراءات قانونية مفتوحة حالياً.
                 </div>
               ) : (
@@ -280,18 +390,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div
                       key={p.id}
                       onClick={() => onOpenCase(p.caseId)}
-                      className="px-5 py-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors cursor-pointer flex items-center justify-between gap-4"
+                      className="px-5 py-3.5 hover:bg-[#EFE4D8]/55 dark:hover:bg-[#2F2731]/55 transition-colors cursor-pointer flex items-center justify-between gap-4"
                     >
                       <div className="min-w-0">
-                        <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">{p.title}</div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-2">
+                        <div className="text-sm font-semibold text-[#2C2422] dark:text-[#F5EDE4] truncate">
+                          {p.title}
+                        </div>
+                        <div className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] mt-0.5 flex items-center gap-2">
                           <span>{PROCEDURE_TYPE_LABELS[p.procedureType]}</span>
                           <span>·</span>
                           <span className="font-mono">{p.caseNumberSnapshot || '—'}</span>
                         </div>
                       </div>
                       <div className="text-left shrink-0 space-y-0.5">
-                        <div className="text-xs font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                        <div className="text-xs font-mono tabular-nums text-[#2C2422] dark:text-[#F5EDE4]">
                           {p.dueDate}
                         </div>
                         <StatusLabel
@@ -308,32 +420,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         )}
 
         {/* Open Tasks */}
-        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">المهام المفتوحة</h2>
+        <section className="clay-card overflow-hidden">
+          <div className="px-5 py-4 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-center justify-between">
+            <h2 className="text-sm font-bold text-[#2C2422] dark:text-[#F5EDE4]">المهام المفتوحة</h2>
             <button
               type="button"
               onClick={() => onNavigate('tasks')}
-              className="text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline flex items-center gap-1 cursor-pointer"
+              className="text-xs font-semibold text-[#9E4735] dark:text-[#DF8671] hover:underline flex items-center gap-1 cursor-pointer"
             >
               إدارة المهام <ArrowLeft className="w-3.5 h-3.5" />
             </button>
           </div>
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+          <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
             {metrics.openTasks.length === 0 ? (
-              <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+              <div className="p-6 text-center text-xs text-[#6E5F5A] dark:text-[#B6A69E]">
                 لا توجد مهام معلقة حالياً.
               </div>
             ) : (
               metrics.openTasks.map((t) => (
                 <div key={t.id} className="px-5 py-3 flex items-center justify-between gap-4">
                   <div className="min-w-0">
-                    <div className="text-sm font-medium text-slate-900 dark:text-white truncate">{t.title}</div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    <div className="text-sm font-medium text-[#2C2422] dark:text-[#F5EDE4] truncate">{t.title}</div>
+                    <div className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] mt-0.5">
                       {t.assignedToName || 'عضو المكتب'} · أولوية: {TASK_PRIORITY_LABELS[t.priority]}
                     </div>
                   </div>
-                  <div className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300 shrink-0">
+                  <div className="text-xs font-mono tabular-nums text-[#5E4E4A] dark:text-[#D9C7BE] shrink-0">
                     {t.dueDate}
                   </div>
                 </div>
@@ -343,12 +455,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
 
         {/* Recent Cases / Timeline */}
-        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">أحدث نشاطات القضايا</h2>
-            <Clock className="w-4 h-4 text-slate-400" />
+        <section className="clay-card overflow-hidden lg:col-span-2">
+          <div className="px-5 py-4 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-center justify-between">
+            <h2 className="text-sm font-bold text-[#2C2422] dark:text-[#F5EDE4]">أحدث نشاطات القضايا</h2>
+            <Clock className="w-4 h-4 text-[#9E4735] dark:text-[#DF8671]" />
           </div>
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+          <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
             {data.timeline.length === 0 ? (
               data.cases
                 .filter((c) => !c.isDeleted)
@@ -357,11 +469,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div
                     key={c.id}
                     onClick={() => onOpenCase(c.id)}
-                    className="px-5 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer flex items-center justify-between gap-4"
+                    className="px-5 py-3 hover:bg-[#EFE4D8]/55 dark:hover:bg-[#2F2731]/55 cursor-pointer flex items-center justify-between gap-4"
                   >
                     <div className="min-w-0">
-                      <div className="text-sm font-medium text-slate-900 dark:text-white truncate">{c.title}</div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      <div className="text-sm font-medium text-[#2C2422] dark:text-[#F5EDE4] truncate">{c.title}</div>
+                      <div className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] mt-0.5">
                         {c.caseNumber} · {c.clientNameSnapshot}
                       </div>
                     </div>
@@ -376,13 +488,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div
                     key={ev.id}
                     onClick={() => onOpenCase(ev.caseId)}
-                    className="px-5 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer flex items-center justify-between gap-4"
+                    className="px-5 py-3 hover:bg-[#EFE4D8]/55 dark:hover:bg-[#2F2731]/55 cursor-pointer flex items-center justify-between gap-4"
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                      <div className="text-xs font-medium text-[#2C2422] dark:text-[#F5EDE4] truncate">
                         {ev.summaryAr}
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      <div className="text-[11px] text-[#6E5F5A] dark:text-[#B6A69E] mt-0.5">
                         {ev.actorName} · {formatTimestamp(ev.occurredAt)}
                       </div>
                     </div>
@@ -390,7 +502,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 ))
             )}
             {data.timeline.length === 0 && data.cases.filter((c) => !c.isDeleted).length === 0 && (
-              <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+              <div className="p-6 text-center text-xs text-[#6E5F5A] dark:text-[#B6A69E]">
                 ابدأ بإضافة أول موكل وقضية لتظهر التحديثات هنا تلقائياً.
               </div>
             )}

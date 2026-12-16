@@ -257,7 +257,7 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
       )}
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="inline-flex p-1 bg-slate-200/70 dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 w-fit">
+        <div className="inline-flex p-1 bg-slate-200/70 dark:bg-slate-900 rounded-lg border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 w-fit">
           {([
             ['open', 'قيد المتابعة'],
             ['statutory', 'المواعيد الحتمية'],
@@ -279,7 +279,7 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
           type="button"
           onClick={openNew}
           disabled={activeCases.length === 0}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer disabled:opacity-50 whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer disabled:opacity-50 whitespace-nowrap"
         >
           <Plus className="w-4 h-4" />
           إضافة إجراء قانوني
@@ -292,11 +292,11 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
           description="تابع التبليغات، اللوائح، تقديم البينات، ومدد الطعن الحتمية أمام المحاكم الأردنية."
         />
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="clay-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-right border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs text-slate-500">
+                <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-slate-500">
                   <th className="py-3 px-4 font-medium">الإجراء</th>
                   <th className="py-3 px-4 font-medium">النوع</th>
                   <th className="py-3 px-4 font-medium">القضية</th>
@@ -305,18 +305,18 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
                   <th className="py-3 px-4 font-medium">إجراءات</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+              <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10 text-sm">
                 {items.map((p) => {
                   const overdue = p.dueDate < today && p.status !== 'completed' && p.status !== 'cancelled';
                   return (
-                    <tr key={p.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <tr key={p.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
                       <td className="py-3 px-4">
                         <div className="font-semibold text-slate-900 dark:text-white">{p.title}</div>
                         {p.isStatutoryDeadline && <div className="text-[11px] font-semibold text-red-600">موعد قانوني حتمي</div>}
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{PROCEDURE_TYPE_LABELS[p.procedureType]}</td>
                       <td className="py-3 px-4">
-                        <button type="button" onClick={() => onOpenCase(p.caseId)} className="font-mono text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline cursor-pointer">
+                        <button type="button" onClick={() => onOpenCase(p.caseId)} className="font-mono text-xs text-[#9E4735] dark:text-[#DF8671] hover:underline cursor-pointer">
                           {p.caseNumberSnapshot || p.caseId}
                         </button>
                       </td>
@@ -385,22 +385,22 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
             </div>
           )}
           {/* Jordanian Statutory Deadlines Calculator */}
-          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 space-y-3">
+          <div className="rounded-lg border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 p-3.5 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-[#1E3A5F] dark:text-sky-400">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#9E4735] dark:text-[#DF8671]">
                 <Calculator className="w-4 h-4" />
                 حاسبة المدد القانونية الأردنية (مع ترحيل عطلة الجمعة والسبت)
               </div>
               <button
                 type="button"
                 onClick={() => setShowCalc((v) => !v)}
-                className="text-xs font-medium text-[#1E3A5F] dark:text-sky-400 hover:underline cursor-pointer"
+                className="text-xs font-medium text-[#9E4735] dark:text-[#DF8671] hover:underline cursor-pointer"
               >
                 {showCalc ? 'إخفاء الحاسبة' : 'فتح الحاسبة'}
               </button>
             </div>
             {showCalc && (
-              <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <div className="space-y-3 pt-2 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className={labelClass}>نوع المدة القانونية</label>
@@ -424,11 +424,11 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
                 </div>
                 <div className="text-[11px] text-slate-600 dark:text-slate-400">{selectedPreset.basisAr}</div>
                 {calcResult && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                     <div className="text-xs space-y-0.5">
                       <div>
                         آخر يوم للمدة:{' '}
-                        <strong className="font-mono text-[#1E3A5F] dark:text-sky-400">
+                        <strong className="font-mono text-[#9E4735] dark:text-[#DF8671]">
                           {calcResult.dueDateIso} ({calcResult.weekdayAr})
                         </strong>
                       </div>
@@ -444,7 +444,7 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
                     <button
                       type="button"
                       onClick={applyCalculatedDeadline}
-                      className="px-3 py-1.5 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer"
+                      className="px-3 py-1.5 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer"
                     >
                       تطبيق الموعد
                     </button>
@@ -491,8 +491,8 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
             </label>
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">إلغاء</button>
-            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg cursor-pointer">
+            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer">إلغاء</button>
+            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer">
               {saving ? 'جارٍ الحفظ...' : editingProc ? 'حفظ التعديلات' : 'حفظ الإجراء'}
             </button>
           </div>

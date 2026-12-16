@@ -41,13 +41,13 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({ clie
         <div className="space-y-4">
           <div className="print-sheet-target bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
             {/* Official Letterhead */}
-            <div className="flex items-start justify-between gap-4 pb-4 border-b-2 border-[#1E3A5F]">
+            <div className="flex items-start justify-between gap-4 pb-4 border-b-2 border-[#9E4735]">
               <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-lg bg-[#1E3A5F] text-white flex items-center justify-center shrink-0">
+                <div className="w-11 h-11 rounded-xl clay-seal-badge flex items-center justify-center shrink-0">
                   <Scale className="w-6 h-6" />
                 </div>
                 <div>
-                  <h2 className="text-base font-bold text-[#1E3A5F] dark:text-sky-400">
+                  <h2 className="text-base font-bold text-[#9E4735] dark:text-[#DF8671]">
                     {data.settings?.officeName || 'مكتب المحامي حمزه الشرعة'}
                   </h2>
                   <p className="text-xs text-slate-500">
@@ -99,9 +99,9 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({ clie
                   {formatJod(statement.totals.netCollected)}
                 </div>
               </div>
-              <div className="p-3 rounded-lg border border-[#1E3A5F]/30 bg-[#1E3A5F]/5 dark:bg-sky-950/30">
-                <div className="text-[#1E3A5F] dark:text-sky-400 font-semibold">الرصيد المتبقي المستحق</div>
-                <div className="font-mono font-bold text-sm mt-1 tabular-nums text-[#1E3A5F] dark:text-sky-300">
+              <div className="p-3 rounded-xl border border-[#9E4735]/30 bg-[#9E4735]/5 dark:bg-[#9E4735]/15">
+                <div className="text-[#9E4735] dark:text-[#E5937F] font-semibold">الرصيد المتبقي المستحق</div>
+                <div className="font-mono font-bold text-sm mt-1 tabular-nums text-[#9E4735] dark:text-[#F0B4A4]">
                   {formatJod(statement.totals.outstanding)}
                 </div>
               </div>
@@ -195,14 +195,14 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({ clie
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer"
+              className="px-4 py-2 text-xs font-medium rounded-xl clay-btn-secondary cursor-pointer"
             >
               إغلاق
             </button>
             <button
               type="button"
               onClick={() => triggerIsolatedPrint()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold clay-btn-primary rounded-xl cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
               طباعة كشف الحساب / حفظ PDF

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Scale, ShieldCheck, Lock, AlertCircle, User, KeyRound } from 'lucide-react';
+import ammanClayScalesImg from '../assets/images/amman_clay_scales_1797460463039.jpg';
 import { inputClass, labelClass } from './UiPrimitives';
 
 interface LoginViewProps {
@@ -19,6 +20,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 }) => {
   const [username, setUsername] = useState('Admin');
   const [password, setPassword] = useState('');
+  const [artLoadedError, setArtLoadedError] = useState(false);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -28,123 +30,175 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   return (
     <div
-      className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-4"
+      className="min-h-screen clay-canvas-bg flex items-center justify-center p-4 sm:p-6 lg:p-10"
       dir="rtl"
     >
-      <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-7 space-y-5">
-        <div className="flex flex-col items-center text-center space-y-2.5">
-          <div className="w-12 h-12 rounded-xl bg-[#1E3A5F] text-amber-200 flex items-center justify-center">
-            <Scale className="w-6 h-6" />
-          </div>
-          <div>
-            <h1 className="text-xl font-bold text-slate-900 dark:text-white">مكتبي القانوني</h1>
-            <p className="text-sm font-medium text-[#1E3A5F] dark:text-sky-400 mt-0.5">
-              مكتب المحامي حمزه الشرعة — المملكة الأردنية الهاشمية
-            </p>
-          </div>
-        </div>
-
-        {errorMessage && (
-          <div className="p-3.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 space-y-2 text-xs text-red-700 dark:text-red-300 leading-relaxed overflow-hidden">
-            <div className="flex items-start gap-2 min-w-0">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span className="break-words min-w-0 overflow-x-auto">{errorMessage}</span>
+      <div className="max-w-4xl w-full clay-card overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
+        {/* Right Column (RTL First): Sculpted Marble Clay Login Panel */}
+        <div className="lg:col-span-6 p-6 sm:p-8 lg:p-10 flex flex-col justify-center space-y-5">
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl clay-seal-badge flex items-center justify-center shrink-0">
+              <Scale className="w-6 h-6" />
             </div>
-            {needsConsoleEnableHint && (
-              <div className="pt-1.5 border-t border-red-200/70 dark:border-red-900 text-[11px] space-y-1">
-                <div className="font-semibold">لتفعيل الدخول باسم المستخدم وكلمة المرور في Firebase:</div>
-                <ol className="list-decimal list-inside space-y-0.5">
-                  <li>افتح لوحة Firebase Console ← Authentication ← Sign-in method.</li>
-                  <li>فعّل مزوّد <strong>Email/Password</strong> ثم اضغط Save.</li>
-                  <li>استخدم حساباً مُنشأً مسبقاً من Firebase Authentication ← Users أو سجّل الدخول بحساب Google المصرّح به.</li>
-                </ol>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-bold text-[#2C2422] dark:text-[#F5EDE4] tracking-tight">
+                مكتبي القانوني
+              </h1>
+              <p className="text-xs sm:text-sm font-medium text-[#9E4735] dark:text-[#DF8671] mt-0.5 truncate">
+                مكتب المحامي حمزه الشرعة — المملكة الأردنية الهاشمية
+              </p>
+            </div>
+          </div>
+
+          {errorMessage && (
+            <div className="p-3.5 rounded-2xl bg-red-50/90 dark:bg-red-950/35 border border-red-200 dark:border-red-900 space-y-2 text-xs text-red-800 dark:text-red-200 leading-relaxed overflow-hidden">
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span className="break-words min-w-0 overflow-x-auto">{errorMessage}</span>
               </div>
-            )}
-          </div>
-        )}
-
-        {/* Username + Password Form (Firebase Email/Password Auth) */}
-        <form onSubmit={handleSubmit} className="space-y-3.5">
-
-          <div>
-            <label className={labelClass}>اسم المستخدم</label>
-            <div className="relative">
-              <User className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                required
-                autoComplete="username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="Admin"
-                className={`${inputClass} pr-9 text-left`}
-                dir="ltr"
-              />
+              {needsConsoleEnableHint && (
+                <div className="pt-1.5 border-t border-red-200/70 dark:border-red-900 text-[11px] space-y-1">
+                  <div className="font-semibold">لتفعيل الدخول باسم المستخدم وكلمة المرور في Firebase:</div>
+                  <ol className="list-decimal list-inside space-y-0.5">
+                    <li>افتح لوحة Firebase Console ← Authentication ← Sign-in method.</li>
+                    <li>فعّل مزوّد <strong>Email/Password</strong> ثم اضغط Save.</li>
+                    <li>استخدم حساباً مُنشأً مسبقاً من Firebase Authentication ← Users أو سجّل الدخول بحساب Google المصرّح به.</li>
+                  </ol>
+                </div>
+              )}
             </div>
-          </div>
+          )}
 
-          <div>
-            <label className={labelClass}>كلمة المرور</label>
-            <div className="relative">
-              <KeyRound className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="password"
-                required
-                minLength={6}
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className={`${inputClass} pr-9 text-left`}
-                dir="ltr"
-              />
+          {/* Username + Password Form (Firebase Email/Password Auth) */}
+          <form onSubmit={handleSubmit} className="space-y-3.5">
+            <div>
+              <label className={labelClass}>اسم المستخدم</label>
+              <div className="relative">
+                <User className="w-4 h-4 text-[#8E6F64] dark:text-[#B6A69E] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  required
+                  autoComplete="username"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="Admin"
+                  className={`${inputClass} pr-10 text-left`}
+                  dir="ltr"
+                />
+              </div>
             </div>
+
+            <div>
+              <label className={labelClass}>كلمة المرور</label>
+              <div className="relative">
+                <KeyRound className="w-4 h-4 text-[#8E6F64] dark:text-[#B6A69E] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className={`${inputClass} pr-10 text-left`}
+                  dir="ltr"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 px-4 rounded-xl clay-btn-primary text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <Lock className="w-4 h-4" />
+              {loading ? 'جارٍ التحقق...' : 'تسجيل الدخول باسم المستخدم'}
+            </button>
+          </form>
+
+          <div className="relative flex items-center py-0.5">
+            <div className="flex-1 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10" />
+            <span className="px-3 text-[11px] text-[#7E6D67] dark:text-[#B6A69E]">أو الدخول الرسمي عبر Google</span>
+            <div className="flex-1 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10" />
           </div>
 
           <button
-            type="submit"
+            type="button"
+            onClick={onGoogleSignIn}
             disabled={loading}
-            className="w-full py-2.5 px-4 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-sm font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            className="w-full py-2.5 px-4 rounded-xl clay-btn-secondary text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
           >
-            <Lock className="w-4 h-4" />
-            {loading ? 'جارٍ التحقق...' : 'تسجيل الدخول باسم المستخدم'}
+            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="#4285F4"
+                d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+              />
+            </svg>
+            تسجيل الدخول بحساب Google المصرّح به
           </button>
-        </form>
 
-        <div className="relative flex items-center py-1">
-          <div className="flex-1 border-t border-slate-200 dark:border-slate-800" />
-          <span className="px-3 text-[11px] text-slate-400">أو الدخول الرسمي عبر Google</span>
-          <div className="flex-1 border-t border-slate-200 dark:border-slate-800" />
+          <div className="pt-3 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 space-y-2 text-[11px] text-[#6E5F5A] dark:text-[#B6A69E]">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+              <span>مصادقة Firebase Auth مشفّرة بدون حفظ كلمات مرور داخل الكود.</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+              <span>قواعد أمان Default Deny وعزل صلاحيات حسب الدور (1–5 مستخدمين).</span>
+            </div>
+            <div className="pt-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.hash = '#/Law2';
+                }}
+                className="w-full py-2 px-3 rounded-xl clay-recessed hover:brightness-95 text-xs font-semibold text-[#9E4735] dark:text-[#E5937F] transition-all cursor-pointer"
+              >
+                فتح المشروع الفرعي المستقل: Law2 (بوابة وزارة العدل)
+              </button>
+            </div>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onGoogleSignIn}
-          disabled={loading}
-          className="w-full py-2.5 px-4 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-        >
-          تسجيل الدخول بحساب Google المصرّح به
-        </button>
-
-        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5 text-[11px] text-slate-500 dark:text-slate-400">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-            <span>مصادقة Firebase Auth مشفّرة بدون حفظ كلمات مرور داخل الكود.</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-            <span>قواعد أمان Default Deny وعزل صلاحيات حسب الدور (1–5 مستخدمين).</span>
-          </div>
-          <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={() => {
-                window.location.hash = '#/Law2';
-              }}
-              className="w-full py-2 px-3 rounded-lg bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-[#1E3A5F] dark:text-amber-300 transition-colors cursor-pointer"
-            >
-              فتح المشروع الفرعي المستقل: Law2 (بوابة وزارة العدل)
-            </button>
+        {/* Left Column (RTL Second): Sculpted Marble Clay & Rose Sandstone Court Scales Showcase */}
+        <div className="lg:col-span-6 p-3 sm:p-4 lg:p-5 bg-[#EFE4D8]/75 dark:bg-[#1B171D] flex flex-col">
+          <div className="relative flex-1 min-h-[220px] lg:min-h-[520px] rounded-2xl overflow-hidden border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 shadow-inner bg-gradient-to-br from-[#F4EAE0] via-[#EBDAC9] to-[#DFC8B4] dark:from-[#272129] dark:to-[#18141A]">
+            {!artLoadedError ? (
+              <img
+                src={ammanClayScalesImg}
+                alt="ميزان العدالة من الطين الرخامي والحجر الوردي فوق قوس معماري عمّاني"
+                referrerPolicy="no-referrer"
+                onError={() => setArtLoadedError(true)}
+                className="w-full h-full object-cover object-center"
+              />
+            ) : (
+              <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center space-y-3">
+                <div className="w-20 h-20 rounded-3xl clay-seal-badge flex items-center justify-center">
+                  <Scale className="w-10 h-10" />
+                </div>
+                <div className="text-sm font-bold text-[#2C2422] dark:text-[#F5EDE4]">
+                  منظومة العدالة والإدارة القانونية
+                </div>
+              </div>
+            )}
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#2C2422]/85 via-[#2C2422]/40 to-transparent p-5 text-white">
+              <div className="text-xs font-semibold text-[#F2D9C2]">عمّان — المملكة الأردنية الهاشمية</div>
+              <div className="text-sm font-bold mt-0.5 leading-snug">
+                إدارة رقمية متكاملة للقضايا، الجلسات، الوكالات، والأتعاب
+              </div>
+            </div>
           </div>
         </div>
       </div>

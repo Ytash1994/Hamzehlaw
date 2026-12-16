@@ -580,7 +580,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Sparkles className="w-5 h-5 text-[#1E3A5F] dark:text-sky-400" />
+            <Sparkles className="w-5 h-5 text-[#9E4735] dark:text-[#DF8671]" />
             المساعد القانوني الذكي
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -588,13 +588,13 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-1 self-start">
+        <div className="flex items-center gap-1.5 clay-card-sm p-1 self-start">
           <button
             type="button"
             onClick={() => setActiveTab('workspace')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
               activeTab === 'workspace'
-                ? 'bg-[#1E3A5F] text-white'
+                ? 'clay-btn-primary'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
@@ -605,7 +605,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
             onClick={() => setActiveTab('history')}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
               activeTab === 'history'
-                ? 'bg-[#1E3A5F] text-white'
+                ? 'clay-btn-primary'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
@@ -630,7 +630,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Task Selector Column */}
           <div className="lg:col-span-4 space-y-3">
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5">
+            <div className="clay-card p-4 space-y-2.5">
               <div className="text-xs font-bold text-slate-700 dark:text-slate-200">اختر المهمة القانونية</div>
               <div className="space-y-1.5">
                 {allowedTasks.map((t) => {
@@ -642,8 +642,8 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                       onClick={() => setTaskType(t)}
                       className={`w-full text-right p-3 rounded-lg border transition-colors cursor-pointer ${
                         active
-                          ? 'bg-[#1E3A5F] text-white border-[#1E3A5F]'
-                          : 'bg-slate-50/60 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          ? 'clay-btn-primary border-[#9E4735]'
+                          : 'bg-slate-50/60 dark:bg-slate-950 border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                       }`}
                     >
                       <div className="text-xs font-bold">{AI_TASK_LABELS[t].title}</div>
@@ -663,7 +663,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
 
           {/* Composer & Result Column */}
           <div className="lg:col-span-8 space-y-5">
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="clay-card p-5 space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
                 <div>
                   <h2 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -724,7 +724,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                 <div className="p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-2">
-                      <Upload className="w-4 h-4 text-[#1E3A5F] dark:text-sky-400" />
+                      <Upload className="w-4 h-4 text-[#9E4735] dark:text-[#DF8671]" />
                       إرفاق ملف أو عدة ملفات للتحليل المؤقت بالذاكرة (حتى {MAX_AI_FILES} ملفات — إجمالي 12 ميجابايت)
                     </div>
                     {attachments.length > 0 && (
@@ -747,7 +747,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                     accept="application/pdf,image/png,image/jpeg,image/webp,text/plain"
                     onChange={(e) => void handleFilesSelect(e)}
                     disabled={attachments.length >= MAX_AI_FILES}
-                    className="block w-full text-xs text-slate-600 dark:text-slate-300 file:ml-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#1E3A5F] file:text-white hover:file:bg-[#162C49] cursor-pointer disabled:opacity-50"
+                    className="block w-full text-xs text-slate-600 dark:text-slate-300 file:ml-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-[#9E4735] file:text-white hover:file:bg-[#853828] cursor-pointer disabled:opacity-50"
                   />
 
                   {attachments.length > 0 && (
@@ -755,7 +755,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                       {attachments.map((att) => (
                         <div
                           key={att.id}
-                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs"
+                          className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-xs"
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <FileText className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
@@ -819,7 +819,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
               )}
 
               {/* PII Redaction Control */}
-              <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="p-3.5 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
                     <input
@@ -844,7 +844,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                   type="button"
                   onClick={openConsentGate}
                   disabled={loading || aiGloballyDisabled}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] transition-colors cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold rounded-lg clay-btn-primary transition-colors cursor-pointer disabled:opacity-50"
                 >
                   <ShieldCheck className="w-4 h-4" />
                   {loading ? 'جارٍ المعالجة القانونية...' : 'مراجعة الخصوصية والإرسال للمساعد الذكي'}
@@ -854,7 +854,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
 
             {/* Output Panel */}
             {result && (
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+              <div className="clay-card overflow-hidden">
                 <div className="px-5 py-3 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-200">
                     <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -874,7 +874,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                       onClick={() =>
                         handleExportWord(result.text, AI_TASK_LABELS[taskType].title, selectedCaseId || undefined)
                       }
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[#1E3A5F] dark:text-sky-400 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[#9E4735] dark:text-[#DF8671] hover:bg-[#EFE4D8]/65 dark:hover:bg-[#2F2731]/75 cursor-pointer"
                     >
                       <FileDown className="w-3.5 h-3.5" />
                       تصدير Word
@@ -884,7 +884,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                         type="button"
                         onClick={() => void handleSaveAsDraftDocument()}
                         disabled={savingDraft}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer disabled:opacity-50"
                       >
                         <Save className="w-3.5 h-3.5" />
                         {savingDraft ? 'جارٍ الحفظ...' : 'حفظ كمسودة في المستندات'}
@@ -904,7 +904,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                 </div>
 
                 {result.sources.length > 0 && (
-                  <div className="px-5 py-4 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="px-5 py-4 bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 space-y-2">
                     <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
                       المصادر القابلة للتحقق المرتبطة بالرد:
                     </div>
@@ -917,7 +917,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                               href={src.uri}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1.5 text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline break-all"
+                              className="inline-flex items-center gap-1.5 text-xs text-[#9E4735] dark:text-[#DF8671] hover:underline break-all"
                             >
                               <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                               {src.title}
@@ -933,17 +933,17 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         </div>
       ) : (
         /* History Tab */
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="clay-card overflow-hidden">
           {sortedHistory.length === 0 ? (
             <div className="p-10 text-center text-xs text-slate-500">
               لا توجد عمليات سابقة مسجّلة للمساعد القانوني الذكي حتى الآن.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
               {sortedHistory.map((item) => (
                 <div
                   key={item.id}
-                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
@@ -965,7 +965,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setViewingHistory(item)}
-                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
                   >
                     عرض المسودة
                   </button>
@@ -1001,7 +1001,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                 {attachments.map((att) => (
                   <div
                     key={att.id}
-                    className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs flex justify-between"
+                    className="px-3 py-1.5 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-xs flex justify-between"
                   >
                     <span className="truncate">{att.name}</span>
                     <span className="text-slate-500 tabular-nums shrink-0 mr-2">
@@ -1027,7 +1027,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                 تم حجب {redactionPreview.redactionCount} عنصر شخصي
               </span>
             </div>
-            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 max-h-44 overflow-y-auto whitespace-pre-wrap">
+            <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-xs text-slate-700 dark:text-slate-300 max-h-44 overflow-y-auto whitespace-pre-wrap">
               {redactionPreview.previewText || '(طلب مرفق بملفات فقط)'}
             </div>
           </div>
@@ -1061,7 +1061,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
             <button
               type="button"
               onClick={() => setConsentModalOpen(false)}
-              className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer"
+              className="px-4 py-2 text-xs font-medium rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer"
             >
               إلغاء
             </button>
@@ -1069,7 +1069,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
               type="button"
               onClick={() => void handleConfirmSendToAi()}
               disabled={!consentChecked || !crossBorderAck}
-              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer disabled:opacity-40"
+              className="px-4 py-2 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer disabled:opacity-40"
             >
               تأكيد الموافقة وإرسال الآن
             </button>
@@ -1093,7 +1093,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
             <div className="text-xs text-slate-500">
               ملخص الطلب: <span className="text-slate-800 dark:text-slate-200">{viewingHistory.promptSummary}</span>
             </div>
-            <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm leading-7 whitespace-pre-wrap max-h-[55vh] overflow-y-auto">
+            <div className="p-4 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-sm leading-7 whitespace-pre-wrap max-h-[55vh] overflow-y-auto">
               {viewingHistory.responseDraftMarkdown}
             </div>
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
@@ -1106,7 +1106,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                     viewingHistory.caseId
                   )
                 }
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer"
               >
                 <FileDown className="w-3.5 h-3.5" />
                 تصدير إلى Word (.doc)
@@ -1114,7 +1114,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
               <button
                 type="button"
                 onClick={() => setViewingHistory(null)}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer"
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer"
               >
                 إغلاق
               </button>

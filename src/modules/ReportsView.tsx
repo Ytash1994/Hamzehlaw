@@ -238,7 +238,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-[#EFE4D8]/65 dark:hover:bg-[#2F2731]/75 cursor-pointer"
           >
             <Printer className="w-4 h-4" />
             طباعة / PDF
@@ -247,7 +247,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
             <button
               type="button"
               onClick={() => void handleExportCsv()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer"
             >
               <Download className="w-4 h-4" />
               تصدير CSV
@@ -263,7 +263,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
       )}
 
       {/* Report Tabs + Date Filters */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-4 no-print">
+      <div className="clay-card p-4 space-y-4 no-print">
         <div className="flex flex-wrap gap-2">
           {tabs
             .filter((t) => !t.hidden)
@@ -277,8 +277,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
                   onClick={() => setReportKind(t.id)}
                   className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[#1E3A5F] text-white'
-                      : 'border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      ? 'clay-btn-primary'
+                      : 'border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 text-slate-700 dark:text-slate-300 hover:bg-[#EFE4D8]/65 dark:hover:bg-[#2F2731]/75'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -305,7 +305,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
                   setFromDate('');
                   setToDate('');
                 }}
-                className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                className="px-3.5 py-2 text-xs font-medium rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 text-slate-600 dark:text-slate-300 hover:bg-[#EFE4D8]/65 dark:hover:bg-[#2F2731]/75 cursor-pointer"
               >
                 إعادة ضبط الفترة
               </button>
@@ -319,8 +319,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
       </div>
 
       {/* Printable Header */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-5">
-        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
+      <div className="clay-card p-5 space-y-5">
+        <div className="flex items-center justify-between border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 pb-4">
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
               {data.settings?.officeName || 'مكتب المحامي حمزه الشرعة'}
@@ -342,14 +342,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
         {reportKind === 'cases' && (
           <div className="space-y-4">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+              <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                 <div className="text-[11px] text-slate-500">إجمالي القضايا</div>
                 <div className="text-lg font-bold tabular-nums mt-0.5">{activeCases.length}</div>
               </div>
               {casesByStatus.slice(0, 3).map(([st, count]) => (
                 <div
                   key={st}
-                  className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                  className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10"
                 >
                   <div className="text-[11px] text-slate-500">{CASE_STATUS_LABELS[st]}</div>
                   <div className="text-lg font-bold tabular-nums mt-0.5">{count}</div>
@@ -358,7 +358,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-right text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-950 border-y border-slate-200 dark:border-slate-800 text-slate-500">
+                <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-y border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-slate-500">
                   <tr>
                     <th className="py-2.5 px-3">رقم القضية</th>
                     <th className="py-2.5 px-3">العنوان</th>
@@ -369,7 +369,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
                     <th className="py-2.5 px-3">الحالة</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
                   {activeCases.map((c) => (
                     <tr key={c.id}>
                       <td className="py-2.5 px-3 font-semibold tabular-nums">{c.caseNumber}</td>
@@ -398,7 +398,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
         {reportKind === 'hearings' && (
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-950 border-y border-slate-200 dark:border-slate-800 text-slate-500">
+              <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-y border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-slate-500">
                 <tr>
                   <th className="py-2.5 px-3">التاريخ والوقت</th>
                   <th className="py-2.5 px-3">رقم القضية</th>
@@ -408,7 +408,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
                   <th className="py-2.5 px-3">الحالة</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
                 {hearingsReport.map((h) => (
                   <tr key={h.id}>
                     <td className="py-2.5 px-3 tabular-nums font-semibold">
@@ -437,7 +437,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
         {reportKind === 'deadlines' && (
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-950 border-y border-slate-200 dark:border-slate-800 text-slate-500">
+              <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-y border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-slate-500">
                 <tr>
                   <th className="py-2.5 px-3">تاريخ الاستحقاق</th>
                   <th className="py-2.5 px-3">القضية</th>
@@ -447,7 +447,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
                   <th className="py-2.5 px-3">الحالة</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
                 {deadlinesReport.map((p) => (
                   <tr key={p.id}>
                     <td className="py-2.5 px-3 tabular-nums font-semibold">{p.dueDate}</td>
@@ -479,36 +479,36 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
         {reportKind === 'finances' && canViewFinances && (
           <div className="space-y-4">
             <div className={`grid grid-cols-2 ${financeReport.totals.refunds > 0 ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-3`}>
-              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+              <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                 <div className="text-[11px] text-slate-500">اتفاقيات الأتعاب</div>
                 <div className="text-base font-bold tabular-nums mt-0.5">{formatJod(financeReport.totals.agreed)}</div>
               </div>
-              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+              <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                 <div className="text-[11px] text-slate-500">المقبوضات</div>
                 <div className="text-base font-bold text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
                   {formatJod(financeReport.totals.collected)}
                 </div>
               </div>
               {financeReport.totals.refunds > 0 && (
-                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                   <div className="text-[11px] text-slate-500">المبالغ المستردة</div>
                   <div className="text-base font-bold text-red-700 dark:text-red-400 tabular-nums mt-0.5">
                     {formatJod(financeReport.totals.refunds)}
                   </div>
                 </div>
               )}
-              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+              <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                 <div className="text-[11px] text-slate-500">رسوم المحاكم</div>
                 <div className="text-base font-bold tabular-nums mt-0.5">{formatJod(financeReport.totals.court)}</div>
               </div>
-              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+              <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
                 <div className="text-[11px] text-slate-500">مصاريف المكتب</div>
                 <div className="text-base font-bold tabular-nums mt-0.5">{formatJod(financeReport.totals.office)}</div>
               </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-right text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-950 border-y border-slate-200 dark:border-slate-800 text-slate-500">
+                <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-y border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-slate-500">
                   <tr>
                     <th className="py-2.5 px-3">التاريخ</th>
                     <th className="py-2.5 px-3">النوع</th>
@@ -517,7 +517,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
                     <th className="py-2.5 px-3">المبلغ (د.أ)</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
                   {financeReport.rows.map((f) => (
                     <tr key={f.id}>
                       <td className="py-2.5 px-3 tabular-nums">{f.entryDate}</td>
@@ -544,7 +544,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
         {reportKind === 'workload' && (
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-950 border-y border-slate-200 dark:border-slate-800 text-slate-500">
+              <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-y border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-slate-500">
                 <tr>
                   <th className="py-2.5 px-3">عضو المكتب</th>
                   <th className="py-2.5 px-3">القضايا النشطة</th>
@@ -552,7 +552,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
                   <th className="py-2.5 px-3">المهام المفتوحة</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
                 {workloadReport.map((w) => (
                   <tr key={w.uid}>
                     <td className="py-2.5 px-3">

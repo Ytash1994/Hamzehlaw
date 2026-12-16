@@ -27,7 +27,7 @@ export const Modal: React.FC<{
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1715]/55 backdrop-blur-[2px] p-4 overflow-y-auto"
       onClick={() => {
         if (!closeDisabled) onClose();
       }}
@@ -37,20 +37,20 @@ export const Modal: React.FC<{
         aria-modal="true"
         aria-labelledby={titleId}
         onClick={(e) => e.stopPropagation()}
-        className={`w-full ${maxWidthClass} bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl my-auto max-h-[92vh] flex flex-col`}
+        className={`w-full ${maxWidthClass} clay-card my-auto max-h-[92vh] flex flex-col overflow-hidden`}
       >
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4 shrink-0">
+        <div className="px-5 py-4 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-start justify-between gap-4 shrink-0">
           <div>
-            <h2 id={titleId} className="text-base font-bold text-slate-900 dark:text-white">
+            <h2 id={titleId} className="text-base font-bold text-[#2C2422] dark:text-[#F5EDE4]">
               {title}
             </h2>
-            {subtitle && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>}
+            {subtitle && <p className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] mt-0.5">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={closeDisabled}
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            className="p-1.5 rounded-xl text-[#6E5F5A] dark:text-[#B6A69E] hover:bg-[#EFE4D8] dark:hover:bg-[#2F2731] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             aria-label="إغلاق"
           >
             <X className="w-4 h-4" />
@@ -68,15 +68,15 @@ export const EmptyState: React.FC<{
   actionLabel?: string;
   onAction?: () => void;
 }> = ({ title, description, actionLabel, onAction }) => (
-  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-3">
-    <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{title}</h3>
-    <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">{description}</p>
+  <div className="clay-card p-10 text-center space-y-3">
+    <h3 className="text-sm font-semibold text-[#2C2422] dark:text-[#F5EDE4]">{title}</h3>
+    <p className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] max-w-md mx-auto leading-relaxed">{description}</p>
     {actionLabel && onAction && (
       <div className="pt-2">
         <button
           type="button"
           onClick={onAction}
-          className="px-4 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] transition-colors cursor-pointer"
+          className="px-4 py-2 text-xs font-semibold clay-btn-primary rounded-xl cursor-pointer"
         >
           {actionLabel}
         </button>
@@ -111,15 +111,15 @@ export const ConfirmActionModal: React.FC<{
   <Modal open={open} onClose={onClose} title={title} maxWidthClass="max-w-md" closeDisabled={Boolean(busy)}>
     <div className="space-y-4">
       <div className="flex items-start gap-3">
-        <AlertTriangle className={`w-5 h-5 shrink-0 mt-0.5 ${danger ? 'text-red-600' : 'text-amber-600'}`} />
-        <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">{description}</p>
+        <AlertTriangle className={`w-5 h-5 shrink-0 mt-0.5 ${danger ? 'text-red-600' : 'text-[#B6833A]'}`} />
+        <p className="text-sm text-[#4A3E3B] dark:text-[#DFD1C8] leading-relaxed">{description}</p>
       </div>
-      <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+      <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
         <button
           type="button"
           onClick={onClose}
           disabled={busy}
-          className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+          className="px-4 py-2 text-xs font-medium rounded-xl clay-btn-secondary cursor-pointer"
         >
           {cancelLabel}
         </button>
@@ -127,8 +127,10 @@ export const ConfirmActionModal: React.FC<{
           type="button"
           onClick={onConfirm}
           disabled={busy || confirmDisabled}
-          className={`px-4 py-2 text-xs font-medium rounded-lg text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-            danger ? 'bg-red-600 hover:bg-red-700' : 'bg-[#1E3A5F] hover:bg-[#162C49]'
+          className={`px-4 py-2 text-xs font-semibold rounded-xl text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+            danger
+              ? 'bg-red-600 hover:bg-red-700 shadow-md'
+              : 'clay-btn-primary'
           }`}
         >
           {busy ? 'جارٍ التنفيذ...' : confirmLabel}
@@ -143,16 +145,16 @@ export const StatusLabel: React.FC<{
   text: string;
 }> = ({ tone, text }) => {
   const colorMap: Record<typeof tone, string> = {
-    neutral: 'text-slate-600 dark:text-slate-400',
+    neutral: 'text-[#6E5F5A] dark:text-[#B6A69E]',
     success: 'text-emerald-700 dark:text-emerald-400',
     warning: 'text-amber-700 dark:text-amber-400',
     danger: 'text-red-700 dark:text-red-400',
-    info: 'text-[#1E3A5F] dark:text-sky-400',
+    info: 'text-[#9E4735] dark:text-[#E5937F]',
   };
-  return <span className={`text-xs font-medium whitespace-nowrap ${colorMap[tone]}`}>{text}</span>;
+  return <span className={`text-xs font-semibold whitespace-nowrap ${colorMap[tone]}`}>{text}</span>;
 };
 
 export const inputClass =
-  'w-full px-3 py-2 text-sm rounded-lg bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/40 focus:border-[#1E3A5F]';
+  'w-full px-3.5 py-2 text-sm rounded-xl clay-recessed text-[#2C2422] dark:text-[#F5EDE4] placeholder:text-[#96837B] dark:placeholder:text-[#7E6E68] focus:outline-none focus:ring-2 focus:ring-[#9E4735]/35 focus:border-[#9E4735] transition-shadow';
 
-export const labelClass = 'block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5';
+export const labelClass = 'block text-xs font-semibold text-[#4E3F3B] dark:text-[#DFD1C8] mb-1.5';

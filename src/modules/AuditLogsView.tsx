@@ -55,7 +55,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
     <div className="space-y-5">
       <div>
         <h1 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-          <ShieldCheck className="w-5 h-5 text-[#1E3A5F] dark:text-sky-400" />
+          <ShieldCheck className="w-5 h-5 text-[#9E4735] dark:text-[#DF8671]" />
           سجل التدقيق الأمني والعمليات (غير قابل للتعديل)
         </h1>
         <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -63,7 +63,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
         </p>
       </div>
 
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="clay-card p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="relative">
           <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
           <input
@@ -97,10 +97,10 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
           description="تُوثّق العمليات الحساسة والتغييرات تلقائياً في هذا السجل فور حدوثها."
         />
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="clay-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-500">
+              <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-slate-500">
                 <tr>
                   <th className="py-3 px-4 font-medium">التوقيت</th>
                   <th className="py-3 px-4 font-medium">المستخدم والدور</th>
@@ -109,9 +109,9 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                   <th className="py-3 px-4 font-medium">التفاصيل</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
                 {filteredLogs.map((log) => (
-                  <tr key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                  <tr key={log.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
                     <td className="py-3 px-4 whitespace-nowrap tabular-nums text-slate-500">
                       {formatTimestamp(log.timestamp)}
                     </td>
@@ -149,7 +149,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
             </table>
           </div>
           {onLoadMore && data.auditLogs.length >= currentLimit && (
-            <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex items-center justify-between gap-3 text-xs">
+            <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 flex items-center justify-between gap-3 text-xs">
               <span className="text-slate-500">
                 يُعرض أحدث {data.auditLogs.length} سجل تدقيق ترشيداً لقراءات قاعدة البيانات.
               </span>
@@ -157,7 +157,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                 type="button"
                 disabled={loading}
                 onClick={onLoadMore}
-                className="px-3 py-1.5 rounded-lg border border-[#1E3A5F] text-[#1E3A5F] dark:text-sky-400 dark:border-sky-500 font-semibold hover:bg-white dark:hover:bg-slate-900 cursor-pointer disabled:opacity-50"
+                className="px-3 py-1.5 rounded-lg border border-[#9E4735] text-[#9E4735] dark:text-[#DF8671] dark:border-[#DF8671] font-semibold hover:bg-white dark:hover:bg-slate-900 cursor-pointer disabled:opacity-50"
               >
                 {loading ? 'جارٍ التحميل...' : 'تحميل 200 سجل أقدم'}
               </button>
