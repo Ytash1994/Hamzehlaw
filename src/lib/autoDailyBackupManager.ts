@@ -39,6 +39,58 @@ import type {
 
 export const DEFAULT_BACKUP_LOCK_LEASE_MS = 10 * 60 * 1000; // 10 minutes
 export const DEFAULT_RETAIN_LOCAL_APPROVED_BACKUPS = 7;
+export const AUTO_DAILY_BACKUP_HOUR_AMMAN = 15; // 3:00 PM Asia/Amman (الساعة الثالثة عصراً بتوقيت الأردن)
+export const AUTO_DAILY_BACKUP_MINUTE_AMMAN = 0;
+
+export interface AmmanClockParts {
+  ammanDate: string;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+/**
+ * Extracts exact local calendar date and 24-hour clock components in `Asia/Amman`
+ * independent of client browser timezone.
+ */
+export function getAmmanClockParts(epochMs: number): AmmanClockParts {
+  const date = new Date(epochMs);
+  if (Number.isNaN(date.getTime())) {
+    throw new BackupSecurityError('INVALID_SERVER_TIME', 'تعذّر تحديد ساعة السيرفر بتوقيت الأردن (Asia/Amman).');
+  }
+  const ammanDate = formatAmmanDateKey(date);
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Amman',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+
+  const rawHour = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
+  const hour = rawHour === 24 ? 0 : rawHour;
+  const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+  const second = Number(parts.find((p) => p.type === 'second')?.value ?? '0');
+  return { ammanDate, hour, minute, second };
+}
+
+/**
+ * Returns exact milliseconds remaining until the daily scheduled time (default 15:00:00 Asia/Amman)
+ * on the current Jordan calendar day, or `0` if already at or past the scheduled time.
+ */
+export function computeMsUntilScheduledAmmanTime(
+  serverEpochMs: number,
+  targetHour = AUTO_DAILY_BACKUP_HOUR_AMMAN,
+  targetMinute = AUTO_DAILY_BACKUP_MINUTE_AMMAN
+): number {
+  const { hour, minute, second } = getAmmanClockParts(serverEpochMs);
+  const currentTotalSec = hour * 3600 + minute * 60 + second;
+  const targetTotalSec = targetHour * 3600 + targetMinute * 60;
+  if (currentTotalSec >= targetTotalSec) {
+    return 0;
+  }
+  return (targetTotalSec - currentTotalSec) * 1000;
+}
 
 export interface AuthoritativeServerTime {
   serverEpochMs: number;
@@ -96,6 +148,7 @@ export interface DailyBackupEligibilityCheck {
   needed: boolean;
   reason:
     | 'NEW_ACTIVITY_DAY'
+    | 'BEFORE_SCHEDULED_TIME'
     | 'ALREADY_BACKED_UP_TODAY'
     | 'ALREADY_IN_PROGRESS'
     | 'NOT_OWNER';
@@ -103,20 +156,26 @@ export interface DailyBackupEligibilityCheck {
   serverTime?: AuthoritativeServerTime;
   primaryStatus?: BackupOperationalStatus | null;
   activeLock?: BackupDailyLockRecord | null;
+  /** Milliseconds remaining until 15:00:00 Asia/Amman when reason === 'BEFORE_SCHEDULED_TIME' */
+  msUntilScheduledTime?: number;
+  scheduledTimeLabelAr?: string;
 }
 
 /**
  * Checks whether today (by authoritative server time in `Asia/Amman`) requires
- * an activity-triggered automatic daily backup for the Owner.
+ * the once-daily automatic backup at 3:00 PM Jordan time (`15:00 Asia/Amman`):
  * - Non-owners always return `{ needed: false, reason: 'NOT_OWNER' }`.
  * - If today already has a verified approved backup -> `{ needed: false, reason: 'ALREADY_BACKED_UP_TODAY' }`.
  * - If another device/tab currently holds an active lease -> `{ needed: false, reason: 'ALREADY_IN_PROGRESS' }`.
- * - Never creates backups on days when the admin does not open the app.
+ * - If current Jordan time is before 15:00 -> `{ needed: false, reason: 'BEFORE_SCHEDULED_TIME', msUntilScheduledTime }`.
+ * - At or after 15:00 Jordan time (once per day) -> `{ needed: true, reason: 'NEW_ACTIVITY_DAY' }`.
  */
 export async function shouldTriggerAutoDailyBackupForToday(params: {
   actor: UserProfile | null | undefined;
   dbInstance?: Firestore;
   serverTimeOverride?: AuthoritativeServerTime;
+  scheduledHourAmman?: number;
+  scheduledMinuteAmman?: number;
 }): Promise<DailyBackupEligibilityCheck> {
   const { actor } = params;
   if (!actor || actor.role !== 'owner' || actor.isActive !== true) {
@@ -168,6 +227,27 @@ export async function shouldTriggerAutoDailyBackupForToday(params: {
     };
   }
 
+  const targetHour = params.scheduledHourAmman ?? AUTO_DAILY_BACKUP_HOUR_AMMAN;
+  const targetMinute = params.scheduledMinuteAmman ?? AUTO_DAILY_BACKUP_MINUTE_AMMAN;
+  const msUntilScheduledTime = computeMsUntilScheduledAmmanTime(
+    serverTime.serverEpochMs,
+    targetHour,
+    targetMinute
+  );
+
+  if (msUntilScheduledTime > 0) {
+    return {
+      needed: false,
+      reason: 'BEFORE_SCHEDULED_TIME',
+      ammanDate: serverTime.ammanDate,
+      serverTime,
+      primaryStatus,
+      activeLock,
+      msUntilScheduledTime,
+      scheduledTimeLabelAr: 'الساعة 3:00 عصراً بتوقيت الأردن',
+    };
+  }
+
   return {
     needed: true,
     reason: 'NEW_ACTIVITY_DAY',
@@ -175,6 +255,8 @@ export async function shouldTriggerAutoDailyBackupForToday(params: {
     serverTime,
     primaryStatus,
     activeLock,
+    msUntilScheduledTime: 0,
+    scheduledTimeLabelAr: 'الساعة 3:00 عصراً بتوقيت الأردن',
   };
 }
 

@@ -631,9 +631,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
           `تم تفعيل النسخ التلقائي على هذا الجهاز وتشغيل نسخة اليوم (${eligibility.ammanDate}) بنجاح: ${autoRes.messageAr}`
         );
         await Promise.all([onRefresh(), refreshLocalBackupState(), refreshVaultCoverage()]);
+      } else if (eligibility.reason === 'BEFORE_SCHEDULED_TIME') {
+        setStatusBanner(
+          `تم تفعيل النسخ الاحتياطي اليومي التلقائي على هذا الجهاز — ستعمل نسخة اليوم (${eligibility.ammanDate}) تلقائياً بتمام الساعة 3:00 عصراً بتوقيت الأردن.`
+        );
       } else {
         setStatusBanner(
-          'تم تفعيل النسخ الاحتياطي اليومي التلقائي على هذا الجهاز باستخدام مفتاح WebCrypto غير قابل للاستخراج (لا تُخزّن كلمة المرور كنص صريح أبداً).'
+          'تم تفعيل النسخ الاحتياطي اليومي التلقائي على هذا الجهاز (مرة يومياً بتمام الساعة 3:00 عصراً بتوقيت الأردن) باستخدام مفتاح WebCrypto غير قابل للاستخراج.'
         );
       }
     } catch (err) {
@@ -1400,10 +1404,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
                     <CalendarClock className="w-5 h-5 text-[#1E3A5F] dark:text-sky-400" />
                     <div>
                       <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                        النسخ الاحتياطي التلقائي اليومي حسب النشاط (توقيت الأردن)
+                        النسخ الاحتياطي التلقائي اليومي (الساعة 3:00 عصراً بتوقيت الأردن)
                       </h2>
                       <p className="text-xs text-slate-500">
-                        يُشغَّل تلقائياً عند أول دخول للمسؤول في يوم جديد (Asia/Amman) في الخلفية — Spark مجاني
+                        يُشغَّل تلقائياً مرة واحدة يومياً بتمام الساعة 3:00 عصراً (Asia/Amman) أو عند أول دخول للأدمن بعدها — Spark مجاني
                       </p>
                     </div>
                   </div>
@@ -1469,7 +1473,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
                   {autoDeviceEnabled ? (
                     <div className="space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
                       <p>
-                        النسخ التلقائي مفعّل على هذا المتصفح باستخدام مفتاح WebCrypto غير قابل للاستخراج (<code dir="ltr">extractable: false</code>). عند أول دخول لك في أي يوم جديد بتوقيت الأردن (من السيرفر)، تُنشأ نسخة كاملة مشفّرة تلقائياً في الخلفية دون تعطيل العمل ودون تكرار في نفس اليوم.
+                        النسخ التلقائي مفعّل على هذا المتصفح باستخدام مفتاح WebCrypto غير قابل للاستخراج (<code dir="ltr">extractable: false</code>). تُنشأ نسخة كاملة مشفّرة تلقائياً <strong>مرة واحدة يومياً بتمام الساعة 3:00 عصراً بتوقيت الأردن (من السيرفر)</strong> أو عند أول دخول للأدمن بعدها في ذلك اليوم، دون تعطيل العمل ودون تكرار في نفس اليوم.
                       </p>
                       <button
                         type="button"

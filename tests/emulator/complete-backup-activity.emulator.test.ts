@@ -967,12 +967,35 @@ describe('Hamzehlaw Complete Activity-Triggered Daily Backup & Unified Restore â
     const db = ownerDb();
     const archiveStore = createInMemoryBackupArchiveStore();
 
-    // Day 1 (2026-06-10 Jordan): First login triggers auto backup
+    // Day 1 (2026-06-10 Jordan): Before 3:00 PM Amman (09:00 AM == 06:00 UTC) -> MUST WAIT (BEFORE_SCHEDULED_TIME)
     const day1Morning = makeServerTime('2026-06-10T06:00:00.000Z'); // 09:00 Amman
-    const check1 = await shouldTriggerAutoDailyBackupForToday({
+    const checkBefore3pm = await shouldTriggerAutoDailyBackupForToday({
       actor: OWNER_PROFILE,
       dbInstance: db,
       serverTimeOverride: day1Morning,
+    });
+    assert.equal(checkBefore3pm.needed, false);
+    assert.equal(checkBefore3pm.reason, 'BEFORE_SCHEDULED_TIME');
+    assert.equal(checkBefore3pm.ammanDate, '2026-06-10');
+    assert.equal(checkBefore3pm.msUntilScheduledTime, 6 * 3600 * 1000); // 6 hours until 15:00 Amman
+
+    // 1 minute before 3:00 PM Amman (14:59:00 Amman == 11:59:00 UTC) -> still waits 60s
+    const day1JustBefore3pm = makeServerTime('2026-06-10T11:59:00.000Z');
+    const checkJustBefore = await shouldTriggerAutoDailyBackupForToday({
+      actor: OWNER_PROFILE,
+      dbInstance: db,
+      serverTimeOverride: day1JustBefore3pm,
+    });
+    assert.equal(checkJustBefore.needed, false);
+    assert.equal(checkJustBefore.reason, 'BEFORE_SCHEDULED_TIME');
+    assert.equal(checkJustBefore.msUntilScheduledTime, 60 * 1000);
+
+    // At exactly 3:00 PM Amman (15:00:00 Amman == 12:00:00 UTC) -> triggers auto backup ONCE!
+    const day1At3pm = makeServerTime('2026-06-10T12:00:00.000Z'); // 15:00 Amman
+    const check1 = await shouldTriggerAutoDailyBackupForToday({
+      actor: OWNER_PROFILE,
+      dbInstance: db,
+      serverTimeOverride: day1At3pm,
     });
     assert.equal(check1.needed, true);
     assert.equal(check1.ammanDate, '2026-06-10');
@@ -985,8 +1008,8 @@ describe('Hamzehlaw Complete Activity-Triggered Daily Backup & Unified Restore â
       attachmentsStore: sourceAttachments,
       archiveStore,
       kdfIterations: MIN_ALLOWED_PBKDF2_ITERATIONS,
-      startServerTimeOverride: day1Morning,
-      completeServerTimeOverride: makeServerTime('2026-06-10T06:00:15.000Z'),
+      startServerTimeOverride: day1At3pm,
+      completeServerTimeOverride: makeServerTime('2026-06-10T12:00:15.000Z'),
     });
     assert.equal(run1.status, 'verified_approved');
 
@@ -1013,12 +1036,22 @@ describe('Hamzehlaw Complete Activity-Triggered Daily Backup & Unified Restore â
     });
     assert.equal(dupAttempt.status, 'skipped_already_done');
 
-    // Test 12: Site NOT opened on 2026-06-11 and 2026-06-12; next login on 2026-06-13 00:05 Amman (2026-06-12T21:05Z)
+    // Test 12: Site NOT opened on 2026-06-11 and 2026-06-12; next day 2026-06-13 at 00:05 Amman waits until 3:00 PM, then triggers at 15:00 Amman!
     const day4MidnightAmman = makeServerTime('2026-06-12T21:05:00.000Z'); // 2026-06-13 00:05 Asia/Amman!
-    const checkDay4 = await shouldTriggerAutoDailyBackupForToday({
+    const checkDay4Early = await shouldTriggerAutoDailyBackupForToday({
       actor: OWNER_PROFILE,
       dbInstance: db,
       serverTimeOverride: day4MidnightAmman,
+    });
+    assert.equal(checkDay4Early.needed, false);
+    assert.equal(checkDay4Early.reason, 'BEFORE_SCHEDULED_TIME');
+    assert.equal(checkDay4Early.ammanDate, '2026-06-13');
+
+    const day4At3pmAmman = makeServerTime('2026-06-13T12:00:00.000Z'); // 2026-06-13 15:00 Asia/Amman!
+    const checkDay4 = await shouldTriggerAutoDailyBackupForToday({
+      actor: OWNER_PROFILE,
+      dbInstance: db,
+      serverTimeOverride: day4At3pmAmman,
     });
     assert.equal(checkDay4.needed, true);
     assert.equal(checkDay4.ammanDate, '2026-06-13');
@@ -1031,8 +1064,8 @@ describe('Hamzehlaw Complete Activity-Triggered Daily Backup & Unified Restore â
       attachmentsStore: sourceAttachments,
       archiveStore,
       kdfIterations: MIN_ALLOWED_PBKDF2_ITERATIONS,
-      startServerTimeOverride: day4MidnightAmman,
-      completeServerTimeOverride: makeServerTime('2026-06-12T21:05:10.000Z'),
+      startServerTimeOverride: day4At3pmAmman,
+      completeServerTimeOverride: makeServerTime('2026-06-13T12:00:10.000Z'),
     });
     assert.equal(runDay4.status, 'verified_approved');
 

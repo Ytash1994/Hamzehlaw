@@ -15,6 +15,11 @@ import {
   type RawBinaryAttachmentInput,
 } from '../src/lib/backupEngine';
 import { createInMemoryBackupArchiveStore } from '../src/lib/localBackupArchiveDb';
+import {
+  AUTO_DAILY_BACKUP_HOUR_AMMAN,
+  computeMsUntilScheduledAmmanTime,
+  getAmmanClockParts,
+} from '../src/lib/autoDailyBackupManager';
 import type { UserProfile } from '../src/types/legal';
 
 const TEST_OWNER: UserProfile = {
@@ -219,11 +224,27 @@ function makeSyntheticCompleteSource(): {
 }
 
 describe('Complete V3 Unified Backup Engine & Asia/Amman Calendar Rules', () => {
-  it('converts UTC timestamps accurately into Asia/Amman (UTC+3) Jordan calendar day boundaries', () => {
+  it('converts UTC timestamps accurately into Asia/Amman (UTC+3) Jordan calendar day boundaries and 3:00 PM schedule', () => {
     // 2026-06-10 20:59:59 UTC == 2026-06-10 23:59:59 Asia/Amman (still June 10)
     assert.equal(formatAmmanDateKey('2026-06-10T20:59:59.000Z'), '2026-06-10');
     // 2026-06-10 21:00:00 UTC == 2026-06-11 00:00:00 Asia/Amman (new Jordan day!)
     assert.equal(formatAmmanDateKey('2026-06-10T21:00:00.000Z'), '2026-06-11');
+
+    assert.equal(AUTO_DAILY_BACKUP_HOUR_AMMAN, 15);
+    // 11:00:00 UTC == 14:00:00 Asia/Amman -> 1 hour left until 15:00
+    const before3pm = Date.parse('2026-06-10T11:00:00.000Z');
+    assert.deepEqual(getAmmanClockParts(before3pm), {
+      ammanDate: '2026-06-10',
+      hour: 14,
+      minute: 0,
+      second: 0,
+    });
+    assert.equal(computeMsUntilScheduledAmmanTime(before3pm), 3600 * 1000);
+
+    // 12:00:00 UTC == 15:00:00 Asia/Amman (exact 3:00 PM Jordan time) -> 0 ms left
+    assert.equal(computeMsUntilScheduledAmmanTime(Date.parse('2026-06-10T12:00:00.000Z')), 0);
+    // 15:30:00 UTC == 18:30:00 Asia/Amman (after 3:00 PM) -> 0 ms left
+    assert.equal(computeMsUntilScheduledAmmanTime(Date.parse('2026-06-10T15:30:00.000Z')), 0);
   });
 
   it('creates ONE verified encrypted V3 backup containing all Firestore collections + binary attachments without leaking secrets', async () => {

@@ -6,9 +6,17 @@ import { EmptyState, inputClass, StatusLabel } from '../components/UiPrimitives'
 
 interface AuditLogsViewProps {
   data: OfficeDataBundle;
+  loading?: boolean;
+  currentLimit?: number;
+  onLoadMore?: () => void;
 }
 
-export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ data }) => {
+export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
+  data,
+  loading = false,
+  currentLimit = 200,
+  onLoadMore,
+}) => {
   const [search, setSearch] = useState('');
   const [actionFilter, setActionFilter] = useState<string>('all');
   const [resourceFilter, setResourceFilter] = useState<string>('all');
@@ -140,6 +148,21 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({ data }) => {
               </tbody>
             </table>
           </div>
+          {onLoadMore && data.auditLogs.length >= currentLimit && (
+            <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex items-center justify-between gap-3 text-xs">
+              <span className="text-slate-500">
+                يُعرض أحدث {data.auditLogs.length} سجل تدقيق ترشيداً لقراءات قاعدة البيانات.
+              </span>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={onLoadMore}
+                className="px-3 py-1.5 rounded-lg border border-[#1E3A5F] text-[#1E3A5F] dark:text-sky-400 dark:border-sky-500 font-semibold hover:bg-white dark:hover:bg-slate-900 cursor-pointer disabled:opacity-50"
+              >
+                {loading ? 'جارٍ التحميل...' : 'تحميل 200 سجل أقدم'}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -335,7 +335,129 @@ async function fetchCollection<T>(
   }
 }
 
-export async function loadOfficeData(user: UserProfile): Promise<OfficeDataBundle> {
+export type OfficeDataSlice =
+  | 'settings'
+  | 'backupStatus'
+  | 'users'
+  | 'invites'
+  | 'clients'
+  | 'opponents'
+  | 'cases'
+  | 'hearings'
+  | 'procedures'
+  | 'documents'
+  | 'judgments'
+  | 'caseNotes'
+  | 'timeline'
+  | 'poas'
+  | 'tasks'
+  | 'financialEntries'
+  | 'aiInteractions'
+  | 'auditLogs';
+
+export const CORE_OFFICE_DATA_SLICES: readonly OfficeDataSlice[] = [
+  'settings',
+  'users',
+  'clients',
+  'opponents',
+  'cases',
+  'hearings',
+  'procedures',
+  'documents',
+  'judgments',
+  'caseNotes',
+  'timeline',
+  'poas',
+  'tasks',
+  'financialEntries',
+] as const;
+
+export const DEFERRED_OFFICE_DATA_SLICES: readonly OfficeDataSlice[] = [
+  'backupStatus',
+  'invites',
+  'aiInteractions',
+  'auditLogs',
+] as const;
+
+export const ALL_OFFICE_DATA_SLICES: readonly OfficeDataSlice[] = [
+  ...CORE_OFFICE_DATA_SLICES,
+  ...DEFERRED_OFFICE_DATA_SLICES,
+] as const;
+
+export const DEFAULT_AUDIT_LOGS_LIMIT = 200;
+export const DEFAULT_AI_INTERACTIONS_LIMIT = 150;
+export const DEFAULT_TIMELINE_LIMIT = 250;
+
+/**
+ * Minimal per-module slice map so mutations inside a single screen only re-read
+ * the 1-2 affected Firestore collections instead of re-reading all 16 collections.
+ */
+export const MODULE_REFRESH_SLICES: Record<string, readonly OfficeDataSlice[]> = {
+  dashboard: CORE_OFFICE_DATA_SLICES,
+  clients: ['clients', 'opponents'],
+  cases: [
+    'cases',
+    'clients',
+    'opponents',
+    'poas',
+    'hearings',
+    'procedures',
+    'documents',
+    'judgments',
+    'caseNotes',
+    'timeline',
+    'tasks',
+    'financialEntries',
+  ],
+  hearings: ['hearings', 'timeline'],
+  procedures: ['procedures', 'timeline'],
+  documents: ['documents', 'timeline'],
+  poa: ['poas', 'timeline'],
+  tasks: ['tasks'],
+  finances: ['financialEntries', 'timeline'],
+  reports: ['cases', 'hearings', 'procedures', 'tasks', 'financialEntries', 'users'],
+  users: ['users', 'invites'],
+  ai_assistant: ['aiInteractions'],
+  audit_logs: ['auditLogs'],
+  settings: [
+    'settings',
+    'backupStatus',
+    'clients',
+    'opponents',
+    'cases',
+    'hearings',
+    'procedures',
+    'documents',
+    'judgments',
+    'caseNotes',
+    'poas',
+    'tasks',
+    'financialEntries',
+  ],
+};
+
+export interface LoadOfficeDataOptions {
+  /** When false, defers auditLogs, aiInteractions, invites, and backupStatus until their screens open. */
+  includeDeferred?: boolean;
+  auditLogsLimit?: number;
+  aiInteractionsLimit?: number;
+  timelineLimit?: number;
+  dbInstance?: Firestore;
+}
+
+/**
+ * Fetches ONLY the requested `OfficeDataSlice` entries under exact RBAC constraints
+ * matching `firestore.rules`. Keeps read usage minimal without sacrificing freshness or speed.
+ */
+export async function loadOfficeDataSlices(
+  user: UserProfile,
+  slices: readonly OfficeDataSlice[],
+  options?: Omit<LoadOfficeDataOptions, 'includeDeferred'>
+): Promise<Partial<OfficeDataBundle>> {
+  const requested = new Set<OfficeDataSlice>(slices);
+  if (requested.size === 0) return {};
+
+  const firestoreInstance = options?.dbInstance ?? db;
   const role = user.role;
   const uid = user.uid;
   const hasOfficeWideScope = role === 'owner' || user.scope === 'all_office';
@@ -344,220 +466,342 @@ export async function loadOfficeData(user: UserProfile): Promise<OfficeDataBundl
   const isOfficeWideAccountant = role === 'accountant' && hasOfficeWideScope;
   const isScopedToAssigned = role === 'associate_lawyer' || !hasOfficeWideScope;
 
-  // Settings
-  let settings: OfficeSettings | null = null;
-  try {
-    const sSnap = await getDoc(doc(db, 'office_settings', 'primary'));
-    if (sSnap.exists()) {
-      settings = { id: sSnap.id, ...(sSnap.data() as Omit<OfficeSettings, 'id'>) };
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, 'office_settings/primary');
-  }
-
-  // Owner-only operational backup status (never queried by non-owners)
-  let backupStatus: BackupOperationalStatus | null = null;
-  if (role === 'owner' && user.isActive) {
-    try {
-      const bsSnap = await getDoc(doc(db, 'office_backup_status', 'primary'));
-      if (bsSnap.exists()) {
-        backupStatus = { id: bsSnap.id, ...(bsSnap.data() as Omit<BackupOperationalStatus, 'id'>) };
-      }
-    } catch {
-      backupStatus = null;
-    }
-  }
-
-  const usersPromise = isOfficeWideLegal
-    ? fetchCollection<UserProfile>('users', [])
-    : Promise.resolve([user]);
-
-  const invitesPromise =
-    role === 'owner'
-      ? fetchCollection<UserInvite>('user_invites', [])
-      : Promise.resolve([]);
-
-  // SEC-02: Enforce role + scope client access matching firestore.rules
   const canReadAllClients =
     role === 'owner' || isOfficeWideLegal || isOfficeWideSecretary || isOfficeWideAccountant;
-  const clientsPromise = canReadAllClients
-    ? fetchCollection<Client>('clients', [])
-    : fetchCollection<Client>('clients', [where('assignedLawyerIds', 'array-contains', uid)]);
-
   const canReadAllOpponentsOrPoas = role === 'owner' || isOfficeWideLegal || isOfficeWideSecretary;
-  const opponentsPromise =
-    role === 'accountant'
-      ? Promise.resolve([])
-      : canReadAllOpponentsOrPoas
-        ? fetchCollection<Opponent>('opponents', [])
-        : fetchCollection<Opponent>('opponents', [where('assignedLawyerIds', 'array-contains', uid)]);
 
-  const casesConstraints: QueryConstraint[] =
-    role === 'owner'
-      ? []
-      : isScopedToAssigned
-        ? [where('confidentialityLevel', 'in', ['normal', 'restricted']), where('assignedLawyerId', '==', uid)]
-        : [where('confidentialityLevel', 'in', ['normal', 'restricted'])];
-  const casesPromise = fetchCollection<LegalCase>('cases', casesConstraints);
+  const auditLogsLimit = Math.max(1, options?.auditLogsLimit ?? DEFAULT_AUDIT_LOGS_LIMIT);
+  const aiInteractionsLimit = Math.max(1, options?.aiInteractionsLimit ?? DEFAULT_AI_INTERACTIONS_LIMIT);
+  const timelineLimit = Math.max(1, options?.timelineLimit ?? DEFAULT_TIMELINE_LIMIT);
 
-  const hearingsPromise =
-    role === 'accountant'
-      ? Promise.resolve([])
-      : fetchCollection<Hearing>(
-          'hearings',
-          isScopedToAssigned ? [where('assignedLawyerId', '==', uid)] : []
-        );
+  const partial: Partial<OfficeDataBundle> = {};
+  const tasks: Array<Promise<void>> = [];
 
-  const proceduresPromise =
-    role === 'accountant'
-      ? Promise.resolve([])
-      : fetchCollection<LegalProcedure>(
-          'procedures',
-          isScopedToAssigned ? [where('assignedLawyerId', '==', uid)] : []
-        );
+  if (requested.has('settings')) {
+    tasks.push(
+      (async () => {
+        let settings: OfficeSettings | null = null;
+        try {
+          const sSnap = await getDoc(doc(firestoreInstance, 'office_settings', 'primary'));
+          if (sSnap.exists()) {
+            settings = { id: sSnap.id, ...(sSnap.data() as Omit<OfficeSettings, 'id'>) };
+          }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.GET, 'office_settings/primary');
+        }
+        partial.settings = settings;
+      })()
+    );
+  }
 
-  const documentsConstraints: QueryConstraint[] =
-    role === 'owner'
-      ? []
-      : isOfficeWideLegal
-        ? [where('confidentialityLevel', 'in', ['normal', 'restricted'])]
-        : isOfficeWideSecretary
-          ? [where('confidentialityLevel', '==', 'normal')]
-          : isOfficeWideAccountant
-            ? [where('category', '==', 'receipt'), where('confidentialityLevel', '==', 'normal')]
-            : [where('confidentialityLevel', '==', 'normal'), where('assignedLawyerId', '==', uid)];
-  const documentsPromise =
-    role === 'accountant' && !isOfficeWideAccountant
-      ? Promise.resolve([])
-      : fetchCollection<LegalDocument>('documents', documentsConstraints);
+  if (requested.has('backupStatus')) {
+    tasks.push(
+      (async () => {
+        let backupStatus: BackupOperationalStatus | null = null;
+        if (role === 'owner' && user.isActive) {
+          try {
+            const bsSnap = await getDoc(doc(firestoreInstance, 'office_backup_status', 'primary'));
+            if (bsSnap.exists()) {
+              backupStatus = {
+                id: bsSnap.id,
+                ...(bsSnap.data() as Omit<BackupOperationalStatus, 'id'>),
+              };
+            }
+          } catch {
+            backupStatus = null;
+          }
+        }
+        partial.backupStatus = backupStatus;
+      })()
+    );
+  }
 
-  const judgmentsPromise =
-    role === 'accountant'
-      ? Promise.resolve([])
-      : fetchCollection<Judgment>(
-          'judgments',
-          isScopedToAssigned ? [where('assignedLawyerId', '==', uid)] : []
-        );
+  if (requested.has('users')) {
+    tasks.push(
+      (async () => {
+        partial.users = isOfficeWideLegal
+          ? await fetchCollectionFromDb<UserProfile>(firestoreInstance, 'users', [])
+          : [user];
+      })()
+    );
+  }
 
-  const notesConstraints: QueryConstraint[] =
-    role === 'owner'
-      ? []
-      : isOfficeWideLegal
-        ? [where('visibility', 'in', ['case_team', 'lawyers_only'])]
-        : isOfficeWideSecretary
-          ? [where('visibility', '==', 'case_team')]
-          : role === 'secretary'
-            ? [where('visibility', '==', 'case_team'), where('assignedLawyerId', '==', uid)]
-            : [where('visibility', 'in', ['case_team', 'lawyers_only']), where('assignedLawyerId', '==', uid)];
-  const caseNotesPromise =
-    role === 'accountant' ? Promise.resolve([]) : fetchCollection<CaseNote>('case_notes', notesConstraints);
+  if (requested.has('invites')) {
+    tasks.push(
+      (async () => {
+        partial.invites =
+          role === 'owner'
+            ? await fetchCollectionFromDb<UserInvite>(firestoreInstance, 'user_invites', [])
+            : [];
+      })()
+    );
+  }
 
-  const timelinePromise =
-    role === 'accountant'
-      ? Promise.resolve([])
-      : fetchCollection<CaseTimelineEvent>(
+  if (requested.has('clients')) {
+    tasks.push(
+      (async () => {
+        partial.clients = canReadAllClients
+          ? await fetchCollectionFromDb<Client>(firestoreInstance, 'clients', [])
+          : await fetchCollectionFromDb<Client>(firestoreInstance, 'clients', [
+              where('assignedLawyerIds', 'array-contains', uid),
+            ]);
+      })()
+    );
+  }
+
+  if (requested.has('opponents')) {
+    tasks.push(
+      (async () => {
+        partial.opponents =
+          role === 'accountant'
+            ? []
+            : canReadAllOpponentsOrPoas
+              ? await fetchCollectionFromDb<Opponent>(firestoreInstance, 'opponents', [])
+              : await fetchCollectionFromDb<Opponent>(firestoreInstance, 'opponents', [
+                  where('assignedLawyerIds', 'array-contains', uid),
+                ]);
+      })()
+    );
+  }
+
+  if (requested.has('cases')) {
+    tasks.push(
+      (async () => {
+        const casesConstraints: QueryConstraint[] =
+          role === 'owner'
+            ? []
+            : isScopedToAssigned
+              ? [where('confidentialityLevel', 'in', ['normal', 'restricted']), where('assignedLawyerId', '==', uid)]
+              : [where('confidentialityLevel', 'in', ['normal', 'restricted'])];
+        partial.cases = await fetchCollectionFromDb<LegalCase>(firestoreInstance, 'cases', casesConstraints);
+      })()
+    );
+  }
+
+  if (requested.has('hearings')) {
+    tasks.push(
+      (async () => {
+        partial.hearings =
+          role === 'accountant'
+            ? []
+            : await fetchCollectionFromDb<Hearing>(
+                firestoreInstance,
+                'hearings',
+                isScopedToAssigned ? [where('assignedLawyerId', '==', uid)] : []
+              );
+      })()
+    );
+  }
+
+  if (requested.has('procedures')) {
+    tasks.push(
+      (async () => {
+        partial.procedures =
+          role === 'accountant'
+            ? []
+            : await fetchCollectionFromDb<LegalProcedure>(
+                firestoreInstance,
+                'procedures',
+                isScopedToAssigned ? [where('assignedLawyerId', '==', uid)] : []
+              );
+      })()
+    );
+  }
+
+  if (requested.has('documents')) {
+    tasks.push(
+      (async () => {
+        const documentsConstraints: QueryConstraint[] =
+          role === 'owner'
+            ? []
+            : isOfficeWideLegal
+              ? [where('confidentialityLevel', 'in', ['normal', 'restricted'])]
+              : isOfficeWideSecretary
+                ? [where('confidentialityLevel', '==', 'normal')]
+                : isOfficeWideAccountant
+                  ? [where('category', '==', 'receipt'), where('confidentialityLevel', '==', 'normal')]
+                  : [where('confidentialityLevel', '==', 'normal'), where('assignedLawyerId', '==', uid)];
+        partial.documents =
+          role === 'accountant' && !isOfficeWideAccountant
+            ? []
+            : await fetchCollectionFromDb<LegalDocument>(firestoreInstance, 'documents', documentsConstraints);
+      })()
+    );
+  }
+
+  if (requested.has('judgments')) {
+    tasks.push(
+      (async () => {
+        partial.judgments =
+          role === 'accountant'
+            ? []
+            : await fetchCollectionFromDb<Judgment>(
+                firestoreInstance,
+                'judgments',
+                isScopedToAssigned ? [where('assignedLawyerId', '==', uid)] : []
+              );
+      })()
+    );
+  }
+
+  if (requested.has('caseNotes')) {
+    tasks.push(
+      (async () => {
+        const notesConstraints: QueryConstraint[] =
+          role === 'owner'
+            ? []
+            : isOfficeWideLegal
+              ? [where('visibility', 'in', ['case_team', 'lawyers_only'])]
+              : isOfficeWideSecretary
+                ? [where('visibility', '==', 'case_team')]
+                : role === 'secretary'
+                  ? [where('visibility', '==', 'case_team'), where('assignedLawyerId', '==', uid)]
+                  : [where('visibility', 'in', ['case_team', 'lawyers_only']), where('assignedLawyerId', '==', uid)];
+        partial.caseNotes =
+          role === 'accountant'
+            ? []
+            : await fetchCollectionFromDb<CaseNote>(firestoreInstance, 'case_notes', notesConstraints);
+      })()
+    );
+  }
+
+  if (requested.has('timeline')) {
+    tasks.push(
+      (async () => {
+        if (role === 'accountant') {
+          partial.timeline = [];
+          return;
+        }
+        // Single-field orderBy when unscoped (no composite index required); bounded limit when scoped
+        const timelineConstraints: QueryConstraint[] = isScopedToAssigned
+          ? [where('assignedLawyerId', '==', uid), limit(timelineLimit)]
+          : [orderBy('occurredAt', 'desc'), limit(timelineLimit)];
+        const timeline = await fetchCollectionFromDb<CaseTimelineEvent>(
+          firestoreInstance,
           'case_timeline',
-          isScopedToAssigned ? [where('assignedLawyerId', '==', uid)] : []
+          timelineConstraints
         );
-
-  const poasPromise =
-    role === 'accountant'
-      ? Promise.resolve([])
-      : canReadAllOpponentsOrPoas
-        ? fetchCollection<PowerOfAttorney>('power_of_attorneys', [])
-        : fetchCollection<PowerOfAttorney>('power_of_attorneys', [where('assignedLawyerIds', 'array-contains', uid)]);
-
-  const tasksPromise = fetchCollection<OfficeTask>(
-    'tasks',
-    isOfficeWideLegal || isOfficeWideSecretary
-      ? []
-      : [where('assignedToUserId', '==', uid)]
-  );
-
-  const financialEntriesPromise =
-    role === 'associate_lawyer' || !hasOfficeWideScope
-      ? Promise.resolve([])
-      : fetchCollection<FinancialEntry>(
-          'financial_entries',
-          isOfficeWideSecretary ? [where('entryType', '==', 'court_expense')] : []
+        partial.timeline = [...timeline].sort(
+          (a, b) => timestampToMillis(b.occurredAt) - timestampToMillis(a.occurredAt)
         );
+      })()
+    );
+  }
 
-  const aiInteractionsPromise =
-    role === 'accountant'
-      ? Promise.resolve([])
-      : fetchCollection<AiInteraction>(
+  if (requested.has('poas')) {
+    tasks.push(
+      (async () => {
+        partial.poas =
+          role === 'accountant'
+            ? []
+            : canReadAllOpponentsOrPoas
+              ? await fetchCollectionFromDb<PowerOfAttorney>(firestoreInstance, 'power_of_attorneys', [])
+              : await fetchCollectionFromDb<PowerOfAttorney>(firestoreInstance, 'power_of_attorneys', [
+                  where('assignedLawyerIds', 'array-contains', uid),
+                ]);
+      })()
+    );
+  }
+
+  if (requested.has('tasks')) {
+    tasks.push(
+      (async () => {
+        partial.tasks = await fetchCollectionFromDb<OfficeTask>(
+          firestoreInstance,
+          'tasks',
+          isOfficeWideLegal || isOfficeWideSecretary ? [] : [where('assignedToUserId', '==', uid)]
+        );
+      })()
+    );
+  }
+
+  if (requested.has('financialEntries')) {
+    tasks.push(
+      (async () => {
+        partial.financialEntries =
+          role === 'associate_lawyer' || !hasOfficeWideScope
+            ? []
+            : await fetchCollectionFromDb<FinancialEntry>(
+                firestoreInstance,
+                'financial_entries',
+                isOfficeWideSecretary ? [where('entryType', '==', 'court_expense')] : []
+              );
+      })()
+    );
+  }
+
+  if (requested.has('aiInteractions')) {
+    tasks.push(
+      (async () => {
+        if (role === 'accountant') {
+          partial.aiInteractions = [];
+          return;
+        }
+        const aiConstraints: QueryConstraint[] =
+          role === 'owner'
+            ? [orderBy('createdAt', 'desc'), limit(aiInteractionsLimit)]
+            : [where('userId', '==', uid), limit(aiInteractionsLimit)];
+        const aiInteractions = await fetchCollectionFromDb<AiInteraction>(
+          firestoreInstance,
           'ai_interactions',
-          role === 'owner' ? [] : [where('userId', '==', uid)]
+          aiConstraints
         );
+        partial.aiInteractions = [...aiInteractions].sort(
+          (a, b) => timestampToMillis(b.createdAt) - timestampToMillis(a.createdAt)
+        );
+      })()
+    );
+  }
 
-  const auditLogsPromise =
-    role === 'owner' ? fetchCollection<AuditLog>('audit_logs', []) : Promise.resolve([]);
+  if (requested.has('auditLogs')) {
+    tasks.push(
+      (async () => {
+        if (role !== 'owner') {
+          partial.auditLogs = [];
+          return;
+        }
+        const auditLogs = await fetchCollectionFromDb<AuditLog>(firestoreInstance, 'audit_logs', [
+          orderBy('timestamp', 'desc'),
+          limit(auditLogsLimit),
+        ]);
+        partial.auditLogs = [...auditLogs].sort(
+          (a, b) => timestampToMillis(b.timestamp) - timestampToMillis(a.timestamp)
+        );
+      })()
+    );
+  }
 
-  const [
-    users,
-    invites,
-    clients,
-    opponents,
-    cases,
-    hearings,
-    procedures,
-    documents,
-    judgments,
-    caseNotes,
-    timeline,
-    poas,
-    tasks,
-    financialEntries,
-    aiInteractions,
-    auditLogs,
-  ] = await Promise.all([
-    usersPromise,
-    invitesPromise,
-    clientsPromise,
-    opponentsPromise,
-    casesPromise,
-    hearingsPromise,
-    proceduresPromise,
-    documentsPromise,
-    judgmentsPromise,
-    caseNotesPromise,
-    timelinePromise,
-    poasPromise,
-    tasksPromise,
-    financialEntriesPromise,
-    aiInteractionsPromise,
-    auditLogsPromise,
-  ]);
+  await Promise.all(tasks);
+  return partial;
+}
 
-  const sortedTimeline = [...timeline].sort(
-    (a, b) => timestampToMillis(b.occurredAt) - timestampToMillis(a.occurredAt)
-  );
-  const sortedAiInteractions = [...aiInteractions].sort(
-    (a, b) => timestampToMillis(b.createdAt) - timestampToMillis(a.createdAt)
-  );
-  const sortedAuditLogs = [...auditLogs].sort(
-    (a, b) => timestampToMillis(b.timestamp) - timestampToMillis(a.timestamp)
-  );
+export async function loadOfficeData(
+  user: UserProfile,
+  options?: LoadOfficeDataOptions
+): Promise<OfficeDataBundle> {
+  const includeDeferred = options?.includeDeferred ?? true;
+  const slices = includeDeferred ? ALL_OFFICE_DATA_SLICES : CORE_OFFICE_DATA_SLICES;
+  const loaded = await loadOfficeDataSlices(user, slices, options);
 
   return {
-    settings,
-    backupStatus,
-    users,
-    invites,
-    clients,
-    opponents,
-    cases,
-    hearings,
-    procedures,
-    documents,
-    judgments,
-    caseNotes,
-    timeline: sortedTimeline,
-    poas,
-    tasks,
-    financialEntries,
-    aiInteractions: sortedAiInteractions,
-    auditLogs: sortedAuditLogs,
+    settings: loaded.settings ?? null,
+    backupStatus: loaded.backupStatus ?? null,
+    users: loaded.users ?? [],
+    invites: loaded.invites ?? [],
+    clients: loaded.clients ?? [],
+    opponents: loaded.opponents ?? [],
+    cases: loaded.cases ?? [],
+    hearings: loaded.hearings ?? [],
+    procedures: loaded.procedures ?? [],
+    documents: loaded.documents ?? [],
+    judgments: loaded.judgments ?? [],
+    caseNotes: loaded.caseNotes ?? [],
+    timeline: loaded.timeline ?? [],
+    poas: loaded.poas ?? [],
+    tasks: loaded.tasks ?? [],
+    financialEntries: loaded.financialEntries ?? [],
+    aiInteractions: loaded.aiInteractions ?? [],
+    auditLogs: loaded.auditLogs ?? [],
   };
 }
 
@@ -2629,10 +2873,12 @@ export async function loadRecentBackupRuns(
   if (actor.role !== 'owner' || actor.isActive !== true) {
     return [];
   }
-  const rows = await fetchCollectionFromDb<BackupRunRecord>(firestoreInstance, 'backup_runs', []);
-  return rows
-    .sort((a, b) => (b.startedAtMs ?? 0) - (a.startedAtMs ?? 0))
-    .slice(0, Math.max(1, maxCount));
+  const safeLimit = Math.max(1, maxCount);
+  const rows = await fetchCollectionFromDb<BackupRunRecord>(firestoreInstance, 'backup_runs', [
+    orderBy('startedAtMs', 'desc'),
+    limit(safeLimit),
+  ]);
+  return rows.sort((a, b) => (b.startedAtMs ?? 0) - (a.startedAtMs ?? 0)).slice(0, safeLimit);
 }
 
 /**

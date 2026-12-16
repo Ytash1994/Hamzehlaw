@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { auth } from '../lib/firebase';
-import { bootstrapOrLoadUserProfile, loadOfficeData } from '../lib/firestoreService';
+import { bootstrapOrLoadUserProfile, loadOfficeDataSlices } from '../lib/firestoreService';
 import type { OfficeDataBundle, UserProfile } from '../types/legal';
 import type { Law2DraftInput } from './docGenerator';
 import type { MojServiceTrack } from './types';
@@ -66,8 +66,34 @@ export function Law2App() {
 
   const refreshOfficeConnection = useCallback(async (profile: UserProfile) => {
     try {
-      const bundle = await loadOfficeData(profile);
-      setOfficeData(bundle);
+      const partial = await loadOfficeDataSlices(profile, [
+        'settings',
+        'cases',
+        'clients',
+        'opponents',
+        'poas',
+        'judgments',
+      ]);
+      setOfficeData({
+        settings: partial.settings ?? null,
+        backupStatus: null,
+        users: [],
+        invites: [],
+        clients: partial.clients ?? [],
+        opponents: partial.opponents ?? [],
+        cases: partial.cases ?? [],
+        hearings: [],
+        procedures: [],
+        documents: [],
+        judgments: partial.judgments ?? [],
+        caseNotes: [],
+        timeline: [],
+        poas: partial.poas ?? [],
+        tasks: [],
+        financialEntries: [],
+        aiInteractions: [],
+        auditLogs: [],
+      });
     } catch {
       // Standalone mode still works cleanly if Firestore read fails
     }

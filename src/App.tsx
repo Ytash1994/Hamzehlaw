@@ -9,14 +9,22 @@ import {
 } from 'firebase/auth';
 import { AlertTriangle, CheckCircle2, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { auth, googleProvider, verifyFirestoreConnection } from './lib/firebase';
-import { bootstrapOrLoadUserProfile, loadOfficeData } from './lib/firestoreService';
+import {
+  bootstrapOrLoadUserProfile,
+  CORE_OFFICE_DATA_SLICES,
+  DEFAULT_AUDIT_LOGS_LIMIT,
+  loadOfficeData,
+  loadOfficeDataSlices,
+  MODULE_REFRESH_SLICES,
+  type OfficeDataSlice,
+} from './lib/firestoreService';
 import { canAccessModule } from './lib/permissions';
 import {
   runActivityTriggeredDailyBackup,
   shouldTriggerAutoDailyBackupForToday,
 } from './lib/autoDailyBackupManager';
 import { loadAutoBackupDevicePassphrase } from './lib/localBackupArchiveDb';
-import { sanitizeBackupErrorMessage } from './lib/backupEngine';
+import { formatAmmanDateKey, sanitizeBackupErrorMessage } from './lib/backupEngine';
 import type { LegalDocument, ModuleId, OfficeDataBundle, UserProfile } from './types/legal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppShell } from './components/AppShell';
@@ -86,6 +94,13 @@ function AppContent() {
   const autoBackupCheckedUidRef = useRef<string | null>(null);
   const autoBackupInFlightRef = useRef(false);
   const autoBackupLastCheckMsRef = useRef(0);
+  const approvedAmmanDateRef = useRef<string | null>(null);
+  const scheduledBackupTimerRef = useRef<number | null>(null);
+
+  // Track which deferred heavy slices (auditLogs, aiInteractions, invites, backupStatus) have been loaded
+  const loadedDeferredRef = useRef<Set<OfficeDataSlice>>(new Set());
+  const [auditLogsLimit, setAuditLogsLimit] = useState(DEFAULT_AUDIT_LOGS_LIMIT);
+  const [loadingDeferred, setLoadingDeferred] = useState(false);
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
@@ -113,12 +128,95 @@ function AppContent() {
   const refreshOfficeData = useCallback(async (profile: UserProfile) => {
     setLoadingData(true);
     try {
-      const bundle = await loadOfficeData(profile);
+      // Load core operational collections immediately; defer heavy audit/AI/invites/backupStatus until opened
+      const bundle = await loadOfficeData(profile, { includeDeferred: false });
+      loadedDeferredRef.current.clear();
+      setAuditLogsLimit(DEFAULT_AUDIT_LOGS_LIMIT);
       setData(bundle);
     } finally {
       setLoadingData(false);
     }
   }, []);
+
+  const refreshOfficeSlices = useCallback(
+    async (
+      profile: UserProfile,
+      slices: readonly OfficeDataSlice[],
+      options?: { auditLogsLimit?: number; silent?: boolean }
+    ) => {
+      if (!options?.silent) setLoadingData(true);
+      try {
+        const partial = await loadOfficeDataSlices(profile, slices, {
+          auditLogsLimit: options?.auditLogsLimit ?? auditLogsLimit,
+        });
+        setData((prev) => ({ ...prev, ...partial }));
+        for (const s of slices) {
+          if (s === 'auditLogs' || s === 'aiInteractions' || s === 'invites' || s === 'backupStatus') {
+            loadedDeferredRef.current.add(s);
+          }
+        }
+        // Any non-audit mutation writes a new audit entry, so mark auditLogs stale until Owner opens that tab
+        if (!slices.includes('auditLogs')) {
+          loadedDeferredRef.current.delete('auditLogs');
+        }
+      } finally {
+        if (!options?.silent) setLoadingData(false);
+      }
+    },
+    [auditLogsLimit]
+  );
+
+  // Lazily fetch heavy deferred collections ONLY when the user navigates to their screen
+  useEffect(() => {
+    if (!userProfile) return;
+    const needed: OfficeDataSlice[] = [];
+    if (
+      activeModule === 'audit_logs' &&
+      userProfile.role === 'owner' &&
+      !loadedDeferredRef.current.has('auditLogs')
+    ) {
+      needed.push('auditLogs');
+    }
+    if (
+      activeModule === 'ai_assistant' &&
+      userProfile.role !== 'accountant' &&
+      !loadedDeferredRef.current.has('aiInteractions')
+    ) {
+      needed.push('aiInteractions');
+    }
+    if (
+      activeModule === 'users' &&
+      userProfile.role === 'owner' &&
+      !loadedDeferredRef.current.has('invites')
+    ) {
+      needed.push('invites');
+    }
+    if (
+      activeModule === 'settings' &&
+      userProfile.role === 'owner' &&
+      !loadedDeferredRef.current.has('backupStatus')
+    ) {
+      needed.push('backupStatus');
+    }
+    if (needed.length === 0) return;
+
+    let cancelled = false;
+    setLoadingDeferred(true);
+    void loadOfficeDataSlices(userProfile, needed, { auditLogsLimit })
+      .then((partial) => {
+        if (cancelled) return;
+        for (const s of needed) loadedDeferredRef.current.add(s);
+        setData((prev) => ({ ...prev, ...partial }));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingDeferred(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userProfile, activeModule, auditLogsLimit]);
 
   const executeBackgroundDailyBackup = useCallback(
     async (profile: UserProfile, forceRetry = false) => {
@@ -129,6 +227,23 @@ function AppContent() {
       try {
         const check = await shouldTriggerAutoDailyBackupForToday({ actor: profile });
         if (!check.needed && !forceRetry) {
+          if (check.reason === 'ALREADY_BACKED_UP_TODAY' && check.ammanDate) {
+            approvedAmmanDateRef.current = check.ammanDate;
+          } else if (
+            check.reason === 'BEFORE_SCHEDULED_TIME' &&
+            typeof check.msUntilScheduledTime === 'number' &&
+            check.msUntilScheduledTime > 0
+          ) {
+            // Arm ONE exact client timer for 3:00 PM Asia/Amman (zero polling, zero extra Firestore reads)
+            if (scheduledBackupTimerRef.current !== null) {
+              window.clearTimeout(scheduledBackupTimerRef.current);
+            }
+            const waitMs = Math.min(check.msUntilScheduledTime + 1500, 24 * 60 * 60 * 1000);
+            scheduledBackupTimerRef.current = window.setTimeout(() => {
+              scheduledBackupTimerRef.current = null;
+              void executeBackgroundDailyBackup(profile, false);
+            }, waitMs);
+          }
           return;
         }
         const ammanDate = check.ammanDate || '';
@@ -138,7 +253,7 @@ function AppContent() {
           setAutoBackupBanner({
             kind: 'needs_unlock',
             ammanDate,
-            messageAr: `لم تُنشأ نسخة احتياطية كاملة ليوم ${ammanDate} (توقيت الأردن) بعد. فعّل النسخ التلقائي على هذا الجهاز أو أنشئ نسخة كاملة من إعدادات النسخ الاحتياطي — لن يتأثر عملك اليومي.`,
+            messageAr: `حان موعد النسخة الاحتياطية اليومية (الساعة 3:00 عصراً بتوقيت الأردن — ${ammanDate}). فعّل النسخ التلقائي على هذا الجهاز أو أنشئ نسخة كاملة من إعدادات النسخ الاحتياطي — لن يتأثر عملك اليومي.`,
           });
           return;
         }
@@ -157,18 +272,21 @@ function AppContent() {
         });
 
         if (result.status === 'verified_approved') {
+          approvedAmmanDateRef.current = result.ammanDate;
           setAutoBackupBanner({
             kind: 'success',
             ammanDate: result.ammanDate,
             backupId: result.backupId,
             messageAr: `تم إنشاء واعتماد النسخة الاحتياطية اليومية الكاملة ليوم ${result.ammanDate} بنجاح (${result.artifact?.totalAllFirestoreDocs ?? 0} سجل Firestore + ${result.artifact?.attachmentsCount ?? 0} مرفق ثنائي).`,
           });
-          // Silently update data bundle in background without blocking interaction
-          void loadOfficeData(profile)
-            .then((bundle) => setData(bundle))
-            .catch(() => {});
+          // Targeted 2-doc refresh instead of re-reading all 16 collections
+          void refreshOfficeSlices(profile, ['settings', 'backupStatus'], { silent: true }).catch(
+            () => {}
+          );
         } else {
-          // Already backed up today, superseded by newer valid backup, or another device holds lock
+          if (result.status === 'skipped_already_done' && result.ammanDate) {
+            approvedAmmanDateRef.current = result.ammanDate;
+          }
           setAutoBackupBanner(null);
         }
       } catch (err) {
@@ -186,7 +304,7 @@ function AppContent() {
         autoBackupInFlightRef.current = false;
       }
     },
-    []
+    [refreshOfficeSlices]
   );
 
   // Trigger non-blocking automatic daily backup check on Admin's first activity of a new Jordan day
@@ -195,6 +313,11 @@ function AppContent() {
     if (!userProfile || userProfile.role !== 'owner' || !userProfile.isActive) {
       autoBackupCheckedUidRef.current = null;
       autoBackupInFlightRef.current = false;
+      approvedAmmanDateRef.current = null;
+      if (scheduledBackupTimerRef.current !== null) {
+        window.clearTimeout(scheduledBackupTimerRef.current);
+        scheduledBackupTimerRef.current = null;
+      }
       setAutoBackupBanner(null);
       return;
     }
@@ -211,12 +334,24 @@ function AppContent() {
       if (document.visibilityState !== 'visible') return;
       const elapsedMs = Date.now() - autoBackupLastCheckMsRef.current;
       if (elapsedMs < 10 * 60 * 1000) return;
+      // Zero Firestore reads on visibilitychange if today's Jordan day is already confirmed backed up
+      try {
+        if (approvedAmmanDateRef.current && approvedAmmanDateRef.current === formatAmmanDateKey(Date.now())) {
+          return;
+        }
+      } catch {
+        // Fallback to server check if Date formatting fails
+      }
       void executeBackgroundDailyBackup(userProfile, false);
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       if (timer !== undefined) window.clearTimeout(timer);
+      if (scheduledBackupTimerRef.current !== null) {
+        window.clearTimeout(scheduledBackupTimerRef.current);
+        scheduledBackupTimerRef.current = null;
+      }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [userProfile, executeBackgroundDailyBackup]);
@@ -228,6 +363,8 @@ function AppContent() {
         setData(EMPTY_BUNDLE);
         setAutoBackupBanner(null);
         autoBackupCheckedUidRef.current = null;
+        approvedAmmanDateRef.current = null;
+        loadedDeferredRef.current.clear();
         setAuthReady(true);
         return;
       }
@@ -399,8 +536,21 @@ function AppContent() {
   const activeCase = selectedCaseId ? data.cases.find((c) => c.id === selectedCaseId) : undefined;
   const officeName = data.settings?.officeName || 'مكتب المحامي حمزه الشرعة';
 
-  const handleRefresh = async () => {
-    await refreshOfficeData(userProfile);
+  const handleModuleRefresh = async (moduleId: ModuleId) => {
+    const slices = MODULE_REFRESH_SLICES[moduleId] ?? CORE_OFFICE_DATA_SLICES;
+    await refreshOfficeSlices(userProfile, slices);
+  };
+
+  const handleTopBarRefresh = async () => {
+    // Refresh active module's minimal slices (or core operational slices on dashboard/reports)
+    const activeSlices = MODULE_REFRESH_SLICES[effectiveModule] ?? CORE_OFFICE_DATA_SLICES;
+    await refreshOfficeSlices(userProfile, activeSlices);
+  };
+
+  const handleLoadMoreAuditLogs = async () => {
+    const nextLimit = auditLogsLimit + DEFAULT_AUDIT_LOGS_LIMIT;
+    setAuditLogsLimit(nextLimit);
+    await refreshOfficeSlices(userProfile, ['auditLogs'], { auditLogsLimit: nextLimit });
   };
 
   return (
@@ -414,8 +564,8 @@ function AppContent() {
       officeName={officeName}
       darkMode={darkMode}
       onToggleDark={() => setDarkMode((d) => !d)}
-      onRefresh={() => void handleRefresh()}
-      refreshing={loadingData}
+      onRefresh={() => void handleTopBarRefresh()}
+      refreshing={loadingData || loadingDeferred}
       onLogout={() => void handleLogout()}
     >
       {userProfile.role === 'owner' && autoBackupBanner && !autoBackupDismissed && (
@@ -489,7 +639,7 @@ function AppContent() {
         <ClientsView
           user={userProfile}
           data={data}
-          onRefresh={handleRefresh}
+          onRefresh={() => handleModuleRefresh('clients')}
           onOpenCase={handleOpenCase}
         />
       )}
@@ -499,7 +649,7 @@ function AppContent() {
           data={data}
           selectedCaseId={selectedCaseId}
           onSelectCase={setSelectedCaseId}
-          onRefresh={handleRefresh}
+          onRefresh={() => handleModuleRefresh('cases')}
           onOpenAiForCase={handleOpenAiForCase}
         />
       )}
@@ -507,7 +657,7 @@ function AppContent() {
         <HearingsView
           user={userProfile}
           data={data}
-          onRefresh={handleRefresh}
+          onRefresh={() => handleModuleRefresh('hearings')}
           onOpenCase={handleOpenCase}
         />
       )}
@@ -515,7 +665,7 @@ function AppContent() {
         <ProceduresView
           user={userProfile}
           data={data}
-          onRefresh={handleRefresh}
+          onRefresh={() => handleModuleRefresh('procedures')}
           onOpenCase={handleOpenCase}
         />
       )}
@@ -523,22 +673,22 @@ function AppContent() {
         <DocumentsView
           user={userProfile}
           data={data}
-          onRefresh={handleRefresh}
+          onRefresh={() => handleModuleRefresh('documents')}
           onOpenCase={handleOpenCase}
           onSendDocumentToAi={handleSendDocumentToAi}
         />
       )}
       {effectiveModule === 'poa' && (
-        <PoaView user={userProfile} data={data} onRefresh={handleRefresh} />
+        <PoaView user={userProfile} data={data} onRefresh={() => handleModuleRefresh('poa')} />
       )}
       {effectiveModule === 'tasks' && (
-        <TasksView user={userProfile} data={data} onRefresh={handleRefresh} />
+        <TasksView user={userProfile} data={data} onRefresh={() => handleModuleRefresh('tasks')} />
       )}
       {effectiveModule === 'finances' && (
         <FinancesView
           user={userProfile}
           data={data}
-          onRefresh={handleRefresh}
+          onRefresh={() => handleModuleRefresh('finances')}
           onOpenCase={handleOpenCase}
         />
       )}
@@ -546,7 +696,7 @@ function AppContent() {
         <ReportsView user={userProfile} data={data} />
       )}
       {effectiveModule === 'users' && (
-        <UsersView user={userProfile} data={data} onRefresh={handleRefresh} />
+        <UsersView user={userProfile} data={data} onRefresh={() => handleModuleRefresh('users')} />
       )}
       {effectiveModule === 'ai_assistant' && (
         <AiAssistantView
@@ -558,15 +708,22 @@ function AppContent() {
             setAiPreloadCaseId(null);
             setAiPreloadDoc(null);
           }}
-          onRefresh={handleRefresh}
+          onRefresh={() => handleModuleRefresh('ai_assistant')}
         />
       )}
-      {effectiveModule === 'audit_logs' && <AuditLogsView data={data} />}
+      {effectiveModule === 'audit_logs' && (
+        <AuditLogsView
+          data={data}
+          loading={loadingDeferred || loadingData}
+          currentLimit={auditLogsLimit}
+          onLoadMore={() => void handleLoadMoreAuditLogs()}
+        />
+      )}
       {effectiveModule === 'settings' && (
         <SettingsView
           user={userProfile}
           data={data}
-          onRefresh={handleRefresh}
+          onRefresh={() => handleModuleRefresh('settings')}
           initialTab={settingsInitialTab}
         />
       )}

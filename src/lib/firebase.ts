@@ -1,11 +1,39 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const firebaseApp = initializeApp(firebaseConfig);
 
-export const db = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+function createOptimizedFirestore(): Firestore {
+  if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined') {
+    try {
+      return initializeFirestore(
+        firebaseApp,
+        {
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager(),
+          }),
+        },
+        firebaseConfig.firestoreDatabaseId
+      );
+    } catch {
+      // Fallback if Firestore was already initialized (e.g., hot reload) or IndexedDB unavailable
+      return getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+    }
+  }
+  return getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+}
+
+export const db = createOptimizedFirestore();
 export const auth = getAuth(firebaseApp);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
