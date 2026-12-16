@@ -53,6 +53,7 @@
         "canExport": { "type": "boolean" },
         "canUseAi": { "type": "boolean" },
         "canViewFinancials": { "type": "boolean" },
+        "canManageBackups": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -69,6 +70,7 @@
         "professionalRank": { "type": "string", "enum": ["senior_trainee", "second_lawyer", "associate_trainee"] },
         "scope": { "type": "string", "enum": ["all_office", "assigned_only"] },
         "isActive": { "type": "boolean" },
+        "canManageBackups": { "type": "boolean" },
         "invitedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" }
       },

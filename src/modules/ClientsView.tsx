@@ -83,6 +83,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
   const [conflictQueryName, setConflictQueryName] = useState('');
   const [conflictQueryId, setConflictQueryId] = useState('');
   const [conflictResults, setConflictResults] = useState<ConflictMatch[] | null>(null);
+  const [conflictError, setConflictError] = useState<string | null>(null);
 
   const activeClients = useMemo(
     () =>
@@ -165,7 +166,10 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
 
   const handleSaveClient = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim() || !phone.trim()) return;
+    if (!fullName.trim() || !phone.trim()) {
+      setClientFormError('يُرجى إدخال الاسم الكامل ورقم الهاتف الأساسي للموكل.');
+      return;
+    }
     setSaving(true);
     setClientFormError(null);
     try {
@@ -237,7 +241,10 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
 
   const handleSaveOpponent = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!oppName.trim()) return;
+    if (!oppName.trim()) {
+      setOppFormError('يُرجى إدخال اسم الخصم أو الجهة المقابلة.');
+      return;
+    }
     setSaving(true);
     setOppFormError(null);
     try {
@@ -291,6 +298,14 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
 
   const handleRunConflictCheck = async (e: React.FormEvent) => {
     e.preventDefault();
+    const normName = normalizeArabic(conflictQueryName);
+    const normId = conflictQueryId.trim();
+    if (normName.length < 3 && normId.length < 4) {
+      setConflictError('يُرجى إدخال اسم لا يقل عن 3 أحرف أو رقم وطني/تجاري لا يقل عن 4 خانات لإجراء الفحص.');
+      setConflictResults(null);
+      return;
+    }
+    setConflictError(null);
     const matches = checkConflictOfInterest(conflictQueryName, conflictQueryId, data.clients, data.opponents);
     setConflictResults(matches);
     try {
@@ -606,6 +621,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
               <input
                 type="text"
                 required
+                maxLength={160}
                 value={conflictQueryName}
                 onChange={(e) => setConflictQueryName(e.target.value)}
                 placeholder="مثال: شركة الأفق للتجارة"
@@ -616,12 +632,18 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
               <label className={labelClass}>الرقم الوطني أو الرقم التجاري (اختياري)</label>
               <input
                 type="text"
+                maxLength={60}
                 value={conflictQueryId}
                 onChange={(e) => setConflictQueryId(e.target.value)}
                 placeholder="10 خانات أو رقم المنشأة"
                 className={`${inputClass} font-mono`}
               />
             </div>
+            {conflictError && (
+              <div className="sm:col-span-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">
+                {conflictError}
+              </div>
+            )}
             <div className="sm:col-span-2">
               <button
                 type="submit"
@@ -940,6 +962,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
                   {clientDetailsStats.cases.map((c) => (
                     <button
                       key={c.id}
+                      type="button"
                       onClick={() => {
                         setSelectedClient(null);
                         onOpenCase(c.id);

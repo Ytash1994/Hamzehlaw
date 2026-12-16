@@ -250,7 +250,7 @@ export async function auditLocalAttachmentsCoverage(
  * a full round-trip decryption + per-file SHA-256 verification before returning.
  */
 export async function exportEncryptedAttachmentsVault(params: {
-  actor: Pick<UserProfile, 'uid' | 'email' | 'role' | 'isActive'>;
+  actor: Pick<UserProfile, 'uid' | 'email' | 'role' | 'isActive' | 'scope' | 'canManageBackups'>;
   passphrase: string;
   store?: LocalAttachmentVaultStore;
   exportedAt?: string;
@@ -580,7 +580,7 @@ export async function verifyAndDecryptAttachmentsVault(
  *   is 100% safe with zero duplicates.
  */
 export async function importEncryptedAttachmentsVault(params: {
-  actor: Pick<UserProfile, 'uid' | 'email' | 'role' | 'isActive'>;
+  actor: Pick<UserProfile, 'uid' | 'email' | 'role' | 'isActive' | 'scope' | 'canManageBackups'>;
   rawVaultText: string;
   passphrase: string;
   store?: LocalAttachmentVaultStore;

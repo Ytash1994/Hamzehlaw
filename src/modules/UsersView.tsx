@@ -41,15 +41,15 @@ const ROLE_MATRIX: Array<{
     documents: 'كامل المستندات والسرية',
     finances: 'كامل الأتعاب والمصاريف',
     ai: 'جميع المهام الثماني',
-    admin: 'إدارة الفريق، التدقيق، الإعدادات، الحذف النهائي',
+    admin: 'مدير الصيانة والنظام (Admin): إدارة الفريق، التدقيق، الإعدادات، الحذف النهائي، النسخ الاحتياطي',
   },
   {
     role: 'senior_lawyer',
-    cases: 'قضايا المكتب (عدا السرية للمالك)',
+    cases: 'قضايا المكتب (عدا السرية للـ Admin)',
     documents: 'عادي ومقيّد',
     finances: 'اطلاع على الملخصات',
     ai: 'جميع المهام الثماني',
-    admin: 'حذف ناعم فقط',
+    admin: 'حذف ناعم فقط (+ صلاحية النسخ الاحتياطي اختيارياً لمالك المكتب)',
   },
   {
     role: 'associate_lawyer',
@@ -86,14 +86,17 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
   const [invRole, setInvRole] = useState<UserRole>('associate_lawyer');
   const [invRank, setInvRank] = useState<ProfessionalRank | ''>('');
   const [invScope, setInvScope] = useState<AccessScope>('assigned_only');
+  const [invCanManageBackups, setInvCanManageBackups] = useState(false);
 
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
+  const [editFullName, setEditFullName] = useState('');
   const [editRole, setEditRole] = useState<UserRole>('associate_lawyer');
   const [editRank, setEditRank] = useState<ProfessionalRank | ''>('');
   const [editScope, setEditScope] = useState<AccessScope>('assigned_only');
   const [editActive, setEditActive] = useState(true);
   const [editCanExport, setEditCanExport] = useState(false);
   const [editCanUseAi, setEditCanUseAi] = useState(true);
+  const [editCanManageBackups, setEditCanManageBackups] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -126,6 +129,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
     try {
       const scope: AccessScope =
         invRole === 'associate_lawyer' ? 'assigned_only' : invScope;
+      const allowBackup = invRole === 'senior_lawyer' && scope === 'all_office' && invCanManageBackups;
       await setDoc(doc(db, 'user_invites', normalizedEmail), {
         email: cleanText(normalizedEmail, 160),
         fullName: cleanText(invName, 120),
@@ -133,21 +137,24 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
         ...(invRank ? { professionalRank: invRank } : {}),
         scope,
         isActive: true,
+        ...(allowBackup ? { canManageBackups: true } : {}),
         invitedBy: user.uid,
         createdAt: serverTimestamp(),
       });
       const rankNote = invRank ? ` — الرتبة المهنية: ${PROFESSIONAL_RANK_LABELS[invRank]}` : '';
+      const backupNote = allowBackup ? ' — مع صلاحية النسخ الاحتياطي' : '';
       await logAudit(
         user,
         'permission_change',
         'user_invites',
         normalizedEmail,
-        `دعوة عضو جديد (${invName}) بدور ${USER_ROLE_LABELS[invRole]}${rankNote}`
+        `دعوة عضو جديد (${invName}) بدور ${USER_ROLE_LABELS[invRole]}${rankNote}${backupNote}`
       );
       setInviteOpen(false);
       setInvEmail('');
       setInvName('');
       setInvRank('');
+      setInvCanManageBackups(false);
       await onRefresh();
     } catch (err) {
       setErrorMsg(formatUserFriendlyError(err, 'تعذّر حفظ الدعوة. يُرجى المحاولة مجدداً.'));
@@ -173,12 +180,14 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
   const openEditUser = (u: UserProfile) => {
     setEditError(null);
     setEditingUser(u);
+    setEditFullName(u.fullName);
     setEditRole(u.role);
     setEditRank(u.professionalRank ?? '');
     setEditScope(u.scope);
     setEditActive(u.isActive);
     setEditCanExport(Boolean(u.canExport));
     setEditCanUseAi(u.canUseAi !== false);
+    setEditCanManageBackups(u.role === 'owner' ? true : Boolean(u.canManageBackups));
   };
 
   const handleSaveUser = async (e: React.FormEvent) => {
@@ -194,7 +203,12 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
           : effectiveRole === 'associate_lawyer'
             ? 'assigned_only'
             : editScope;
+      const effectiveCanManageBackups =
+        effectiveRole === 'owner' ||
+        (effectiveRole === 'senior_lawyer' && effectiveScope === 'all_office' && editCanManageBackups);
+      const nextFullName = cleanText(editFullName.trim() || editingUser.fullName, 120);
       await updateDoc(doc(db, 'users', editingUser.uid), {
+        fullName: nextFullName,
         role: effectiveRole,
         professionalRank: editRank ? editRank : deleteField(),
         scope: effectiveScope,
@@ -202,15 +216,17 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
         canExport: editCanExport,
         canUseAi: effectiveRole === 'accountant' ? false : editCanUseAi,
         canViewFinancials: ['owner', 'senior_lawyer', 'accountant'].includes(effectiveRole) && effectiveScope === 'all_office',
+        canManageBackups: effectiveCanManageBackups,
         updatedAt: serverTimestamp(),
       });
       const rankSummary = editRank ? ` — الرتبة المهنية: ${PROFESSIONAL_RANK_LABELS[editRank]}` : '';
+      const backupSummary = effectiveCanManageBackups ? ' — نسخ احتياطي' : '';
       await logAudit(
         user,
         'permission_change',
         'users',
         editingUser.uid,
-        `تعديل صلاحيات ${editingUser.fullName} إلى دور ${USER_ROLE_LABELS[effectiveRole]}${rankSummary} (${editActive ? 'فعّال' : 'معطّل'})`
+        `تعديل صلاحيات ${nextFullName} إلى دور ${USER_ROLE_LABELS[effectiveRole]}${rankSummary}${backupSummary} (${editActive ? 'فعّال' : 'معطّل'})`
       );
       setEditingUser(null);
       await onRefresh();
@@ -290,7 +306,12 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                     <div className="text-xs text-slate-500 font-mono">{u.email}</div>
                   </td>
                   <td className="py-3 px-4 text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {USER_ROLE_LABELS[u.role]}
+                    <div>{USER_ROLE_LABELS[u.role]}</div>
+                    {(u.role === 'owner' || (u.role === 'senior_lawyer' && u.scope === 'all_office' && u.canManageBackups)) && (
+                      <div className="mt-1">
+                        <StatusLabel tone="info" text="صلاحية النسخ الاحتياطي" />
+                      </div>
+                    )}
                   </td>
                   <td className="py-3 px-4 text-xs text-slate-700 dark:text-slate-300">
                     {u.professionalRank ? PROFESSIONAL_RANK_LABELS[u.professionalRank] : '—'}
@@ -343,6 +364,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                   <div className="text-xs text-slate-500 font-mono">
                     {inv.email} • {USER_ROLE_LABELS[inv.role]}
                     {inv.professionalRank ? ` • ${PROFESSIONAL_RANK_LABELS[inv.professionalRank]}` : ''}
+                    {inv.canManageBackups ? ' • نسخ احتياطي' : ''}
                   </div>
                 </div>
                 <button
@@ -469,7 +491,11 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                 onChange={(e) => {
                   const r = e.target.value as UserRole;
                   setInvRole(r);
-                  setInvScope(r === 'associate_lawyer' ? 'assigned_only' : 'all_office');
+                  const nextScope: AccessScope = r === 'associate_lawyer' ? 'assigned_only' : 'all_office';
+                  setInvScope(nextScope);
+                  if (r !== 'senior_lawyer' || nextScope !== 'all_office') {
+                    setInvCanManageBackups(false);
+                  }
                 }}
                 className={inputClass}
               >
@@ -483,7 +509,13 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
               <label className={labelClass}>نطاق الوصول</label>
               <select
                 value={invScope}
-                onChange={(e) => setInvScope(e.target.value as AccessScope)}
+                onChange={(e) => {
+                  const nextScope = e.target.value as AccessScope;
+                  setInvScope(nextScope);
+                  if (nextScope !== 'all_office') {
+                    setInvCanManageBackups(false);
+                  }
+                }}
                 disabled={invRole === 'associate_lawyer'}
                 className={inputClass}
               >
@@ -507,6 +539,16 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
               ))}
             </select>
           </div>
+          {invRole === 'senior_lawyer' && invScope === 'all_office' && (
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer pt-1">
+              <input
+                type="checkbox"
+                checked={invCanManageBackups}
+                onChange={(e) => setInvCanManageBackups(e.target.checked)}
+              />
+              منح صلاحية النسخ الاحتياطي واستعادة البيانات (مخصّص لمالك المكتب المحامي الأول)
+            </label>
+          )}
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
             <button
               type="button"
@@ -541,12 +583,34 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                 {editError}
               </div>
             )}
+            <div>
+              <label className={labelClass}>الاسم المعروض *</label>
+              <input
+                required
+                value={editFullName}
+                onChange={(e) => setEditFullName(e.target.value)}
+                className={inputClass}
+              />
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className={labelClass}>الدور الأمني</label>
                 <select
                   value={editRole}
-                  onChange={(e) => setEditRole(e.target.value as UserRole)}
+                  onChange={(e) => {
+                    const nextRole = e.target.value as UserRole;
+                    setEditRole(nextRole);
+                    if (nextRole === 'associate_lawyer') {
+                      setEditScope('assigned_only');
+                      setEditCanManageBackups(false);
+                    } else if (nextRole === 'owner') {
+                      setEditScope('all_office');
+                      setEditCanManageBackups(true);
+                    } else if (nextRole !== 'senior_lawyer') {
+                      setEditCanManageBackups(false);
+                    }
+                  }}
                   disabled={editingUser.uid === user.uid}
                   className={inputClass}
                 >
@@ -561,7 +625,13 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                 <label className={labelClass}>نطاق القضايا</label>
                 <select
                   value={editScope}
-                  onChange={(e) => setEditScope(e.target.value as AccessScope)}
+                  onChange={(e) => {
+                    const nextScope = e.target.value as AccessScope;
+                    setEditScope(nextScope);
+                    if (nextScope !== 'all_office' && editRole !== 'owner') {
+                      setEditCanManageBackups(false);
+                    }
+                  }}
                   disabled={editRole === 'associate_lawyer' || editingUser.uid === user.uid}
                   className={inputClass}
                 >
@@ -614,6 +684,17 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                 />
                 السماح بتصدير التقارير (CSV)
               </label>
+              {(editRole === 'owner' || (editRole === 'senior_lawyer' && editScope === 'all_office')) && (
+                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editRole === 'owner' ? true : editCanManageBackups}
+                    disabled={editRole === 'owner'}
+                    onChange={(e) => setEditCanManageBackups(e.target.checked)}
+                  />
+                  السماح بإدارة واستعادة النسخ الاحتياطية المشفّرة
+                </label>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">

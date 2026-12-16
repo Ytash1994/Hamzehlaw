@@ -70,7 +70,7 @@ export const JORDAN_CITIES: string[] = [
 ];
 
 export const USER_ROLE_LABELS: Record<UserRole, string> = {
-  owner: 'المحامي الرئيسي / المالك',
+  owner: 'مدير الصيانة والنظام (Admin)',
   senior_lawyer: 'محامٍ أول',
   associate_lawyer: 'محامٍ متدرب / مساعد',
   secretary: 'سكرتير قانوني وإداري',

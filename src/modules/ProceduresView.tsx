@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { deleteField } from 'firebase/firestore';
 import { Plus, CheckCircle2, Edit2, Trash2, Calculator, AlertCircle } from 'lucide-react';
 import type { LegalProcedure, OfficeDataBundle, ProcedureStatus, ProcedureType, UserProfile } from '../types/legal';
 import {
@@ -137,12 +138,16 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const legalCase = activeCases.find((c) => c.id === caseId);
-    if (!legalCase || !title.trim()) return;
+    if (!legalCase || !title.trim() || !dueDate) {
+      setFormError('يُرجى اختيار القضية وإدخال عنوان الإجراء والموعد النهائي.');
+      return;
+    }
     setSaving(true);
     setFormError(null);
     try {
       const isNew = !editingProc;
       const id = editingProc?.id ?? makeSafeId('prc');
+      const finalStatus: ProcedureStatus = isNew ? 'pending' : status;
       await saveEntity(
         user,
         'procedures',
@@ -156,8 +161,13 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
           description: cleanText(description, 2000),
           dueDate,
           isStatutoryDeadline,
-          status: isNew ? ('pending' as ProcedureStatus) : status,
-          completedAt: status === 'completed' ? editingProc?.completedAt || new Date().toISOString() : undefined,
+          status: finalStatus,
+          completedAt:
+            finalStatus === 'completed'
+              ? editingProc?.completedAt || new Date().toISOString()
+              : editingProc
+                ? deleteField()
+                : undefined,
           isDeleted: editingProc?.isDeleted ?? false,
           createdBy: editingProc?.createdBy ?? user.uid,
         },
@@ -306,7 +316,7 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{PROCEDURE_TYPE_LABELS[p.procedureType]}</td>
                       <td className="py-3 px-4">
-                        <button onClick={() => onOpenCase(p.caseId)} className="font-mono text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline cursor-pointer">
+                        <button type="button" onClick={() => onOpenCase(p.caseId)} className="font-mono text-xs text-[#1E3A5F] dark:text-sky-400 hover:underline cursor-pointer">
                           {p.caseNumberSnapshot || p.caseId}
                         </button>
                       </td>
@@ -424,9 +434,12 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
                       </div>
                       {calcResult.shiftedForWeekend && (
                         <div className="text-[11px] text-amber-700 dark:text-amber-400">
-                          تم ترحيل الموعد من عطلة نهاية الأسبوع ({calcResult.rawDateIso}) إلى أول يوم عمل (الأحد). يُرجى التحقق من العطل الرسمية.
+                          تم ترحيل الموعد من عطلة نهاية الأسبوع ({calcResult.rawDateIso}) إلى أول يوم عمل (الأحد).
                         </div>
                       )}
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        تذكير قانوني: الحساب يرحّل عطلة الجمعة والسبت فقط؛ يُرجى التحقق يدوياً من العطل الرسمية وأي تمديد أو تبليغ قضائي.
+                      </div>
                     </div>
                     <button
                       type="button"

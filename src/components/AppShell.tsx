@@ -87,7 +87,7 @@ export const MODULE_TITLES: Record<ModuleId, string> = {
 
 interface AppShellProps {
   activeModule: ModuleId;
-  onSelectModule: (m: ModuleId) => void;
+  onSelectModule: (m: ModuleId, options?: { settingsTab?: 'general' | 'trash' | 'backup' }) => void;
   onOpenCase: (caseId: string) => void;
   breadcrumbSub?: string;
   user: UserProfile;
@@ -186,7 +186,9 @@ export const AppShell: React.FC<AppShellProps> = ({
                       }`}
                     >
                       <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-amber-200' : 'text-slate-400'}`} />
-                      <span className="truncate">{item.label}</span>
+                      <span className="truncate">
+                        {item.id === 'settings' && user.role !== 'owner' ? 'النسخ الاحتياطي' : item.label}
+                      </span>
                     </button>
                   );
                 })}

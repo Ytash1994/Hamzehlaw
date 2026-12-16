@@ -38,7 +38,10 @@ service cloud.firestore {
 
     function isBootstrappedOwner() {
       return request.auth != null && (
-        (request.auth.token.email_verified == true && request.auth.token.email == 'xtashtoush@gmail.com') ||
+        (request.auth.token.email_verified == true &&
+         'email' in request.auth.token &&
+         request.auth.token.email is string &&
+         request.auth.token.email.lower() == 'xtashtoush@gmail.com') ||
         isTrialAdmin()
       );
     }
@@ -61,6 +64,17 @@ service cloud.firestore {
     function isOwner() {
       let u = activeUser();
       return isBootstrappedOwner() || (u.size() > 0 && u.role == 'owner');
+    }
+
+    function canManageBackupsActor() {
+      let u = activeUser();
+      return isOwner() || (
+        u.size() > 0 &&
+        u.role == 'senior_lawyer' &&
+        u.scope == 'all_office' &&
+        'canManageBackups' in u &&
+        u.canManageBackups == true
+      );
     }
 
     function isSeniorLawyer() {
@@ -627,7 +641,7 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'email', 'fullName', 'role', 'scope', 'isActive']) &&
         data.keys().hasOnly([
           'uid', 'email', 'fullName', 'role', 'professionalRank', 'scope', 'isActive',
-          'barNumber', 'phone', 'canExport', 'canUseAi', 'canViewFinancials',
+          'barNumber', 'phone', 'canExport', 'canUseAi', 'canViewFinancials', 'canManageBackups',
           'createdAt', 'updatedAt'
         ]) &&
         data.uid == uid &&
@@ -641,18 +655,26 @@ service cloud.firestore {
         isOptionalString(data, 'phone', 40) &&
         (!('canExport' in data) || data.canExport is bool) &&
         (!('canUseAi' in data) || data.canUseAi is bool) &&
-        (!('canViewFinancials' in data) || data.canViewFinancials is bool);
+        (!('canViewFinancials' in data) || data.canViewFinancials is bool) &&
+        (!('canManageBackups' in data) || (
+          data.canManageBackups is bool &&
+          (!data.canManageBackups || data.role == 'owner' || (data.role == 'senior_lawyer' && data.scope == 'all_office'))
+        ));
     }
 
     function isValidUserInvite(data) {
       return data.keys().hasAll(['email', 'fullName', 'role', 'scope', 'isActive', 'invitedBy']) &&
-        data.keys().hasOnly(['email', 'fullName', 'role', 'professionalRank', 'scope', 'isActive', 'invitedBy', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'fullName', 'role', 'professionalRank', 'scope', 'isActive', 'canManageBackups', 'invitedBy', 'createdAt']) &&
         isRequiredString(data, 'email', 160) &&
         isRequiredString(data, 'fullName', 120) &&
         data.role in ['owner', 'senior_lawyer', 'associate_lawyer', 'secretary', 'accountant'] &&
         (!('professionalRank' in data) || data.professionalRank in ['senior_trainee', 'second_lawyer', 'associate_trainee']) &&
         data.scope in ['all_office', 'assigned_only'] &&
         data.isActive is bool &&
+        (!('canManageBackups' in data) || (
+          data.canManageBackups is bool &&
+          (!data.canManageBackups || (data.role == 'senior_lawyer' && data.scope == 'all_office'))
+        )) &&
         isRequiredString(data, 'invitedBy', 128);
     }
 
@@ -660,6 +682,12 @@ service cloud.firestore {
       return ('professionalRank' in inv)
         ? ('professionalRank' in inc && inc.professionalRank == inv.professionalRank)
         : !('professionalRank' in inc);
+    }
+
+    function inviteBackupMatches(inc, inv) {
+      return ('canManageBackups' in inv && inv.canManageBackups == true)
+        ? ('canManageBackups' in inc && inc.canManageBackups == true && inc.role == 'senior_lawyer' && inc.scope == 'all_office')
+        : (!('canManageBackups' in inc) || inc.canManageBackups == false);
     }
 
     function isValidClient(data) {
@@ -883,7 +911,7 @@ service cloud.firestore {
             !('restoredByActorId' in data)
           ) ||
           (
-            isOwner() &&
+            canManageBackupsActor() &&
             isRequiredString(data, 'actorId', 128) &&
             isRequiredString(data, 'restoredByActorId', 128) &&
             data.restoredByActorId == request.auth.uid &&
@@ -1014,8 +1042,9 @@ service cloud.firestore {
         ) &&
         isOptionalString(data, 'actorName', 120) &&
         data.action in ['create', 'update', 'soft_delete', 'restore', 'permanent_purge', 'export', 'backup', 'ai_send', 'permission_change', 'login', 'conflict_check'] &&
-        (!(data.action in ['backup', 'restore', 'permanent_purge', 'permission_change']) || isOwner()) &&
-        (!(data.resourceType in ['backup_system', 'backup_restore', 'attachments_vault', 'office_backup_status']) || isOwner()) &&
+        (!(data.action in ['permanent_purge', 'permission_change']) || isOwner()) &&
+        (!(data.action in ['backup', 'restore']) || canManageBackupsActor()) &&
+        (!(data.resourceType in ['backup_system', 'backup_restore', 'attachments_vault', 'office_backup_status']) || canManageBackupsActor()) &&
         isRequiredString(data, 'resourceType', 60) &&
         isRequiredString(data, 'resourceId', 128) &&
         isRequiredString(data, 'summaryAr', 400);
@@ -1159,10 +1188,10 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Owner-only operational backup status, atomic daily lock, and server-clock probe
+    // Operational backup status, atomic daily lock, and server-clock probe (Admin + authorized backup manager)
     match /office_backup_status/{statusId} {
-      allow get, list: if isOwner();
-      allow create, update: if isOwner() && (
+      allow get, list: if canManageBackupsActor();
+      allow create, update: if canManageBackupsActor() && (
         (statusId == 'primary' && isValidBackupOperationalStatus(incoming())) ||
         (statusId == 'daily_lock' && isValidBackupDailyLock(incoming())) ||
         (statusId == 'clock_probe' && isValidBackupClockProbe(incoming()))
@@ -1170,10 +1199,10 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Owner-only immutable backup run execution ledger (start/end time, status, checksum, backupId)
+    // Immutable backup run execution ledger (start/end time, status, checksum, backupId)
     match /backup_runs/{runId} {
-      allow get, list: if isOwner();
-      allow create, update: if isValidId(runId) && isOwner() && isValidBackupRun(incoming(), runId);
+      allow get, list: if canManageBackupsActor();
+      allow create, update: if isValidId(runId) && canManageBackupsActor() && isValidBackupRun(incoming(), runId);
       allow delete: if false;
     }
 
@@ -1189,6 +1218,7 @@ service cloud.firestore {
           get(/databases/$(database)/documents/user_invites/$(request.auth.token.email.lower())).data.isActive == true &&
           incoming().role == get(/databases/$(database)/documents/user_invites/$(request.auth.token.email.lower())).data.role &&
           inviteRankMatches(incoming(), get(/databases/$(database)/documents/user_invites/$(request.auth.token.email.lower())).data) &&
+          inviteBackupMatches(incoming(), get(/databases/$(database)/documents/user_invites/$(request.auth.token.email.lower())).data) &&
           incoming().scope == get(/databases/$(database)/documents/user_invites/$(request.auth.token.email.lower())).data.scope &&
           incoming().email.lower() == request.auth.token.email.lower() &&
           incoming().isActive == true &&

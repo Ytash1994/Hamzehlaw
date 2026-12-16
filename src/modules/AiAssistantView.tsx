@@ -638,6 +638,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                   return (
                     <button
                       key={t}
+                      type="button"
                       onClick={() => setTaskType(t)}
                       className={`w-full text-right p-3 rounded-lg border transition-colors cursor-pointer ${
                         active
@@ -788,6 +789,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                 <label className={labelClass}>تفاصيل الطلب القانوني / السؤال *</label>
                 <textarea
                   rows={4}
+                  maxLength={15000}
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
                   placeholder={
@@ -807,6 +809,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                   <label className={labelClass}>نص إضافي للتحليل أو التلخيص (اختياري)</label>
                   <textarea
                     rows={3}
+                    maxLength={30000}
                     value={manualSourceText}
                     onChange={(e) => setManualSourceText(e.target.value)}
                     placeholder="يمكنك لصق مقتطفات من عقد أو حكم أو محضر جلسة لتحليلها مع إخفاء الهويات تلقائياً..."
@@ -859,6 +862,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
+                      type="button"
                       onClick={() => void handleCopyResult()}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 cursor-pointer"
                     >
@@ -866,6 +870,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                       {copied ? 'تم النسخ' : 'نسخ النص'}
                     </button>
                     <button
+                      type="button"
                       onClick={() =>
                         handleExportWord(result.text, AI_TASK_LABELS[taskType].title, selectedCaseId || undefined)
                       }
@@ -876,6 +881,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                     </button>
                     {user.role !== 'accountant' && (
                       <button
+                        type="button"
                         onClick={() => void handleSaveAsDraftDocument()}
                         disabled={savingDraft}
                         className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#1E3A5F] text-white hover:bg-[#162C49] cursor-pointer disabled:opacity-50"
@@ -957,6 +963,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                     </div>
                   </div>
                   <button
+                    type="button"
                     onClick={() => setViewingHistory(item)}
                     className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
                   >

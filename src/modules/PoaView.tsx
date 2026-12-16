@@ -78,7 +78,14 @@ export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const client = activeClients.find((c) => c.id === clientId);
-    if (!poaNumber.trim() || !client) return;
+    if (!poaNumber.trim() || !client || !notaryOffice.trim() || !issueDate) {
+      setFormError('يُرجى إدخال رقم الوكالة والموكل ودائرة كاتب العدل وتاريخ الإصدار بشكل صحيح.');
+      return;
+    }
+    if (expiryDate && expiryDate < issueDate) {
+      setFormError('تاريخ انتهاء الوكالة لا يمكن أن يكون قبل تاريخ إصدارها.');
+      return;
+    }
     setSaving(true);
     setFormError(null);
     try {

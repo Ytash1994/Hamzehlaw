@@ -36,6 +36,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
               {this.state.message}
             </div>
             <button
+              type="button"
               onClick={() => window.location.reload()}
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] transition-colors cursor-pointer"
             >

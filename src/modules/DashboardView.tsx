@@ -26,7 +26,7 @@ import { StatusLabel } from '../components/UiPrimitives';
 interface DashboardViewProps {
   user: UserProfile;
   data: OfficeDataBundle;
-  onNavigate: (module: ModuleId) => void;
+  onNavigate: (module: ModuleId, options?: { settingsTab?: 'general' | 'trash' | 'backup' }) => void;
   onOpenCase: (caseId: string) => void;
 }
 
@@ -83,11 +83,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const backupOverdue = useMemo(() => {
     if (user.role !== 'owner') return false;
-    const last = data.settings?.lastBackupAt;
+    const last = data.backupStatus?.lastBackupAt || data.settings?.lastBackupAt;
     if (!last) return true;
     const diffDays = (Date.now() - new Date(last).getTime()) / (1000 * 60 * 60 * 24);
     return diffDays > 7;
-  }, [user.role, data.settings?.lastBackupAt]);
+  }, [user.role, data.backupStatus?.lastBackupAt, data.settings?.lastBackupAt]);
 
   const showFinancialKpi = canViewFinancials(user);
 
@@ -136,7 +136,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => onNavigate('settings')}
+            onClick={() => onNavigate('settings', { settingsTab: 'backup' })}
             className="text-xs font-semibold text-[#1E3A5F] dark:text-sky-400 hover:underline whitespace-nowrap cursor-pointer"
           >
             أخذ نسخة احتياطية الآن

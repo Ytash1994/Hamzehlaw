@@ -4,6 +4,16 @@ function isOfficeWide(user: UserProfile | null): boolean {
   return Boolean(user?.isActive && (user.role === 'owner' || user.scope === 'all_office'));
 }
 
+export function canManageBackups(user: UserProfile | null | undefined): user is UserProfile {
+  if (!user || !user.isActive) return false;
+  if (user.role === 'owner') return true;
+  return (
+    user.role === 'senior_lawyer' &&
+    user.scope === 'all_office' &&
+    user.canManageBackups === true
+  );
+}
+
 export function canAccessModule(user: UserProfile | null, moduleId: ModuleId): boolean {
   if (!user || !user.isActive) return false;
   const role = user.role;
@@ -29,8 +39,9 @@ export function canAccessModule(user: UserProfile | null, moduleId: ModuleId): b
     case 'ai_assistant':
       return role !== 'accountant' && user.canUseAi !== false;
     case 'audit_logs':
-    case 'settings':
       return false;
+    case 'settings':
+      return canManageBackups(user);
     default:
       return false;
   }

@@ -89,7 +89,14 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const legalCase = activeCases.find((c) => c.id === caseId);
-    if (!legalCase || !purpose.trim()) return;
+    if (!legalCase || !purpose.trim() || !hearingDate || !hearingTime) {
+      setFormError('يُرجى اختيار القضية وإدخال تاريخ الجلسة والساعة والغرض من الجلسة.');
+      return;
+    }
+    if (status !== 'scheduled' && scheduleNextDate && scheduleNextDate <= hearingDate) {
+      setFormError('تاريخ الجلسة القادمة المرحّلة يجب أن يكون بعد تاريخ الجلسة الحالية.');
+      return;
+    }
     setSaving(true);
     setFormError(null);
     try {
@@ -172,9 +179,17 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
           true,
           `ترحيل تلقائي لجلسة قادمة بتاريخ ${scheduleNextDate} للقضية ${legalCase.caseNumber}`
         );
-        await syncCaseNextHearingDate(legalCase.id, scheduleNextDate);
+        await syncCaseNextHearingDate(
+          legalCase.id,
+          scheduleNextDate,
+          data.hearings.filter((h) => h.id !== editingHearing?.id)
+        );
       } else if (status === 'scheduled' && hearingDate >= todayIso()) {
-        await syncCaseNextHearingDate(legalCase.id, hearingDate);
+        await syncCaseNextHearingDate(
+          legalCase.id,
+          hearingDate,
+          data.hearings.filter((h) => h.id !== editingHearing?.id)
+        );
       }
 
       setModalOpen(false);
@@ -308,7 +323,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
                         <div className="text-slate-500">{h.hearingTime}</div>
                       </td>
                       <td className="py-3 px-4">
-                        <button onClick={() => onOpenCase(h.caseId)} className="text-right hover:underline cursor-pointer">
+                        <button type="button" onClick={() => onOpenCase(h.caseId)} className="text-right hover:underline cursor-pointer">
                           <div className="font-semibold text-slate-900 dark:text-white text-xs">{h.caseTitleSnapshot || 'ملف القضية'}</div>
                           <div className="text-[11px] font-mono text-slate-500">{h.caseNumberSnapshot} · {h.clientNameSnapshot}</div>
                         </button>
@@ -355,6 +370,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-4">
           <div className="flex items-center justify-between">
             <button
+              type="button"
               onClick={() =>
                 setMonthCursor((m) => (m.month === 0 ? { year: m.year - 1, month: 11 } : { ...m, month: m.month - 1 }))
               }
@@ -365,6 +381,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
             </button>
             <h3 className="text-sm font-bold">{monthTitle}</h3>
             <button
+              type="button"
               onClick={() =>
                 setMonthCursor((m) => (m.month === 11 ? { year: m.year + 1, month: 0 } : { ...m, month: m.month + 1 }))
               }
@@ -398,6 +415,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
                     {dayHearings.slice(0, 2).map((h) => (
                       <button
                         key={h.id}
+                        type="button"
                         onClick={() => openEdit(h)}
                         className="w-full text-right text-[11px] px-1.5 py-0.5 rounded bg-[#1E3A5F] text-white truncate block cursor-pointer"
                       >
@@ -447,7 +465,13 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
             {status !== 'scheduled' && (
               <div className="sm:col-span-2">
                 <label className={labelClass}>ترحيل تلقائي لجلسة قادمة بتاريخ (اختياري)</label>
-                <input type="date" value={scheduleNextDate} onChange={(e) => setScheduleNextDate(e.target.value)} className={`${inputClass} font-mono`} />
+                <input
+                  type="date"
+                  min={hearingDate || undefined}
+                  value={scheduleNextDate}
+                  onChange={(e) => setScheduleNextDate(e.target.value)}
+                  className={`${inputClass} font-mono`}
+                />
               </div>
             )}
           </div>

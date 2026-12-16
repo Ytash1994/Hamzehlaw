@@ -1,7 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Edit2, Trash2, AlertCircle } from 'lucide-react';
 import type { OfficeDataBundle, OfficeTask, TaskPriority, TaskStatus, UserProfile } from '../types/legal';
-import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, todayIso } from '../lib/jordanCatalog';
+import {
+  PROFESSIONAL_RANK_LABELS,
+  TASK_PRIORITY_LABELS,
+  TASK_STATUS_LABELS,
+  todayIso,
+} from '../lib/jordanCatalog';
 import {
   cleanText,
   formatUserFriendlyError,
@@ -83,7 +88,10 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim() || !dueDate) {
+      setFormError('يُرجى إدخال عنوان المهمة وتاريخ الاستحقاق.');
+      return;
+    }
     setSaving(true);
     setFormError(null);
     try {
@@ -317,7 +325,12 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
             <div>
               <label className={labelClass}>المكلّف بالتنفيذ</label>
               <select value={assignedToUserId} disabled={!allowFullEdit} onChange={(e) => setAssignedToUserId(e.target.value)} className={inputClass}>
-                {activeUsers.map((u) => <option key={u.uid} value={u.uid}>{u.fullName}</option>)}
+                {activeUsers.map((u) => (
+                  <option key={u.uid} value={u.uid}>
+                    {u.fullName}
+                    {u.professionalRank ? ` — ${PROFESSIONAL_RANK_LABELS[u.professionalRank]}` : ''}
+                  </option>
+                ))}
               </select>
             </div>
             <div>

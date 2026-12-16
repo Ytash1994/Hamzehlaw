@@ -18,10 +18,11 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import type { BackupRunRecord, OfficeDataBundle, UserProfile } from '../types/legal';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db } from '../lib/firebase';
 import {
   BackupRestorePartialError,
   cleanText,
+  formatUserFriendlyError,
   loadRecentBackupRuns,
   logAudit,
   parseAndVerifyBackup,
@@ -33,6 +34,7 @@ import {
   restoreEntity,
   type CompleteRestorePreview,
   type CompleteRestoreResult,
+  type OfficeDataSlice,
   type PartialRestoreReport,
   type RestoreMode,
   type VerifiedBackupResult,
@@ -65,13 +67,15 @@ import {
 } from '../lib/attachmentsVault';
 import { formatFileSize } from '../lib/localAttachmentsDb';
 import { formatTimestamp, JORDAN_CITIES } from '../lib/jordanCatalog';
+import { canManageBackups } from '../lib/permissions';
 import { ConfirmActionModal, inputClass, labelClass, StatusLabel } from '../components/UiPrimitives';
 
 interface SettingsViewProps {
   user: UserProfile;
   data: OfficeDataBundle;
-  onRefresh: () => Promise<void>;
+  onRefresh: (slices?: readonly OfficeDataSlice[]) => Promise<void>;
   initialTab?: 'general' | 'trash' | 'backup';
+  initialTabNonce?: number;
 }
 
 interface TrashItem {
@@ -83,14 +87,29 @@ interface TrashItem {
   attachmentsJson?: string;
 }
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefresh, initialTab }) => {
-  const [tab, setTab] = useState<'general' | 'trash' | 'backup'>(initialTab ?? 'general');
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  user,
+  data,
+  onRefresh,
+  initialTab,
+  initialTabNonce,
+}) => {
+  const isOwner = user.role === 'owner' && user.isActive;
+  const hasBackupAccess = canManageBackups(user);
+  const resolvedInitialTab: 'general' | 'trash' | 'backup' = !isOwner && hasBackupAccess
+    ? 'backup'
+    : (initialTab ?? (isOwner ? 'general' : 'backup'));
+  const [tab, setTab] = useState<'general' | 'trash' | 'backup'>(resolvedInitialTab);
 
   useEffect(() => {
+    if (!isOwner && hasBackupAccess) {
+      setTab('backup');
+      return;
+    }
     if (initialTab) {
       setTab(initialTab);
     }
-  }, [initialTab]);
+  }, [initialTab, initialTabNonce, isOwner, hasBackupAccess]);
 
   // General & PDPL settings form
   const s = data.settings;
@@ -202,7 +221,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
   const [vaultPartialImportReport, setVaultPartialImportReport] =
     useState<AttachmentsVaultPartialImportReport | null>(null);
 
-  const isOwner = user.role === 'owner' && user.isActive;
   const backupStatus = data.backupStatus ?? null;
   const effectiveLastBackupAt = backupStatus?.lastBackupAt || s?.lastBackupAt;
   const RESTORE_PREVIEW_TTL_MS = 5 * 60 * 1000;
@@ -285,9 +303,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
     return () => window.clearTimeout(timer);
   }, [dryRunResult]);
 
-  // Audit local IndexedDB binary attachments coverage whenever the Owner opens the Backup tab
+  // Audit local IndexedDB binary attachments coverage whenever an authorized backup user opens the Backup tab
   const refreshVaultCoverage = async () => {
-    if (!isOwner) return;
+    if (!hasBackupAccess) return;
     setVaultCoverageLoading(true);
     try {
       const report = await auditLocalAttachmentsCoverage(data.documents);
@@ -300,7 +318,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
   };
 
   const refreshLocalBackupState = async () => {
-    if (!isOwner) return;
+    if (!hasBackupAccess) return;
     try {
       const [hasKey, archived, runs] = await Promise.all([
         hasAutoBackupDevicePassphrase(),
@@ -316,11 +334,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
   };
 
   useEffect(() => {
-    if (tab === 'backup' && isOwner) {
+    if (tab === 'backup' && hasBackupAccess) {
       void refreshVaultCoverage();
       void refreshLocalBackupState();
     }
-  }, [tab, isOwner, data.documents]);
+  }, [tab, hasBackupAccess, data.documents]);
 
   const trashItems = useMemo<TrashItem[]>(() => {
     const list: TrashItem[] = [];
@@ -380,8 +398,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
     for (const pr of data.procedures.filter((x) => x.isDeleted)) {
       list.push({ collectionName: 'procedures', collectionLabel: 'إجراء', id: pr.id, label: pr.title });
     }
+    for (const j of data.judgments.filter((x) => x.isDeleted)) {
+      list.push({
+        collectionName: 'judgments',
+        collectionLabel: 'حكم',
+        id: j.id,
+        label: `قرار رقم ${j.judgmentNumber}`,
+      });
+    }
+    for (const n of data.caseNotes.filter((x) => x.isDeleted)) {
+      const snippet = n.content.length > 60 ? `${n.content.slice(0, 60)}…` : n.content;
+      list.push({
+        collectionName: 'case_notes',
+        collectionLabel: 'ملاحظة قضية',
+        id: n.id,
+        label: snippet || 'ملاحظة على القضية',
+      });
+    }
     return list;
   }, [data]);
+
+  const trashSliceForCollection = (collectionName: string): readonly OfficeDataSlice[] => {
+    const map: Record<string, readonly OfficeDataSlice[]> = {
+      clients: ['clients'],
+      opponents: ['opponents'],
+      cases: ['cases', 'clients', 'opponents', 'poas'],
+      documents: ['documents'],
+      financial_entries: ['financialEntries'],
+      power_of_attorneys: ['poas'],
+      tasks: ['tasks'],
+      hearings: ['hearings'],
+      procedures: ['procedures'],
+      judgments: ['judgments'],
+      case_notes: ['caseNotes'],
+    };
+    return map[collectionName] ?? ['settings'];
+  };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -417,9 +469,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
       );
       await logAudit(user, 'update', 'office_settings', 'primary', 'تحديث إعدادات المكتب وسياسات الاحتفاظ والذكاء الاصطناعي');
       setStatusBanner('تم حفظ إعدادات المكتب وسياسات الامتثال بنجاح.');
-      await onRefresh();
+      await onRefresh(['settings']);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, 'office_settings/primary');
+      setErrorBanner(
+        formatUserFriendlyError(err, 'تعذّر حفظ إعدادات المكتب وسياسات الامتثال. يُرجى المحاولة مجدداً.')
+      );
     } finally {
       setSavingSettings(false);
     }
@@ -429,6 +483,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
     setTrashBusy(true);
     setStatusBanner(null);
     setErrorBanner(null);
+    const refreshSlices = trashSliceForCollection(item.collectionName);
     try {
       if (item.collectionName === 'cases') {
         const restoredCase = data.cases.find((c) => c.id === item.id);
@@ -443,7 +498,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
               syncResult.errorMessageAr ||
                 `تعذّرت استعادة (${item.collectionLabel}): ${item.label} وتحديث صلاحيات الوصول على السجلات المرتبطة.`
             );
-            await onRefresh();
+            await onRefresh(refreshSlices);
             return;
           }
         } else {
@@ -453,7 +508,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
         await restoreEntity(user, item.collectionName, item.id, item.label);
       }
       setStatusBanner(`تمت استعادة (${item.collectionLabel}): ${item.label}`);
-      await onRefresh();
+      await onRefresh(refreshSlices);
     } catch {
       setErrorBanner(`تعذّرت استعادة (${item.collectionLabel}): ${item.label} أو مزامنة صلاحياتها.`);
     } finally {
@@ -465,6 +520,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
     if (!purgeTarget) return;
     setTrashBusy(true);
     setErrorBanner(null);
+    setStatusBanner(null);
+    const refreshSlices = trashSliceForCollection(purgeTarget.collectionName);
     try {
       if (purgeTarget.collectionName === 'cases') {
         const targetCase = data.cases.find((c) => c.id === purgeTarget.id);
@@ -480,7 +537,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
                 `تعذّر الحذف النهائي للسجل: ${purgeTarget.label} وتحديث سجلات التنسيق المرتبطة.`
             );
             setPurgeTarget(null);
-            await onRefresh();
+            await onRefresh(refreshSlices);
             return;
           }
         } else {
@@ -503,7 +560,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
       }
       setStatusBanner(`تم الحذف النهائي للسجل: ${purgeTarget.label}`);
       setPurgeTarget(null);
-      await onRefresh();
+      await onRefresh(refreshSlices);
+    } catch (err) {
+      setErrorBanner(
+        formatUserFriendlyError(err, `تعذّر الحذف النهائي للسجل: ${purgeTarget.label}.`)
+      );
+      setPurgeTarget(null);
     } finally {
       setTrashBusy(false);
     }
@@ -563,8 +625,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
     setErrorBanner(null);
     setStatusBanner(null);
     try {
-      if (!isOwner) {
-        setErrorBanner('غير مصرح: إنشاء النسخ الاحتياطية محصور بحساب المحامي الرئيسي (المالك) فقط.');
+      if (!hasBackupAccess) {
+        setErrorBanner('غير مصرح: إنشاء النسخ الاحتياطية محصور بمدير النظام (Admin) أو المحامي الأول المخوّل بالنسخ الاحتياطي.');
         return;
       }
       const trimmedPass = backupPassphrase.trim();
@@ -627,7 +689,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
     setErrorBanner(null);
     setStatusBanner(null);
     try {
-      if (!isOwner) return;
+      if (!hasBackupAccess) return;
       const trimmed = autoDevicePassphrase.trim();
       if (trimmed.length < MIN_BACKUP_PASSPHRASE_LENGTH) {
         setErrorBanner(
@@ -720,8 +782,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
     setErrorBanner(null);
     setStatusBanner(null);
     try {
-      if (!isOwner) {
-        setErrorBanner('غير مصرح: تصدير خزنة المرفقات المحلية محصور بحساب المالك فقط.');
+      if (!hasBackupAccess) {
+        setErrorBanner('غير مصرح: تصدير خزنة المرفقات المحلية محصور بمدير النظام (Admin) أو المخوّل بالنسخ الاحتياطي.');
         return;
       }
       const trimmedPass = vaultPassphrase.trim();
@@ -798,8 +860,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
     setStatusBanner(null);
     setVaultPartialImportReport(null);
     try {
-      if (!isOwner) {
-        setErrorBanner('غير مصرح: استيراد خزنة المرفقات محصور بحساب المالك فقط.');
+      if (!hasBackupAccess) {
+        setErrorBanner('غير مصرح: استيراد خزنة المرفقات محصور بمدير النظام (Admin) أو المخوّل بالنسخ الاحتياطي.');
         return;
       }
       const report = await importEncryptedAttachmentsVault({
@@ -879,8 +941,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
     setRestoreReport(null);
     setPartialRestoreReport(null);
     try {
-      if (!isOwner) {
-        setErrorBanner('غير مصرح: استعادة النسخ الاحتياطية محصورة بحساب المالك فقط.');
+      if (!hasBackupAccess) {
+        setErrorBanner('غير مصرح: استعادة النسخ الاحتياطية محصورة بمدير النظام (Admin) أو المخوّل بالنسخ الاحتياطي.');
         return;
       }
       const verified = await parseAndVerifyBackup(restoreRawText, restorePassphrase || undefined);
@@ -947,35 +1009,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
         <div>
           <h1 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Settings className="w-5 h-5 text-[#1E3A5F] dark:text-sky-400" />
-            الإعدادات، الخصوصية، وسلة المحذوفات
+            {isOwner ? 'الإعدادات، الخصوصية، وسلة المحذوفات' : 'النسخ الاحتياطي المشفّر للمكتب'}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            إدارة بيانات مكتب المحامي حمزه الشرعة، سياسات الاحتفاظ الأردنية (PDPL)، استعادة المحذوفات، والنسخ الاحتياطي المشفّر AES-256.
+            {isOwner
+              ? 'إدارة بيانات مكتب المحامي حمزه الشرعة، سياسات الاحتفاظ الأردنية (PDPL)، استعادة المحذوفات، والنسخ الاحتياطي المشفّر AES-256.'
+              : 'إنشاء وتنزيل واستعادة النسخ الاحتياطية المشفّرة AES-256 والنسخ اليومي التلقائي وخزنة المرفقات (وفق صلاحية النسخ الاحتياطي الممنوحة).'}
           </p>
         </div>
 
         <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-1 self-start">
+          {isOwner && (
+            <button
+              type="button"
+              onClick={() => setTab('general')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+                tab === 'general'
+                  ? 'bg-[#1E3A5F] text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              المكتب والامتثال
+            </button>
+          )}
+          {isOwner && (
+            <button
+              type="button"
+              onClick={() => setTab('trash')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
+                tab === 'trash'
+                  ? 'bg-[#1E3A5F] text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              سلة المحذوفات ({trashItems.length})
+            </button>
+          )}
           <button
-            onClick={() => setTab('general')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
-              tab === 'general'
-                ? 'bg-[#1E3A5F] text-white'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            المكتب والامتثال
-          </button>
-          <button
-            onClick={() => setTab('trash')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
-              tab === 'trash'
-                ? 'bg-[#1E3A5F] text-white'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            سلة المحذوفات ({trashItems.length})
-          </button>
-          <button
+            type="button"
             onClick={() => setTab('backup')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer ${
               tab === 'backup'
@@ -1003,7 +1074,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
       )}
 
       {/* TAB 1: GENERAL & PDPL */}
-      {tab === 'general' && (
+      {tab === 'general' && isOwner && (
         <form onSubmit={handleSaveSettings} className="space-y-5">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white border-b border-slate-100 dark:border-slate-800 pb-2.5">
@@ -1207,7 +1278,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
       )}
 
       {/* TAB 2: TRASH RECOVERY */}
-      {tab === 'trash' && (
+      {tab === 'trash' && isOwner && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
             <div>
@@ -1239,6 +1310,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
                   </div>
                   <div className="flex items-center gap-2">
                     <button
+                      type="button"
                       onClick={() => void handleRestoreTrashItem(item)}
                       disabled={trashBusy}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 cursor-pointer"
@@ -1247,6 +1319,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
                       استعادة
                     </button>
                     <button
+                      type="button"
                       onClick={() => setPurgeTarget(item)}
                       disabled={trashBusy}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
@@ -1265,12 +1338,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, data, onRefres
 
       {/* TAB 3: ENCRYPTED BACKUP, AUTOMATED DAILY STATUS & GUIDED RESTORE */}
       {tab === 'backup' && (
-        !isOwner ? (
+        !hasBackupAccess ? (
           <div className="bg-white dark:bg-slate-900 border border-red-200 dark:border-red-900 rounded-xl p-6 text-center space-y-2">
             <AlertTriangle className="w-7 h-7 text-red-600 mx-auto" />
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">صلاحية محصورة بالمحامي الرئيسي (المالك)</h2>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">صلاحية محصورة بمدير النظام أو المخوّل بالنسخ الاحتياطي</h2>
             <p className="text-xs text-slate-500">
-              عمليات إنشاء النسخ الاحتياطية واستعادة قاعدة البيانات محصورة بحساب المالك الفعّال فقط حفاظاً على سرية ملفات المكتب.
+              عمليات إنشاء النسخ الاحتياطية واستعادة قاعدة البيانات محصورة بحساب مدير الصيانة (Admin) أو المحامي الأول الممنوح له صلاحية النسخ الاحتياطي.
             </p>
           </div>
         ) : (

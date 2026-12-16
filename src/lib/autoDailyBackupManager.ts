@@ -13,6 +13,7 @@ import {
   BackupSecurityError,
   formatAmmanDateKey,
   generateBackupId,
+  hasBackupAuthority,
   sanitizeBackupErrorMessage,
   type BackupMode,
   type CreatedCompleteBackupArtifact,
@@ -212,7 +213,7 @@ export async function shouldTriggerAutoDailyBackupForToday(params: {
   scheduledMinuteAmman?: number;
 }): Promise<DailyBackupEligibilityCheck> {
   const { actor } = params;
-  if (!actor || actor.role !== 'owner' || actor.isActive !== true) {
+  if (!actor || !hasBackupAuthority(actor)) {
     return {
       needed: false,
       reason: 'NOT_OWNER',
@@ -984,7 +985,7 @@ export async function fetchBackupOperationalStatus(
   actor: UserProfile,
   firestoreInstance: Firestore = db
 ): Promise<BackupOperationalStatus | null> {
-  if (actor.role !== 'owner' || actor.isActive !== true) return null;
+  if (!hasBackupAuthority(actor)) return null;
   const snap = await getDoc(doc(firestoreInstance, 'office_backup_status', 'primary'));
   return snap.exists() ? (snap.data() as BackupOperationalStatus) : null;
 }

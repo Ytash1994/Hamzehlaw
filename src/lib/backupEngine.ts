@@ -416,18 +416,38 @@ export function sanitizeBackupErrorMessage(
   return text.slice(0, 280);
 }
 
+export type BackupActor = Pick<UserProfile, 'uid' | 'role' | 'isActive' | 'email'> &
+  Partial<Pick<UserProfile, 'scope' | 'canManageBackups'>>;
+
 /**
- * Strict Owner-only RBAC guard for backup creation and restoration.
+ * Strict RBAC predicate for backup & restore operations:
+ * - Active 'owner' (Admin / Maintenance Director)
+ * - Active 'senior_lawyer' with scope === 'all_office' and canManageBackups === true
+ */
+export function hasBackupAuthority(
+  actor: BackupActor | null | undefined
+): boolean {
+  if (!actor || actor.isActive !== true) return false;
+  if (actor.role === 'owner') return true;
+  return (
+    actor.role === 'senior_lawyer' &&
+    actor.scope === 'all_office' &&
+    actor.canManageBackups === true
+  );
+}
+
+/**
+ * Strict Owner / delegated senior_lawyer backup authority RBAC guard.
  */
 export function assertOwnerBackupAuthority(
-  actor: Pick<UserProfile, 'uid' | 'role' | 'isActive' | 'email'> | null | undefined,
+  actor: BackupActor | null | undefined,
   action: 'backup' | 'restore'
 ): void {
-  if (!actor || !actor.isActive || actor.role !== 'owner') {
+  if (!hasBackupAuthority(actor)) {
     const label = action === 'backup' ? 'إنشاء النسخ الاحتياطية' : 'استعادة النسخ الاحتياطية';
     throw new BackupSecurityError(
       'UNAUTHORIZED_BACKUP_ACTOR',
-      `غير مصرح: عملية ${label} محصورة بحساب المحامي الرئيسي (المالك) الفعّال فقط.`
+      `غير مصرح: عملية ${label} محصورة بحساب مدير النظام (Admin) أو المحامي الأول المخوّل بالنسخ الاحتياطي.`
     );
   }
 }
@@ -900,7 +920,7 @@ export function isValidFirestoreDocId(id: unknown): id is string {
  * returning success.
  */
 export async function createVerifiedEncryptedBackup(params: {
-  actor: Pick<UserProfile, 'uid' | 'email' | 'role' | 'isActive'>;
+  actor: BackupActor;
   data: CreateBackupSourceData;
   passphrase: string;
   mode?: BackupMode;
@@ -1145,7 +1165,7 @@ async function computeCompleteV3EnvelopeHash(params: {
  *   every binary attachment SHA-256 verification BEFORE returning `verified: true`.
  */
 export async function createVerifiedCompleteBackup(params: {
-  actor: Pick<UserProfile, 'uid' | 'email' | 'role' | 'isActive'>;
+  actor: BackupActor;
   data: CreateBackupSourceData;
   binaryAttachments: RawBinaryAttachmentInput[];
   passphrase: string;

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { deleteField } from 'firebase/firestore';
 import { Plus, Printer, Trash2, Edit2, Banknote, Search, FileSpreadsheet } from 'lucide-react';
 import type {
   Client,
@@ -138,15 +139,25 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const numericAmount = Number(amountJod);
-    if (Number.isNaN(numericAmount) || numericAmount < 0 || !description.trim()) return;
+    if (!Number.isFinite(numericAmount) || numericAmount < 0 || numericAmount > 100000000) {
+      setFormError('يُرجى إدخال مبلغ صحيح بين 0 و 100,000,000 دينار أردني.');
+      return;
+    }
+    if (!entryDate || !description.trim()) {
+      setFormError('يُرجى إدخال تاريخ القيد والبيان بشكل واضح.');
+      return;
+    }
     setSaving(true);
     setFormError(null);
     try {
+      const isEdit = Boolean(editing);
+      const clearOrOmit = () => (isEdit ? deleteField() : undefined);
       const id = editing ? editing.id : makeSafeId('fin');
       const linkedCase = activeCases.find((c) => c.id === caseId);
       const linkedClient = activeClients.find((c) => c.id === (clientId || linkedCase?.clientId));
       const safeType: FinancialEntryType =
         user.role === 'secretary' ? 'court_expense' : entryType;
+      const clientSnapshot = linkedClient?.fullName || linkedCase?.clientNameSnapshot || '';
 
       await saveEntity(
         user,
@@ -154,14 +165,14 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
         id,
         {
           entryType: safeType,
-          caseId: linkedCase?.id || undefined,
-          caseNumberSnapshot: linkedCase?.caseNumber || undefined,
-          clientId: linkedClient?.id || undefined,
-          clientNameSnapshot: linkedClient?.fullName || linkedCase?.clientNameSnapshot || undefined,
+          caseId: linkedCase?.id || clearOrOmit(),
+          caseNumberSnapshot: linkedCase?.caseNumber || clearOrOmit(),
+          clientId: linkedClient?.id || clearOrOmit(),
+          clientNameSnapshot: clientSnapshot || clearOrOmit(),
           amountJod: Number(numericAmount.toFixed(3)),
           entryDate,
           paymentMethod,
-          receiptNumber: receiptNumber.trim() ? cleanText(receiptNumber, 60) : undefined,
+          receiptNumber: receiptNumber.trim() ? cleanText(receiptNumber, 60) : clearOrOmit(),
           description: cleanText(description, 500),
           isReimbursableByClient,
           isDeleted: false,
@@ -404,6 +415,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
                       </div>
                       {entry.caseId && (
                         <button
+                          type="button"
                           onClick={() => onOpenCase(entry.caseId!)}
                           className="text-[11px] text-[#1E3A5F] dark:text-sky-400 hover:underline tabular-nums cursor-pointer"
                         >
@@ -526,6 +538,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
                 type="number"
                 step="0.001"
                 min="0"
+                max="100000000"
                 required
                 value={amountJod}
                 onChange={(e) => setAmountJod(e.target.value)}
@@ -595,6 +608,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
             <div>
               <label className={labelClass}>رقم سند القبض / الإيصال (اختياري)</label>
               <input
+                maxLength={60}
                 value={receiptNumber}
                 onChange={(e) => setReceiptNumber(e.target.value)}
                 placeholder="مثال: RCP-2025-018"
@@ -619,6 +633,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
               <textarea
                 rows={3}
                 required
+                maxLength={500}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="مثال: الدفعة الأولى من أتعاب الدعوى الحقوقية / رسوم تسجيل لائحة دعوى..."

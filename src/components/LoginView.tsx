@@ -4,7 +4,7 @@ import { inputClass, labelClass } from './UiPrimitives';
 
 interface LoginViewProps {
   onGoogleSignIn: () => void;
-  onPasswordSignIn: (username: string, password: string, mode: 'login' | 'register_admin') => void;
+  onPasswordSignIn: (username: string, password: string) => void;
   loading: boolean;
   errorMessage?: string | null;
   needsConsoleEnableHint?: boolean;
@@ -19,12 +19,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
 }) => {
   const [username, setUsername] = useState('Admin');
   const [password, setPassword] = useState('');
-  const [mode, setMode] = useState<'login' | 'register_admin'>('login');
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!username.trim() || !password) return;
-    onPasswordSignIn(username.trim(), password, mode);
+    onPasswordSignIn(username.trim(), password);
   };
 
   return (
@@ -57,39 +56,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 <ol className="list-decimal list-inside space-y-0.5">
                   <li>افتح لوحة Firebase Console ← Authentication ← Sign-in method.</li>
                   <li>فعّل مزوّد <strong>Email/Password</strong> ثم اضغط Save.</li>
-                  <li>عد إلى هنا واختر «تفعيل حساب Admin لأول مرة» لتسجيل كلمة المرور.</li>
+                  <li>استخدم حساباً مُنشأً مسبقاً من Firebase Authentication ← Users أو سجّل الدخول بحساب Google المصرّح به.</li>
                 </ol>
               </div>
             )}
           </div>
         )}
 
-        {/* Username + Password Form (Firebase Email/Password Auth for Trial Admin) */}
+        {/* Username + Password Form (Firebase Email/Password Auth) */}
         <form onSubmit={handleSubmit} className="space-y-3.5">
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={() => setMode('login')}
-              className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                mode === 'login'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              دخول (Admin)
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('register_admin')}
-              className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                mode === 'register_admin'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              تفعيل Admin لأول مرة
-            </button>
-          </div>
 
           <div>
             <label className={labelClass}>اسم المستخدم</label>
@@ -116,7 +91,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 type="password"
                 required
                 minLength={6}
-                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
@@ -132,11 +107,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             className="w-full py-2.5 px-4 rounded-lg bg-[#1E3A5F] hover:bg-[#162C49] text-white text-sm font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
           >
             <Lock className="w-4 h-4" />
-            {loading
-              ? 'جارٍ التحقق...'
-              : mode === 'login'
-                ? 'تسجيل الدخول باسم المستخدم'
-                : 'إنشاء وتفعيل حساب Admin الآن'}
+            {loading ? 'جارٍ التحقق...' : 'تسجيل الدخول باسم المستخدم'}
           </button>
         </form>
 

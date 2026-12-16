@@ -1,6 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
-  createUserWithEmailAndPassword,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -18,7 +17,7 @@ import {
   MODULE_REFRESH_SLICES,
   type OfficeDataSlice,
 } from './lib/firestoreService';
-import { canAccessModule } from './lib/permissions';
+import { canAccessModule, canManageBackups } from './lib/permissions';
 import {
   runActivityTriggeredDailyBackup,
   shouldTriggerAutoDailyBackupForToday,
@@ -85,6 +84,7 @@ function AppContent() {
   const [loadingData, setLoadingData] = useState(false);
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
   const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'trash' | 'backup'>('general');
+  const [settingsTabNonce, setSettingsTabNonce] = useState(0);
   const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
   const [aiPreloadCaseId, setAiPreloadCaseId] = useState<string | null>(null);
   const [aiPreloadDoc, setAiPreloadDoc] = useState<LegalDocument | null>(null);
@@ -196,7 +196,7 @@ function AppContent() {
     }
     if (
       activeModule === 'settings' &&
-      userProfile.role === 'owner' &&
+      canManageBackups(userProfile) &&
       !loadedDeferredRef.current.has('backupStatus')
     ) {
       needed.push('backupStatus');
@@ -223,7 +223,7 @@ function AppContent() {
 
   const executeBackgroundDailyBackup = useCallback(
     async (profile: UserProfile, forceRetry = false) => {
-      if (profile.role !== 'owner' || !profile.isActive) return;
+      if (!canManageBackups(profile)) return;
       if (autoBackupInFlightRef.current) return;
       autoBackupInFlightRef.current = true;
       autoBackupLastCheckMsRef.current = Date.now();
@@ -310,10 +310,10 @@ function AppContent() {
     [refreshOfficeSlices]
   );
 
-  // Trigger non-blocking automatic daily backup check on Admin's first activity of a new Jordan day
-  // (including when an already-open Admin tab resumes activity after midnight Asia/Amman).
+  // Trigger non-blocking automatic daily backup check on Admin / authorized backup manager's first activity
+  // of a new Jordan day (including when an already-open tab resumes activity after midnight Asia/Amman).
   useEffect(() => {
-    if (!userProfile || userProfile.role !== 'owner' || !userProfile.isActive) {
+    if (!userProfile || !canManageBackups(userProfile)) {
       autoBackupCheckedUidRef.current = null;
       autoBackupInFlightRef.current = false;
       approvedAmmanDateRef.current = null;
@@ -421,8 +421,7 @@ function AppContent() {
 
   const handlePasswordSignIn = async (
     username: string,
-    password: string,
-    mode: 'login' | 'register_admin'
+    password: string
   ) => {
     setSigningIn(true);
     setAuthError(null);
@@ -431,18 +430,8 @@ function AppContent() {
     const normalizedUser = username.trim().toLowerCase();
     const resolvedEmail = normalizedUser === 'admin' ? TRIAL_ADMIN_EMAIL : normalizedUser;
 
-    if (mode === 'register_admin' && resolvedEmail !== TRIAL_ADMIN_EMAIL) {
-      setAuthError('التفعيل لأول مرة مخصّص لاسم المستخدم التجريبي Admin فقط.');
-      setSigningIn(false);
-      return;
-    }
-
     try {
-      if (mode === 'register_admin') {
-        await createUserWithEmailAndPassword(auth, resolvedEmail, password);
-      } else {
-        await signInWithEmailAndPassword(auth, resolvedEmail, password);
-      }
+      await signInWithEmailAndPassword(auth, resolvedEmail, password);
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
       if (code === 'auth/operation-not-allowed') {
@@ -450,14 +439,10 @@ function AppContent() {
         setAuthError(
           'مزوّد الدخول بالبريد وكلمة المرور (Email/Password) غير مفعّل بعد في مشروع Firebase.'
         );
-      } else if (code === 'auth/email-already-in-use') {
-        setAuthError('حساب Admin مفعّل مسبقاً — انتقل إلى تبويب «دخول (Admin)» لتسجيل الدخول.');
       } else if (code === 'auth/invalid-credential' || code === 'auth/user-not-found' || code === 'auth/wrong-password') {
         setAuthError(
-          'بيانات الدخول غير صحيحة أو لم يتم تفعيل حساب Admin بعد (جرّب تبويب «تفعيل Admin لأول مرة» عند الاستخدام الأول).'
+          'بيانات الدخول غير صحيحة. يُرجى التحقق من اسم المستخدم وكلمة المرور أو الدخول بحساب Google المصرّح به.'
         );
-      } else if (code === 'auth/weak-password') {
-        setAuthError('كلمة المرور ضعيفة — يُرجى إدخال 6 أحرف على الأقل.');
       } else {
         setAuthError(err instanceof Error ? err.message : 'تعذّر تسجيل الدخول.');
       }
@@ -476,10 +461,15 @@ function AppContent() {
     autoBackupCheckedUidRef.current = null;
   };
 
-  const handleSelectModule = (mod: ModuleId) => {
+  const handleSelectModule = (
+    mod: ModuleId,
+    options?: { settingsTab?: 'general' | 'trash' | 'backup' }
+  ) => {
     if (!canAccessModule(userProfile, mod)) return;
     if (mod === 'settings') {
-      setSettingsInitialTab('general');
+      const nextTab = userProfile?.role === 'owner' ? (options?.settingsTab ?? 'general') : 'backup';
+      setSettingsInitialTab(nextTab);
+      setSettingsTabNonce((n) => n + 1);
     }
     setActiveModule(mod);
     if (mod !== 'cases') {
@@ -490,6 +480,7 @@ function AppContent() {
   const handleOpenBackupSettings = () => {
     if (!canAccessModule(userProfile, 'settings')) return;
     setSettingsInitialTab('backup');
+    setSettingsTabNonce((n) => n + 1);
     setActiveModule('settings');
   };
 
@@ -527,7 +518,7 @@ function AppContent() {
     return (
       <LoginView
         onGoogleSignIn={() => void handleGoogleSignIn()}
-        onPasswordSignIn={(u, p, m) => void handlePasswordSignIn(u, p, m)}
+        onPasswordSignIn={(u, p) => void handlePasswordSignIn(u, p)}
         loading={signingIn}
         errorMessage={authError}
         needsConsoleEnableHint={needsConsoleEnableHint}
@@ -539,8 +530,14 @@ function AppContent() {
   const activeCase = selectedCaseId ? data.cases.find((c) => c.id === selectedCaseId) : undefined;
   const officeName = data.settings?.officeName || 'مكتب المحامي حمزه الشرعة';
 
-  const handleModuleRefresh = async (moduleId: ModuleId) => {
-    const slices = MODULE_REFRESH_SLICES[moduleId] ?? CORE_OFFICE_DATA_SLICES;
+  const handleModuleRefresh = async (
+    moduleId: ModuleId,
+    customSlices?: readonly OfficeDataSlice[]
+  ) => {
+    const slices =
+      customSlices && customSlices.length > 0
+        ? customSlices
+        : MODULE_REFRESH_SLICES[moduleId] ?? CORE_OFFICE_DATA_SLICES;
     await refreshOfficeSlices(userProfile, slices);
   };
 
@@ -571,7 +568,7 @@ function AppContent() {
       refreshing={loadingData || loadingDeferred}
       onLogout={() => void handleLogout()}
     >
-      {userProfile.role === 'owner' && autoBackupBanner && !autoBackupDismissed && (
+      {canManageBackups(userProfile) && autoBackupBanner && !autoBackupDismissed && (
         <div
           className={`mb-4 p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2.5 ${
             autoBackupBanner.kind === 'failed'
@@ -660,7 +657,7 @@ function AppContent() {
             data={data}
             selectedCaseId={selectedCaseId}
             onSelectCase={setSelectedCaseId}
-            onRefresh={() => handleModuleRefresh('cases')}
+            onRefresh={(slices) => handleModuleRefresh('cases', slices)}
             onOpenAiForCase={handleOpenAiForCase}
           />
         )}
@@ -734,8 +731,9 @@ function AppContent() {
           <SettingsView
             user={userProfile}
             data={data}
-            onRefresh={() => handleModuleRefresh('settings')}
+            onRefresh={(slices) => handleModuleRefresh('settings', slices)}
             initialTab={settingsInitialTab}
+            initialTabNonce={settingsTabNonce}
           />
         )}
       </Suspense>

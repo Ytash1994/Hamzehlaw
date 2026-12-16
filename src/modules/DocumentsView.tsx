@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { deleteField } from 'firebase/firestore';
 import {
   Plus,
   Search,
@@ -46,6 +47,7 @@ import {
   parseAttachmentsJson,
   saveLocalAttachment,
   serializeAttachmentsMeta,
+  wouldAttachmentsFit,
 } from '../lib/localAttachmentsDb';
 import { canSoftDelete } from '../lib/permissions';
 import { isSafeHttpUrl } from '../lib/exportUtils';
@@ -237,6 +239,11 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
     }
 
     if (newMetas.length > 0) {
+      if (!wouldAttachmentsFit([...attachments, ...newMetas])) {
+        setUploadError('تم تجاوز الحد الأقصى لبيانات أسماء المرفقات. يُرجى تقليل عدد المرفقات أو تقصير أسمائها.');
+        e.target.value = '';
+        return;
+      }
       setAttachments((prev) => [...prev, ...newMetas]);
       setPendingUploads((prev) => [...prev, ...newUploads]);
       if (!title.trim() && newMetas.length === 1) {
@@ -269,6 +276,10 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
       storageKind: 'external_link',
       externalUrl: cleanText(trimmedUrl, 450),
     };
+    if (!wouldAttachmentsFit([...attachments, meta])) {
+      setUploadError('تم تجاوز الحد الأقصى لبيانات المرفقات والروابط لهذا المستند.');
+      return;
+    }
     setAttachments((prev) => [...prev, meta]);
     setNewLinkName('');
     setNewLinkUrl('');
@@ -308,20 +319,19 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
         return;
       }
       const url = URL.createObjectURL(stored.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.style.display = 'none';
       if (openInTab) {
-        const a = document.createElement('a');
-        a.href = url;
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 60_000);
       } else {
-        const a = document.createElement('a');
-        a.href = url;
         a.download = stored.name || att.name;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 10_000);
       }
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), openInTab ? 60_000 : 10_000);
     } catch {
       setFileAlert('تعذّر فتح أو تحميل المرفق من المخزن المحلي للمتصفح.');
     }
@@ -329,19 +339,25 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim()) {
+      setFormError('يُرجى إدخال عنوان المستند.');
+      return;
+    }
+    if (!wouldAttachmentsFit(attachments)) {
+      setFormError('تجاوزت قائمة المرفقات الحد الأقصى للحجم المسموح. يُرجى تقليل عدد المرفقات أو تقصير الروابط.');
+      return;
+    }
     setSaving(true);
     setFormError(null);
+    const uploadedNowIds: string[] = [];
     try {
       // Save newly added local files in IndexedDB
       for (const up of pendingUploads) {
         await saveLocalAttachment(up.id, up.file);
-      }
-      // Clean up removed local files
-      for (const removedId of removedLocalIds) {
-        await deleteLocalAttachment(removedId).catch(() => {});
+        uploadedNowIds.push(up.id);
       }
 
+      const isEdit = Boolean(editing);
       const linkedCase = activeCases.find((c) => c.id === caseId);
       const docId = editing ? editing.id : makeSafeId('doc');
       const assignedLawyerId = linkedCase?.assignedLawyerId || user.uid;
@@ -350,26 +366,28 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
         : 'normal';
 
       const attachmentsJson = serializeAttachmentsMeta(attachments);
-      const firstFileName = fileName.trim() || attachments[0]?.name || '';
+      const effectiveClientId = clientId || linkedCase?.clientId || '';
+      const firstFileName = attachments[0]?.name || (!isEdit ? fileName.trim() : '');
+      const clearOrOmit = () => (isEdit ? deleteField() : undefined);
 
       const payload: Record<string, unknown> = {
-        caseId: linkedCase?.id || undefined,
-        caseNumberSnapshot: linkedCase?.caseNumber || undefined,
-        clientId: clientId || linkedCase?.clientId || undefined,
+        caseId: linkedCase?.id || clearOrOmit(),
+        caseNumberSnapshot: linkedCase?.caseNumber || clearOrOmit(),
+        clientId: effectiveClientId || clearOrOmit(),
         assignedLawyerId,
         title: cleanText(title, 200),
         category,
         version: Math.max(1, Math.min(999, Number(version) || 1)),
         confidentialityLevel: safeConf,
         storageMode: storageMode === 'firebase_storage' ? 'external_link' : storageMode,
-        storagePathOrUrl: storagePathOrUrl.trim() ? cleanText(storagePathOrUrl, 600) : undefined,
-        fileName: firstFileName ? cleanText(firstFileName, 240) : undefined,
-        attachmentsJson,
+        storagePathOrUrl: storagePathOrUrl.trim() ? cleanText(storagePathOrUrl, 600) : clearOrOmit(),
+        fileName: firstFileName ? cleanText(firstFileName, 240) : clearOrOmit(),
+        attachmentsJson: attachmentsJson ?? clearOrOmit(),
         extractedTextSummary: extractedTextSummary.trim()
           ? cleanText(extractedTextSummary, 12000)
-          : undefined,
+          : clearOrOmit(),
         aiStatus: editing ? editing.aiStatus : 'never_sent',
-        retentionUntil: retentionUntil.trim() ? cleanText(retentionUntil, 32) : undefined,
+        retentionUntil: retentionUntil.trim() ? cleanText(retentionUntil, 32) : clearOrOmit(),
         isDeleted: false,
         createdBy: editing ? editing.createdBy : user.uid,
       };
@@ -385,6 +403,11 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
           : `تسجيل مستند جديد (${attachments.length} مرفقات): ${title}`
       );
 
+      // Delete removed local files ONLY after Firestore save succeeds
+      for (const removedId of removedLocalIds) {
+        await deleteLocalAttachment(removedId).catch(() => {});
+      }
+
       if (!editing && linkedCase) {
         await addTimelineEvent(
           user,
@@ -399,6 +422,9 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
       setModalOpen(false);
       await onRefresh();
     } catch (err) {
+      for (const upId of uploadedNowIds) {
+        await deleteLocalAttachment(upId).catch(() => {});
+      }
       setFormError(formatUserFriendlyError(err, 'تعذّر حفظ المستند والمرفقات. يرجى المحاولة مجدداً.'));
     } finally {
       setSaving(false);
@@ -583,6 +609,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                       <td className="py-3 px-4 text-xs">
                         {docItem.caseId ? (
                           <button
+                            type="button"
                             onClick={() => onOpenCase(docItem.caseId!)}
                             className="text-[#1E3A5F] dark:text-sky-400 hover:underline font-medium tabular-nums cursor-pointer"
                           >
@@ -595,6 +622,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                       <td className="py-3 px-4 text-xs">
                         {docAtts.length > 0 ? (
                           <button
+                            type="button"
                             onClick={() => {
                               setFileAlert(null);
                               setPreviewDoc(docItem);
@@ -718,6 +746,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
               <label className={labelClass}>عنوان المستند *</label>
               <input
                 required
+                maxLength={200}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="مثال: حافظة بينات ومستندات الدعوى الحقوقية"
@@ -749,6 +778,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
               <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2">
                 <input
                   type="text"
+                  maxLength={140}
                   value={newLinkName}
                   onChange={(e) => setNewLinkName(e.target.value)}
                   placeholder="اسم الرابط (اختياري)"
@@ -756,6 +786,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                 />
                 <input
                   type="url"
+                  maxLength={450}
                   value={newLinkUrl}
                   onChange={(e) => setNewLinkUrl(e.target.value)}
                   placeholder="أو أضف رابط سحابي https://drive.google.com/..."
@@ -875,6 +906,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
             <div>
               <label className={labelClass}>موقع الأرشيف الورقي أو المرجع (اختياري)</label>
               <input
+                maxLength={600}
                 value={storagePathOrUrl}
                 onChange={(e) => setStoragePathOrUrl(e.target.value)}
                 placeholder="مثال: خزنة القضايا الحقوقية — رف 2 — ملف 14"
@@ -920,6 +952,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
               <label className={labelClass}>ملخص نصي / مقتطفات مفهرسة (تُستخدم في البحث الداخلي)</label>
               <textarea
                 rows={3}
+                maxLength={12000}
                 value={extractedTextSummary}
                 onChange={(e) => setExtractedTextSummary(e.target.value)}
                 placeholder="ملخص أبرز بنود المستند أو النقاط القانونية الأساسية..."
@@ -1068,6 +1101,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
               previewDoc.confidentialityLevel !== 'owner_only' &&
               previewDoc.category !== 'id_document' ? (
                 <button
+                  type="button"
                   onClick={() => {
                     const target = previewDoc;
                     setPreviewDoc(null);
@@ -1084,6 +1118,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                 </span>
               )}
               <button
+                type="button"
                 onClick={() => setPreviewDoc(null)}
                 className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
               >

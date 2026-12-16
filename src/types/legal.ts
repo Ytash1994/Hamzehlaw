@@ -271,6 +271,7 @@ export interface UserProfile {
   canExport?: boolean;
   canUseAi?: boolean;
   canViewFinancials?: boolean;
+  canManageBackups?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -283,6 +284,7 @@ export interface UserInvite {
   professionalRank?: ProfessionalRank;
   scope: AccessScope;
   isActive: boolean;
+  canManageBackups?: boolean;
   invitedBy: string;
   createdAt?: unknown;
 }

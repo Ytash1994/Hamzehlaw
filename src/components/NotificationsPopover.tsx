@@ -15,7 +15,7 @@ import { canAccessModule } from '../lib/permissions';
 interface NotificationsPopoverProps {
   user: UserProfile;
   data: OfficeDataBundle;
-  onSelectModule: (m: ModuleId) => void;
+  onSelectModule: (m: ModuleId, options?: { settingsTab?: 'general' | 'trash' | 'backup' }) => void;
   onOpenCase: (caseId: string) => void;
 }
 
@@ -174,7 +174,7 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
 
     // 5. Owner governance reminders (backup > 7 days & overdue trash)
     if (user.role === 'owner') {
-      const lastBackup = data.settings?.lastBackupAt;
+      const lastBackup = data.backupStatus?.lastBackupAt || data.settings?.lastBackupAt;
       const backupOld =
         !lastBackup || (Date.now() - new Date(lastBackup).getTime()) / (1000 * 60 * 60 * 24) > 7;
       if (backupOld) {
@@ -185,7 +185,7 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
           detail: 'لم يتم أخذ نسخة احتياطية مشفّرة خلال الأيام السبعة الماضية.',
           icon: HardDriveDownload,
           onClick: () => {
-            onSelectModule('settings');
+            onSelectModule('settings', { settingsTab: 'backup' });
             setOpen(false);
           },
         });
@@ -212,7 +212,7 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
           detail: `يوجد ${overdueTrashCount} سجل جاهز للمراجعة أو الحذف النهائي.`,
           icon: Trash2,
           onClick: () => {
-            onSelectModule('settings');
+            onSelectModule('settings', { settingsTab: 'trash' });
             setOpen(false);
           },
         });

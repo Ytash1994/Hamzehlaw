@@ -25,7 +25,7 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from './firebase';
-import { normalizeArabic, timestampToMillis } from './jordanCatalog';
+import { normalizeArabic, timestampToMillis, todayIso } from './jordanCatalog';
 import { deleteLocalAttachment, parseAttachmentsJson } from './localAttachmentsDb';
 import {
   caseReferencesParty,
@@ -48,6 +48,7 @@ import {
   FIREBASE_AUTH_BACKUP_SCOPE_NOTICE_AR,
   formatAmmanDateKey,
   generateBackupId,
+  hasBackupAuthority,
   inspectBackupLocalAttachmentRefs,
   isValidFirestoreDocId,
   LEGACY_OFFICE_SETTINGS_SENSITIVE_BACKUP_KEYS,
@@ -199,13 +200,14 @@ export async function bootstrapOrLoadUserProfile(
     const ownerProfile: UserProfile = {
       uid: fbUser.uid,
       email,
-      fullName: 'المحامي حمزه الشرعة',
+      fullName: 'مدير الصيانة والنظام (Admin)',
       role: 'owner',
       scope: 'all_office',
       isActive: true,
       canExport: true,
       canUseAi: true,
       canViewFinancials: true,
+      canManageBackups: true,
     };
     try {
       await setDoc(userRef, {
@@ -240,7 +242,7 @@ export async function bootstrapOrLoadUserProfile(
         });
       }
 
-      await logAudit(ownerProfile, 'login', 'user', fbUser.uid, 'تأسيس حساب المحامي الرئيسي وتشغيل مكتب حمزه الشرعة');
+      await logAudit(ownerProfile, 'login', 'user', fbUser.uid, 'تأسيس حساب مدير الصيانة والنظام (Admin) وتشغيل مكتب المحامي حمزه الشرعة');
       return { profile: ownerProfile };
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `users/${fbUser.uid}`);
@@ -274,6 +276,9 @@ export async function bootstrapOrLoadUserProfile(
       canExport: invite.role === 'owner' || invite.role === 'senior_lawyer' || invite.role === 'accountant',
       canUseAi: invite.role !== 'accountant',
       canViewFinancials: invite.role === 'owner' || invite.role === 'accountant' || invite.role === 'senior_lawyer',
+      ...(invite.canManageBackups && invite.role === 'senior_lawyer' && invite.scope === 'all_office'
+        ? { canManageBackups: true }
+        : {}),
     };
 
     await setDoc(userRef, {
@@ -585,7 +590,7 @@ export async function loadOfficeDataSlices(
     tasks.push(
       (async () => {
         let backupStatus: BackupOperationalStatus | null = null;
-        if (role === 'owner' && user.isActive) {
+        if (hasBackupAuthority(user)) {
           try {
             const bsSnap = await getDoc(doc(firestoreInstance, 'office_backup_status', 'primary'));
             if (bsSnap.exists()) {
@@ -1058,11 +1063,28 @@ export async function restoreEntity(
   }
 }
 
-export async function syncCaseNextHearingDate(caseId: string, nextDate: string): Promise<void> {
+export async function syncCaseNextHearingDate(
+  caseId: string,
+  nextDate: string,
+  existingHearings?: Array<{ id?: string; caseId: string; hearingDate: string; status: string; isDeleted?: boolean }>
+): Promise<void> {
   if (!caseId) return;
+  const today = todayIso();
+  const candidates: string[] = [];
+  if (nextDate && nextDate >= today) {
+    candidates.push(nextDate);
+  }
+  if (Array.isArray(existingHearings)) {
+    for (const h of existingHearings) {
+      if (!h.isDeleted && h.caseId === caseId && h.status === 'scheduled' && h.hearingDate >= today) {
+        candidates.push(h.hearingDate);
+      }
+    }
+  }
+  const effectiveNextDate = candidates.length > 0 ? [...candidates].sort()[0] : nextDate;
   try {
     await updateDoc(doc(db, 'cases', caseId), {
-      nextHearingDate: nextDate,
+      nextHearingDate: effectiveNextDate,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -1664,6 +1686,8 @@ export async function exportFreshBackupSourceFromDb(
     ? { id: settingsSnap.id, ...(settingsSnap.data() as Omit<OfficeSettings, 'id'>) }
     : null;
 
+  const isOwnerActor = actor.role === 'owner';
+
   const [
     users,
     invites,
@@ -1681,15 +1705,29 @@ export async function exportFreshBackupSourceFromDb(
     financialEntries,
   ] = await Promise.all([
     fetchCollectionFromDb<UserProfile>(firestoreInstance, 'users', []),
-    fetchCollectionFromDb<UserInvite>(firestoreInstance, 'user_invites', []),
+    isOwnerActor
+      ? fetchCollectionFromDb<UserInvite>(firestoreInstance, 'user_invites', [])
+      : Promise.resolve([] as UserInvite[]),
     fetchCollectionFromDb<Client>(firestoreInstance, 'clients', []),
     fetchCollectionFromDb<Opponent>(firestoreInstance, 'opponents', []),
-    fetchCollectionFromDb<LegalCase>(firestoreInstance, 'cases', []),
+    fetchCollectionFromDb<LegalCase>(
+      firestoreInstance,
+      'cases',
+      isOwnerActor ? [] : [where('confidentialityLevel', 'in', ['normal', 'restricted'])]
+    ),
     fetchCollectionFromDb<Hearing>(firestoreInstance, 'hearings', []),
     fetchCollectionFromDb<LegalProcedure>(firestoreInstance, 'procedures', []),
-    fetchCollectionFromDb<LegalDocument>(firestoreInstance, 'documents', []),
+    fetchCollectionFromDb<LegalDocument>(
+      firestoreInstance,
+      'documents',
+      isOwnerActor ? [] : [where('confidentialityLevel', 'in', ['normal', 'restricted'])]
+    ),
     fetchCollectionFromDb<Judgment>(firestoreInstance, 'judgments', []),
-    fetchCollectionFromDb<CaseNote>(firestoreInstance, 'case_notes', []),
+    fetchCollectionFromDb<CaseNote>(
+      firestoreInstance,
+      'case_notes',
+      isOwnerActor ? [] : [where('visibility', 'in', ['case_team', 'lawyers_only'])]
+    ),
     fetchCollectionFromDb<CaseTimelineEvent>(firestoreInstance, 'case_timeline', []),
     fetchCollectionFromDb<PowerOfAttorney>(firestoreInstance, 'power_of_attorneys', []),
     fetchCollectionFromDb<OfficeTask>(firestoreInstance, 'tasks', []),
@@ -2058,6 +2096,8 @@ export async function previewRestoreImpact(
   let identicalExistingCount = 0;
   let divergentExistingCount = 0;
 
+  const isOwnerActor = actor.role === 'owner';
+
   for (const colName of RESTORABLE_BACKUP_COLLECTIONS) {
     const rawDocs = payload.collections[colName];
     const docs = Array.isArray(rawDocs) ? (rawDocs as Array<Record<string, unknown>>) : [];
@@ -2070,6 +2110,12 @@ export async function previewRestoreImpact(
 
     for (const row of docs) {
       if (!row || typeof row !== 'object' || !isValidFirestoreDocId(row.id)) continue;
+      if (
+        !isOwnerActor &&
+        (row.confidentialityLevel === 'owner_only' || row.visibility === 'owner_only')
+      ) {
+        continue;
+      }
       const snap = await getDoc(doc(firestoreInstance, colName, row.id));
       if (snap.exists()) {
         existingCount += 1;
@@ -2521,6 +2567,13 @@ export async function restoreBackupPayload(
           }
 
           const revived = reviveBackupDocumentForCollection(colName, item, actor.uid);
+          if (actor.role !== 'owner') {
+            if (exists && typeof existingSnap.data()?.createdBy === 'string') {
+              revived.createdBy = existingSnap.data()!.createdBy;
+            } else if (!exists) {
+              revived.createdBy = actor.uid;
+            }
+          }
           if (PARTY_COLLECTIONS_FOR_BACKUP.has(colName)) {
             if (exists) {
               delete revived.assignedLawyerIds;
@@ -2573,6 +2626,13 @@ export async function restoreBackupPayload(
       currentDocId = docId;
       currentBatchDocIds = undefined;
 
+      if (actor.role !== 'owner' && item.confidentialityLevel === 'owner_only') {
+        caseStats.skippedExisting += 1;
+        skippedExistingCount += 1;
+        remainingIdsByCollection.cases.delete(docId);
+        continue;
+      }
+
       const existingCaseSnap = await getDoc(doc(firestoreInstance, 'cases', docId));
       const exists = existingCaseSnap.exists();
 
@@ -2593,6 +2653,13 @@ export async function restoreBackupPayload(
       }
 
       const revived = reviveBackupDocumentForCollection('cases', item, actor.uid);
+      if (actor.role !== 'owner') {
+        if (exists && typeof existingCaseSnap.data()?.createdBy === 'string') {
+          revived.createdBy = existingCaseSnap.data()!.createdBy;
+        } else if (!exists) {
+          revived.createdBy = actor.uid;
+        }
+      }
       const prevHint = exists ? docDataToCaseSnapshot(docId, existingCaseSnap.data()) : null;
       const nextSnap = docDataToCaseSnapshot(docId, revived) ?? { id: docId, isDeleted: false };
 
@@ -2651,9 +2718,20 @@ export async function restoreBackupPayload(
 
     // PHASE 3 PRE-FLIGHT: Verify ALL child references (`cases/{caseId}` and `clients/{clientId}`)
     // across EVERY Phase 3 collection BEFORE writing a single Phase 3 document!
+    const skippedOwnerOnlyCaseIds = new Set(
+      actor.role !== 'owner'
+        ? caseDocs
+            .filter((c) => c.confidentialityLevel === 'owner_only' && typeof c.id === 'string')
+            .map((c) => String(c.id))
+        : []
+    );
+
     currentPhase = 'case_children';
     for (const colName of PHASE3_CASE_LINKED_COLLECTIONS) {
       currentCollection = colName;
+      if (actor.role !== 'owner' && colName === 'financial_entries') {
+        continue;
+      }
       const rawDocs = payload.collections[colName];
       const docs = Array.isArray(rawDocs) ? (rawDocs as Array<Record<string, unknown>>) : [];
 
@@ -2661,6 +2739,15 @@ export async function restoreBackupPayload(
         const docId = item.id as string;
         currentDocId = docId;
         currentBatchDocIds = undefined;
+
+        if (
+          actor.role !== 'owner' &&
+          (item.confidentialityLevel === 'owner_only' ||
+            item.visibility === 'owner_only' ||
+            (typeof item.caseId === 'string' && skippedOwnerOnlyCaseIds.has(item.caseId.trim())))
+        ) {
+          continue;
+        }
 
         const linkedCaseId = typeof item.caseId === 'string' ? item.caseId.trim() : '';
         if (linkedCaseId || COLLECTIONS_REQUIRING_CASE_ID.has(colName)) {
@@ -2706,6 +2793,16 @@ export async function restoreBackupPayload(
       const docs = Array.isArray(rawDocs) ? (rawDocs as Array<Record<string, unknown>>) : [];
       const stats = perCollectionMap.get(colName)!;
 
+      if (actor.role !== 'owner' && colName === 'financial_entries') {
+        for (const item of docs) {
+          const docId = item.id as string;
+          stats.skippedExisting += 1;
+          skippedExistingCount += 1;
+          remainingIdsByCollection[colName].delete(docId);
+        }
+        continue;
+      }
+
       for (let i = 0; i < docs.length; i += 200) {
         const slice = docs.slice(i, i + 200);
         const batch = writeBatch(firestoreInstance);
@@ -2716,6 +2813,18 @@ export async function restoreBackupPayload(
           const docId = item.id as string;
           currentDocId = docId;
           currentBatchDocIds = undefined;
+
+          if (
+            actor.role !== 'owner' &&
+            (item.confidentialityLevel === 'owner_only' ||
+              item.visibility === 'owner_only' ||
+              (typeof item.caseId === 'string' && skippedOwnerOnlyCaseIds.has(item.caseId.trim())))
+          ) {
+            stats.skippedExisting += 1;
+            skippedExistingCount += 1;
+            remainingIdsByCollection[colName].delete(docId);
+            continue;
+          }
 
           const targetRef = doc(firestoreInstance, colName, docId);
           const existingSnap = await getDoc(targetRef);
@@ -2733,7 +2842,36 @@ export async function restoreBackupPayload(
             continue;
           }
 
+          // `case_notes` non-owner updates are restricted to the original author with identical visibility
+          if (
+            actor.role !== 'owner' &&
+            colName === 'case_notes' &&
+            exists &&
+            (existingSnap.data()?.createdBy !== actor.uid ||
+              existingSnap.data()?.visibility !== item.visibility)
+          ) {
+            stats.skippedExisting += 1;
+            skippedExistingCount += 1;
+            remainingIdsByCollection[colName].delete(docId);
+            continue;
+          }
+
           const revived = reviveBackupDocumentForCollection(colName, item, actor.uid);
+          if (actor.role !== 'owner') {
+            if (colName === 'tasks') {
+              if (exists && typeof existingSnap.data()?.assignedByUserId === 'string') {
+                revived.assignedByUserId = existingSnap.data()!.assignedByUserId;
+              } else if (!exists) {
+                revived.assignedByUserId = actor.uid;
+              }
+            } else if (colName !== 'case_timeline') {
+              if (exists && typeof existingSnap.data()?.createdBy === 'string') {
+                revived.createdBy = existingSnap.data()!.createdBy;
+              } else if (!exists) {
+                revived.createdBy = actor.uid;
+              }
+            }
+          }
           batch.set(targetRef, stripUndefined(revived), exists ? { merge: true } : {});
           batchOps += 1;
           batchPendingIds.push({ id: docId, op: exists ? 'merged' : 'created' });
@@ -2761,13 +2899,13 @@ export async function restoreBackupPayload(
       }
     }
 
-    // PHASE 4: Restore office_settings/primary last (stripping all legacy sensitive backup fields!)
+    // PHASE 4: Restore office_settings/primary last (Admin/owner only, stripping legacy sensitive backup fields)
     currentPhase = 'office_settings';
     currentCollection = 'office_settings';
     currentDocId = 'primary';
     currentBatchDocIds = undefined;
     let officeSettingsRestored = false;
-    if (payload.officeSettings && typeof payload.officeSettings === 'object') {
+    if (actor.role === 'owner' && payload.officeSettings && typeof payload.officeSettings === 'object') {
       const settingsRef = doc(firestoreInstance, 'office_settings', 'primary');
       const existingSettingsSnap = await getDoc(settingsRef);
       if (!existingSettingsSnap.exists() || mode === 'merge_existing') {
@@ -2922,9 +3060,16 @@ export async function exportCompleteBackupSourceFromDb(
   const base = await exportFreshBackupSourceFromDb(actor, firestoreInstance);
   await yieldToMainThread();
 
+  const isOwnerActor = actor.role === 'owner';
   const [aiInteractions, auditLogs] = await Promise.all([
-    fetchCollectionFromDb<AiInteraction>(firestoreInstance, 'ai_interactions', []),
-    fetchCollectionFromDb<AuditLog>(firestoreInstance, 'audit_logs', []),
+    fetchCollectionFromDb<AiInteraction>(
+      firestoreInstance,
+      'ai_interactions',
+      isOwnerActor ? [] : [where('userId', '==', actor.uid)]
+    ),
+    isOwnerActor
+      ? fetchCollectionFromDb<AuditLog>(firestoreInstance, 'audit_logs', [])
+      : Promise.resolve([] as AuditLog[]),
   ]);
 
   // Fetch `party_assignment_ledgers` via single-doc `getDoc` (preserving `allow list: if false`!)
@@ -2972,14 +3117,14 @@ export async function exportCompleteBackupSourceFromDb(
 }
 
 /**
- * Loads recent Owner-only backup run execution records from `backup_runs`.
+ * Loads recent backup run execution records from `backup_runs`.
  */
 export async function loadRecentBackupRuns(
   actor: UserProfile,
   maxCount = 15,
   firestoreInstance: Firestore = db
 ): Promise<BackupRunRecord[]> {
-  if (actor.role !== 'owner' || actor.isActive !== true) {
+  if (!hasBackupAuthority(actor)) {
     return [];
   }
   const safeLimit = Math.max(1, maxCount);
@@ -3191,11 +3336,16 @@ export async function previewCompleteRestoreImpact(
     return { existing, fresh };
   };
 
+  const isOwnerActor = actor.role === 'owner';
   const [usersStats, invitesStats, aiStats, auditStats] = await Promise.all([
     countExisting('users', usersArr, 'uid'),
-    countExisting('user_invites', invitesArr, 'email'),
-    countExisting('ai_interactions', aiArr, 'id'),
-    countExisting('audit_logs', auditArr, 'id'),
+    isOwnerActor ? countExisting('user_invites', invitesArr, 'email') : Promise.resolve({ existing: 0, fresh: 0 }),
+    countExisting(
+      'ai_interactions',
+      isOwnerActor ? aiArr : aiArr.filter((row) => row.userId === actor.uid),
+      'id'
+    ),
+    isOwnerActor ? countExisting('audit_logs', auditArr, 'id') : Promise.resolve({ existing: 0, fresh: 0 }),
   ]);
 
   // Preview embedded IndexedDB binary attachments
@@ -3284,6 +3434,7 @@ const ALLOWED_USER_PROFILE_RESTORE_KEYS = new Set([
   'canExport',
   'canUseAi',
   'canViewFinancials',
+  'canManageBackups',
   'createdAt',
   'updatedAt',
 ]);
@@ -3295,6 +3446,7 @@ const ALLOWED_USER_INVITE_RESTORE_KEYS = new Set([
   'professionalRank',
   'scope',
   'isActive',
+  'canManageBackups',
   'invitedBy',
   'createdAt',
 ]);
@@ -3373,12 +3525,17 @@ export async function restoreCompleteBackup(
   });
 
   // Phase 4b: Restore team metadata (users & user_invites) + ai_interactions + audit_logs
+  const isOwnerActor = actor.role === 'owner';
   let usersRestored = 0;
   let usersSkipped = 0;
   const usersArr = Array.isArray(payload.teamMetadataSnapshot?.users)
     ? payload.teamMetadataSnapshot.users
     : [];
   for (const rawUser of usersArr) {
+    if (!isOwnerActor) {
+      usersSkipped += 1;
+      continue;
+    }
     const uid =
       typeof rawUser.uid === 'string' && rawUser.uid.trim()
         ? rawUser.uid.trim()
@@ -3411,6 +3568,10 @@ export async function restoreCompleteBackup(
     ? payload.teamMetadataSnapshot.invites
     : [];
   for (const rawInvite of invitesArr) {
+    if (!isOwnerActor) {
+      invitesSkipped += 1;
+      continue;
+    }
     const inviteId =
       typeof rawInvite.id === 'string' && rawInvite.id.trim()
         ? rawInvite.id.trim()
@@ -3440,6 +3601,10 @@ export async function restoreCompleteBackup(
     ? payload.extraCollections.ai_interactions
     : [];
   for (const rawAi of aiArr) {
+    if (!isOwnerActor && rawAi.userId !== actor.uid) {
+      aiInteractionsSkipped += 1;
+      continue;
+    }
     const docId = typeof rawAi.id === 'string' ? rawAi.id.trim() : '';
     if (!docId || !isValidFirestoreDocId(docId)) continue;
     const targetRef = doc(firestoreInstance, 'ai_interactions', docId);
@@ -3466,6 +3631,10 @@ export async function restoreCompleteBackup(
     ? payload.extraCollections.audit_logs
     : [];
   for (const rawAudit of auditArr) {
+    if (!isOwnerActor) {
+      auditLogsSkipped += 1;
+      continue;
+    }
     const docId = typeof rawAudit.id === 'string' ? rawAudit.id.trim() : '';
     if (!docId || !isValidFirestoreDocId(docId)) continue;
     const targetRef = doc(firestoreInstance, 'audit_logs', docId);

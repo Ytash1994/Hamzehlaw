@@ -116,9 +116,29 @@ export function parseAttachmentsJson(raw: string | undefined): DocumentAttachmen
   }
 }
 
+export const ATTACHMENT_META_MAX_CHARS = 5950;
+
+export function wouldAttachmentsFit(items: DocumentAttachmentMeta[]): boolean {
+  if (items.length > 15) return false;
+  return JSON.stringify(items).length <= ATTACHMENT_META_MAX_CHARS;
+}
+
 export function serializeAttachmentsMeta(items: DocumentAttachmentMeta[]): string | undefined {
   if (items.length === 0) return undefined;
-  return JSON.stringify(items.slice(0, 15)).slice(0, 5950);
+  const bounded = items.slice(0, 15);
+  const full = JSON.stringify(bounded);
+  if (full.length <= ATTACHMENT_META_MAX_CHARS) return full;
+
+  const fitted: DocumentAttachmentMeta[] = [];
+  for (const item of bounded) {
+    const candidate = [...fitted, item];
+    if (JSON.stringify(candidate).length <= ATTACHMENT_META_MAX_CHARS) {
+      fitted.push(item);
+    } else {
+      break;
+    }
+  }
+  return fitted.length > 0 ? JSON.stringify(fitted) : undefined;
 }
 
 export function blobToBase64(blob: Blob): Promise<string> {
