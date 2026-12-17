@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { deleteField } from 'firebase/firestore';
-import { Plus, CheckCircle2, Edit2, Trash2, Calculator, AlertCircle } from 'lucide-react';
+import { Plus, CheckCircle2, Edit2, Trash2, Calculator, AlertCircle, MessageSquareText } from 'lucide-react';
 import type {
   LegalProcedure,
   ModuleNavigationOptions,
@@ -32,6 +32,7 @@ interface ProceduresViewProps {
   data: OfficeDataBundle;
   onRefresh: () => Promise<void>;
   onOpenCase: (caseId: string) => void;
+  onOpenSmsParser?: () => void;
   navIntent?: ModuleNavigationOptions | null;
   navIntentNonce?: number;
 }
@@ -41,6 +42,7 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({
   data,
   onRefresh,
   onOpenCase,
+  onOpenSmsParser,
   navIntent,
   navIntentNonce = 0,
 }) => {
@@ -303,15 +305,27 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={openNew}
-          disabled={activeCases.length === 0}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer disabled:opacity-50 whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          إضافة إجراء قانوني
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {user.role !== 'accountant' && onOpenSmsParser && (
+            <button
+              type="button"
+              onClick={onOpenSmsParser}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold clay-btn-secondary rounded-xl cursor-pointer whitespace-nowrap"
+            >
+              <MessageSquareText className="w-3.5 h-3.5 text-[#9E4735] dark:text-[#D2A35A]" />
+              استيراد من رسالة محكمة
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={openNew}
+            disabled={activeCases.length === 0}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer disabled:opacity-50 whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            إضافة إجراء قانوني
+          </button>
+        </div>
       </div>
 
       {items.length === 0 ? (

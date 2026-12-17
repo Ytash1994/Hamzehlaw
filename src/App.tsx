@@ -42,6 +42,7 @@ const HearingsView = lazy(() => import('./modules/HearingsView').then((m) => ({ 
 const ProceduresView = lazy(() => import('./modules/ProceduresView').then((m) => ({ default: m.ProceduresView })));
 const DocumentsView = lazy(() => import('./modules/DocumentsView').then((m) => ({ default: m.DocumentsView })));
 const PoaView = lazy(() => import('./modules/PoaView').then((m) => ({ default: m.PoaView })));
+const MojPortalView = lazy(() => import('./modules/MojPortalView').then((m) => ({ default: m.MojPortalView })));
 const TasksView = lazy(() => import('./modules/TasksView').then((m) => ({ default: m.TasksView })));
 const FinancesView = lazy(() => import('./modules/FinancesView').then((m) => ({ default: m.FinancesView })));
 const ReportsView = lazy(() => import('./modules/ReportsView').then((m) => ({ default: m.ReportsView })));
@@ -514,6 +515,21 @@ function AppContent() {
     setActiveModule('ai_assistant');
   };
 
+  const handleOpenMojForCase = (caseId: string) => {
+    handleSelectModule('moj_studio', {
+      mojTab: 'studio',
+      mojPreloadCaseId: caseId,
+      submenuKey: 'moj:studio',
+    });
+  };
+
+  const handleOpenSmsParser = () => {
+    handleSelectModule('moj_studio', {
+      mojTab: 'parser',
+      submenuKey: 'moj:parser',
+    });
+  };
+
   if (!authReady) {
     return (
       <div className="min-h-screen clay-canvas-bg flex items-center justify-center p-6" dir="rtl">
@@ -673,6 +689,7 @@ function AppContent() {
             onSelectCase={setSelectedCaseId}
             onRefresh={(slices) => handleModuleRefresh('cases', slices)}
             onOpenAiForCase={handleOpenAiForCase}
+            onOpenMojForCase={handleOpenMojForCase}
             navIntent={navIntent}
             navIntentNonce={navIntentNonce}
           />
@@ -683,6 +700,7 @@ function AppContent() {
             data={data}
             onRefresh={() => handleModuleRefresh('hearings')}
             onOpenCase={handleOpenCase}
+            onOpenSmsParser={handleOpenSmsParser}
             navIntent={navIntent}
             navIntentNonce={navIntentNonce}
           />
@@ -693,6 +711,7 @@ function AppContent() {
             data={data}
             onRefresh={() => handleModuleRefresh('procedures')}
             onOpenCase={handleOpenCase}
+            onOpenSmsParser={handleOpenSmsParser}
             navIntent={navIntent}
             navIntentNonce={navIntentNonce}
           />
@@ -715,6 +734,18 @@ function AppContent() {
             onRefresh={() => handleModuleRefresh('poa')}
             navIntent={navIntent}
             navIntentNonce={navIntentNonce}
+          />
+        )}
+        {effectiveModule === 'moj_studio' && (
+          <MojPortalView
+            user={userProfile}
+            data={data}
+            onRefresh={() => handleModuleRefresh('moj_studio')}
+            navIntent={navIntent}
+            navIntentNonce={navIntentNonce}
+            onSyncSubmenu={(tab) => {
+              setActiveSubmenuKey(tab === 'overview' ? null : `moj:${tab}`);
+            }}
           />
         )}
         {effectiveModule === 'tasks' && (

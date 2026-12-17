@@ -156,6 +156,7 @@ export function canAccessModule(user: UserProfile | null, moduleId: ModuleId): b
     case 'hearings':
     case 'procedures':
     case 'poa':
+    case 'moj_studio':
       return role !== 'accountant';
     case 'documents':
       return role !== 'accountant' || isOfficeWide(user); // Office-wide accountant sees receipt docs

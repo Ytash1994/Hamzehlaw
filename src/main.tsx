@@ -43,10 +43,10 @@ function RootRouter() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6" dir="rtl">
+        <div className="min-h-screen clay-canvas-bg flex items-center justify-center p-6" dir="rtl">
           <div className="text-center space-y-2">
-            <div className="w-8 h-8 border-2 border-[#1E3A5F] border-t-transparent rounded-full animate-spin mx-auto" />
-            <p className="text-xs text-slate-600 dark:text-slate-400">جارٍ تحميل بوابة Law2...</p>
+            <div className="w-8 h-8 border-2 border-[#9E4735] border-t-transparent rounded-full animate-spin mx-auto" />
+            <p className="text-xs text-[#6E5F5A] dark:text-[#B6A69E]">جارٍ تحميل بوابة العدل واللوائح...</p>
           </div>
         </div>
       }

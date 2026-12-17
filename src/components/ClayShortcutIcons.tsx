@@ -225,3 +225,41 @@ export const ClayAiPenIcon: React.FC<IconProps> = ({ className = 'w-11 h-11' }) 
     <path d="M47 38 L48.1 40.9 L51 42 L48.1 43.1 L47 46 L45.9 43.1 L43 42 L45.9 40.9 Z" fill="#9E4735" />
   </svg>
 );
+
+/** 9. بوابة العدل واللوائح — ميزان القضاء مع لائحة مختومة */
+export const ClayMojPortalIcon: React.FC<IconProps> = ({ className = 'w-11 h-11' }) => (
+  <svg viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+    <defs>
+      <linearGradient id="clayMojBronze" x1="10" y1="10" x2="48" y2="52" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#E9C27B" />
+        <stop offset="55%" stopColor="#B6833A" />
+        <stop offset="100%" stopColor="#85581E" />
+      </linearGradient>
+      <linearGradient id="clayMojPaper" x1="28" y1="22" x2="54" y2="54" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#FFFDF9" />
+        <stop offset="100%" stopColor="#E7D7C5" />
+      </linearGradient>
+      <linearGradient id="clayMojSeal" x1="36" y1="36" x2="54" y2="54" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#BD5E4A" />
+        <stop offset="100%" stopColor="#893626" />
+      </linearGradient>
+    </defs>
+    {/* Pedestal & Balance */}
+    <rect x="21" y="13" width="3.8" height="34" rx="1.9" fill="url(#clayMojBronze)" />
+    <rect x="13" y="45" width="20" height="5" rx="2.5" fill="url(#clayMojBronze)" />
+    <circle cx="23" cy="12" r="3" fill="#E9C27B" />
+    <rect x="9" y="16" width="28" height="3" rx="1.5" fill="url(#clayMojBronze)" />
+    <path d="M12 19 L7.5 29 H16.5 L12 19Z" stroke="#9B6C28" strokeWidth="1.5" strokeLinejoin="round" />
+    <path d="M7 29 C7 32.3 17 32.3 17 29 Z" fill="url(#clayMojBronze)" />
+    <path d="M34 19 L29.5 29 H38.5 L34 19Z" stroke="#9B6C28" strokeWidth="1.5" strokeLinejoin="round" />
+    <path d="M29 29 C29 32.3 39 32.3 39 29 Z" fill="url(#clayMojBronze)" />
+    {/* Legal Filing Sheet */}
+    <rect x="30" y="22" width="24" height="30" rx="5" fill="url(#clayMojPaper)" stroke="#CBB3A0" strokeWidth="1.3" />
+    <rect x="34.5" y="28" width="15" height="2.8" rx="1.4" fill="#9E4735" opacity="0.75" />
+    <rect x="34.5" y="34" width="12" height="2.6" rx="1.3" fill="#C4AD9D" />
+    <rect x="34.5" y="39.5" width="9" height="2.6" rx="1.3" fill="#C4AD9D" />
+    {/* Wax Seal */}
+    <circle cx="48" cy="46" r="7.5" fill="url(#clayMojSeal)" />
+    <path d="M45.5 46 L47.3 47.8 L50.8 44.3" stroke="#FFF9F2" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);

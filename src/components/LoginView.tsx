@@ -166,7 +166,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 }}
                 className="w-full py-2 px-3 rounded-xl clay-recessed hover:brightness-95 text-xs font-semibold text-[#9E4735] dark:text-[#E5937F] transition-all cursor-pointer"
               >
-                فتح المشروع الفرعي المستقل: Law2 (بوابة وزارة العدل)
+                فتح أدوات وزارة العدل السريعة (دون مزامنة المكتب)
               </button>
             </div>
           </div>

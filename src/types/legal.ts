@@ -17,6 +17,7 @@ export type ModuleId =
   | 'procedures'
   | 'documents'
   | 'poa'
+  | 'moj_studio'
   | 'tasks'
   | 'finances'
   | 'reports'
@@ -612,5 +613,8 @@ export interface ModuleNavigationOptions {
   openCreate?: boolean;
   openCalculator?: boolean;
   submenuKey?: string;
+  mojTab?: 'overview' | 'studio' | 'parser' | 'manuals';
+  mojPreloadCaseId?: string;
+  mojTrack?: import('../law2/types').MojServiceTrack;
 }
 

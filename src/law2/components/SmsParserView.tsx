@@ -14,6 +14,7 @@ import {
   saveEntity,
   syncCaseNextHearingDate,
 } from '../../lib/firestoreService';
+import { inputClass, labelClass } from '../../components/UiPrimitives';
 import type { Hearing, LegalProcedure, OfficeDataBundle, UserProfile } from '../../types/legal';
 import type { Law2DraftInput } from '../docGenerator';
 import {
@@ -77,7 +78,7 @@ export function SmsParserView({
 
   const handleSaveToOfficeFirestore = async () => {
     if (!officeUser || !matchedOfficeCase) {
-      setSaveError('اختر قضية من مكتبك (وتأكد من تسجيل دخولك في النظام الرئيسي) لحفظ الموعد في قاعدة البيانات.');
+      setSaveError('اختر قضية من مكتبك (وتأكد من تسجيل دخولك) لحفظ الموعد في قاعدة البيانات.');
       return;
     }
     setSavingToOffice(true);
@@ -108,7 +109,7 @@ export function SmsParserView({
           id,
           payload as unknown as Record<string, unknown>,
           true,
-          `جدولة جلسة (${effectiveTargetDate}) للقضية ${matchedOfficeCase.caseNumber} من Law2`
+          `جدولة جلسة (${effectiveTargetDate}) للقضية ${matchedOfficeCase.caseNumber} من محوّل رسائل المحاكم`
         );
         await syncCaseNextHearingDate(matchedOfficeCase.id, effectiveTargetDate);
         await addTimelineEvent(
@@ -116,7 +117,7 @@ export function SmsParserView({
           matchedOfficeCase.id,
           matchedOfficeCase.assignedLawyerId,
           'hearing_added',
-          `إضافة جلسة بتاريخ ${effectiveTargetDate} عبر محوّل إشعارات وزارة العدل (Law2)`,
+          `إضافة جلسة بتاريخ ${effectiveTargetDate} عبر محوّل إشعارات وزارة العدل`,
           id
         );
         setSaveMessage(
@@ -152,14 +153,14 @@ export function SmsParserView({
           id,
           payload as unknown as Record<string, unknown>,
           true,
-          `إضافة مهلة (${effectiveTargetDate}) للقضية ${matchedOfficeCase.caseNumber} من Law2`
+          `إضافة مهلة (${effectiveTargetDate}) للقضية ${matchedOfficeCase.caseNumber} من محوّل رسائل المحاكم`
         );
         await addTimelineEvent(
           officeUser,
           matchedOfficeCase.id,
           matchedOfficeCase.assignedLawyerId,
           'procedure_added',
-          `إضافة إجراء/مهلة (${payload.title}) بتاريخ استحقاق ${effectiveTargetDate} من Law2`,
+          `إضافة إجراء/مهلة (${payload.title}) بتاريخ استحقاق ${effectiveTargetDate} عبر محوّل إشعارات وزارة العدل`,
           id
         );
         setSaveMessage(
@@ -202,37 +203,37 @@ export function SmsParserView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
-            محوّل رسائل وزارة العدل (SMS) ونص الاستعلام إلى مواعيد ومهل قانونية
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            ألصق أي رسالة SMS من المحكمة أو نصاً منسوخاً من صفحة الاستعلام، فيستخرج النظام تلقائياً رقم الدعوى، الموعد، فاتورة eFAWATEERcom، وآخر يوم قانوني للطعن ويحفظها في تقويمك أو مكتبك بضغطة زر.
+          <h2 className="text-lg font-bold text-[#2C2422] dark:text-[#F5EDE4]">
+            محوّل رسائل المحاكم ونص الاستعلام إلى مواعيد ومهل قانونية
+          </h2>
+          <p className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] mt-1">
+            ألصق أي رسالة نصية من المحكمة أو نصاً منسوخاً من صفحة الاستعلام، فيستخرج النظام تلقائياً رقم الدعوى، الموعد، فاتورة eFAWATEERcom، وآخر يوم قانوني للطعن ويحفظها في جلسات أو إجراءات مكتبك بضغطة زر.
           </p>
         </div>
         <a
           href="https://old-services.moj.gov.jo/Search"
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold clay-btn-secondary rounded-xl whitespace-nowrap shrink-0"
         >
-          <ExternalLink className="w-3.5 h-3.5" />
-          فتح بوابة الاستعلام الرسمية (MOJ)
+          <ExternalLink className="w-3.5 h-3.5 text-[#9E4735] dark:text-[#D2A35A]" />
+          فتح بوابة الاستعلام الرسمية
         </a>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Input Box */}
-        <div className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+        <div className="lg:col-span-6 clay-card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="text-sm font-bold text-slate-900 dark:text-slate-100">
+            <label className="text-sm font-bold text-[#2C2422] dark:text-[#F5EDE4]">
               ألصق نص الرسالة أو نتيجة الاستعلام هنا
             </label>
             <button
               type="button"
               onClick={() => setRawText('')}
-              className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
+              className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] hover:text-[#9E4735] dark:hover:text-[#F5EDE4] cursor-pointer"
             >
               مسح النص
             </button>
@@ -247,11 +248,11 @@ export function SmsParserView({
               setSaveError(null);
             }}
             placeholder="مثال: تم تحديد موعد الجلسة القادمة في القضية رقم 4821/2025 لدى محكمة صلح حقوق عمان بتاريخ 2026-04-22 الساعة 09:30..."
-            className="w-full p-3.5 text-sm leading-relaxed bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#143354]"
+            className={`${inputClass} leading-relaxed`}
           />
 
-          <div className="space-y-1.5">
-            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <div className="space-y-2">
+            <p className="text-[11px] font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">
               جرّب أمثلة واقعية بضغطة واحدة:
             </p>
             <div className="flex flex-wrap gap-2">
@@ -264,7 +265,7 @@ export function SmsParserView({
                     setSaveMessage(null);
                     setSaveError(null);
                   }}
-                  className="px-3 py-1.5 text-xs bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg transition-colors cursor-pointer"
+                  className="px-3 py-1.5 text-xs font-medium clay-recessed text-[#4E3F3B] dark:text-[#DFD1C8] hover:brightness-95 rounded-xl transition-all cursor-pointer"
                 >
                   {ex.label}
                 </button>
@@ -274,42 +275,42 @@ export function SmsParserView({
         </div>
 
         {/* Extracted Result & 1-Click Actions */}
-        <div className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-5">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+        <div className="lg:col-span-6 clay-card p-5 space-y-5">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
             <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[#143354] dark:text-amber-400" />
-              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              <Sparkles className="w-4 h-4 text-[#9E4735] dark:text-[#D2A35A]" />
+              <h3 className="text-sm font-bold text-[#2C2422] dark:text-[#F5EDE4]">
                 البيانات المستخرجة تلقائياً
-              </h2>
+              </h3>
             </div>
-            <span className="text-xs font-semibold text-[#143354] dark:text-amber-400">
+            <span className="text-xs font-semibold text-[#9E4735] dark:text-[#E2B976]">
               {parsed.eventKindLabel}
             </span>
           </div>
 
           <div className="grid grid-cols-2 gap-4 text-xs">
             <div>
-              <span className="text-slate-500 dark:text-slate-400 block">رقم الدعوى والسنة</span>
-              <span className="text-sm font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 mt-0.5 block">
+              <span className="text-[#6E5F5A] dark:text-[#B6A69E] block">رقم الدعوى والسنة</span>
+              <span className="text-sm font-mono font-bold tabular-nums text-[#2C2422] dark:text-[#F5EDE4] mt-0.5 block">
                 {parsed.caseNumber ? `${parsed.caseNumber}/${parsed.caseYear ?? ''}` : 'غير مذكور'}
               </span>
             </div>
             <div>
-              <span className="text-slate-500 dark:text-slate-400 block">المحكمة / الدائرة</span>
-              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 mt-0.5 block">
+              <span className="text-[#6E5F5A] dark:text-[#B6A69E] block">المحكمة / الدائرة</span>
+              <span className="text-sm font-semibold text-[#2C2422] dark:text-[#F5EDE4] mt-0.5 block">
                 {parsed.courtName || 'غير محددة في النص'}
               </span>
             </div>
             <div>
-              <span className="text-slate-500 dark:text-slate-400 block">التاريخ والوقت المستخرج</span>
-              <span className="text-sm font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 mt-0.5 block">
+              <span className="text-[#6E5F5A] dark:text-[#B6A69E] block">التاريخ والوقت المستخرج</span>
+              <span className="text-sm font-mono font-bold tabular-nums text-[#2C2422] dark:text-[#F5EDE4] mt-0.5 block">
                 {parsed.extractedDate || '—'}
                 {parsed.extractedTime ? ` · ${parsed.extractedTime}` : ''}
               </span>
             </div>
             <div>
-              <span className="text-slate-500 dark:text-slate-400 block">فاتورة eFAWATEERcom</span>
-              <span className="text-sm font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100 mt-0.5 block">
+              <span className="text-[#6E5F5A] dark:text-[#B6A69E] block">فاتورة eFAWATEERcom</span>
+              <span className="text-sm font-mono font-bold tabular-nums text-[#2C2422] dark:text-[#F5EDE4] mt-0.5 block">
                 {parsed.efawateercomRef || '—'}
                 {typeof parsed.feeAmountJod === 'number'
                   ? ` (${formatJod(parsed.feeAmountJod)})`
@@ -319,16 +320,16 @@ export function SmsParserView({
           </div>
 
           {parsed.calculatedDeadlineDate && (
-            <div className="p-3.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 space-y-1">
+            <div className="p-3.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-300/70 dark:border-amber-700/50 space-y-1">
               <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
                 {parsed.suggestedDeadlineLabel}
               </div>
-              <div className="text-base font-mono font-bold tabular-nums text-amber-900 dark:text-amber-300">
+              <div className="text-base font-mono font-bold tabular-nums text-[#9E4735] dark:text-[#E2B976]">
                 آخر موعد قانوني: {parsed.calculatedDeadlineDate} ({parsed.calculatedDeadlineWeekday})
               </div>
               {parsed.shiftedForWeekend && (
                 <div className="text-[11px] text-amber-800 dark:text-amber-400">
-                  تم ترحيل التاريخ تلقائياً ليوم الأحد لتجنب عطلة الجمعة/السبت.
+                  تم ترحيل التاريخ تلقائياً ليوم الأحد لتجنب عطلة الجمعة والسبت.
                 </div>
               )}
             </div>
@@ -336,15 +337,15 @@ export function SmsParserView({
 
           {/* Save directly to Office Firestore when logged in */}
           {officeUser && activeCases.length > 0 && (
-            <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                ربط وحفظ مباشر في ملفات «مكتبي القانوني» (سحابي):
+            <div className="pt-4 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 space-y-3">
+              <label className={labelClass}>
+                ربط وحفظ مباشر في تقويم وإجراءات المكتب:
               </label>
               <div className="flex flex-col sm:flex-row gap-2">
                 <select
                   value={matchedOfficeCase?.id ?? ''}
                   onChange={(e) => setSelectedCaseId(e.target.value)}
-                  className="flex-1 px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                  className={`${inputClass} flex-1 text-xs`}
                 >
                   <option value="">اختر القضية في مكتبك...</option>
                   {activeCases.map((c) => (
@@ -357,7 +358,7 @@ export function SmsParserView({
                   type="button"
                   disabled={savingToOffice || !matchedOfficeCase}
                   onClick={() => void handleSaveToOfficeFirestore()}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#143354] hover:bg-[#0F2740] rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold clay-btn-primary rounded-xl whitespace-nowrap cursor-pointer disabled:opacity-50"
                 >
                   <Save className="w-3.5 h-3.5" />
                   {savingToOffice
@@ -371,31 +372,31 @@ export function SmsParserView({
           )}
 
           {saveMessage && (
-            <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400">
+            <div className="flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-400">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{saveMessage}</span>
             </div>
           )}
-          {saveError && <div className="text-xs text-red-700 dark:text-red-400">{saveError}</div>}
+          {saveError && <div className="text-xs font-medium text-red-700 dark:text-red-400">{saveError}</div>}
 
           {/* Always-Available Instant Actions */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap gap-2.5">
+          <div className="pt-4 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex flex-wrap gap-2.5">
             <button
               type="button"
               onClick={handleDownloadIcs}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#143354] hover:bg-[#0F2740] rounded-lg transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold clay-btn-primary rounded-xl cursor-pointer"
             >
               <CalendarPlus className="w-3.5 h-3.5" />
-              تنزيل تذكير لتقويم الهاتف / Google (.ics)
+              تنزيل تذكير للتقويم (.ics)
             </button>
 
             <button
               type="button"
               onClick={handleOpenInStudio}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold clay-btn-secondary rounded-xl cursor-pointer"
             >
-              <FilePenLine className="w-3.5 h-3.5" />
-              تجهيز لائحة / طعن لهذه القضية فوراً
+              <FilePenLine className="w-3.5 h-3.5 text-[#9E4735] dark:text-[#D2A35A]" />
+              تجهيز لائحة أو طعن لهذه القضية
             </button>
           </div>
         </div>

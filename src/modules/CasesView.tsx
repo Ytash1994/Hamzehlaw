@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { deleteField } from 'firebase/firestore';
 import {
+  Landmark,
   Plus,
   Search,
   ArrowRight,
@@ -109,6 +110,7 @@ interface CasesViewProps {
   onSelectCase: (id: string | null) => void;
   onRefresh: (slices?: readonly OfficeDataSlice[]) => Promise<void>;
   onOpenAiForCase: (caseId: string) => void;
+  onOpenMojForCase?: (caseId: string) => void;
   navIntent?: ModuleNavigationOptions | null;
   navIntentNonce?: number;
 }
@@ -130,6 +132,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
   onSelectCase,
   onRefresh,
   onOpenAiForCase,
+  onOpenMojForCase,
   navIntent,
   navIntentNonce = 0,
 }) => {
@@ -1259,6 +1262,16 @@ export const CasesView: React.FC<CasesViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {user.role !== 'accountant' && onOpenMojForCase && (
+                <button
+                  type="button"
+                  onClick={() => onOpenMojForCase(currentCase.id)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold clay-btn-secondary rounded-xl cursor-pointer"
+                >
+                  <Landmark className="w-3.5 h-3.5 text-[#9E4735] dark:text-[#D2A35A]" />
+                  توليد لائحة عدلية
+                </button>
+              )}
               {user.role !== 'accountant' && (
                 <button
                   type="button"

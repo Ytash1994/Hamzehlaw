@@ -24,6 +24,7 @@ import {
   RefreshCw,
   Search,
   ChevronDown,
+  Landmark,
 } from 'lucide-react';
 import type { ModuleId, ModuleNavigationOptions, OfficeDataBundle, UserProfile } from '../types/legal';
 import {
@@ -140,6 +141,28 @@ const NAV_GROUPS: NavGroup[] = [
         ],
       },
       { id: 'poa', label: 'إدارة الوكالات', icon: FileSignature },
+      {
+        id: 'moj_studio',
+        label: 'بوابة العدل واللوائح',
+        icon: Landmark,
+        submenus: [
+          {
+            key: 'moj:studio',
+            label: 'مولّد اللوائح والمدقق',
+            options: { mojTab: 'studio', submenuKey: 'moj:studio' },
+          },
+          {
+            key: 'moj:parser',
+            label: 'محوّل رسائل المحاكم',
+            options: { mojTab: 'parser', submenuKey: 'moj:parser' },
+          },
+          {
+            key: 'moj:manuals',
+            label: 'حاسبة الرسوم والأدلة (10)',
+            options: { mojTab: 'manuals', submenuKey: 'moj:manuals' },
+          },
+        ],
+      },
     ],
   },
   {
@@ -216,6 +239,7 @@ export const MODULE_TITLES: Record<ModuleId, string> = {
   procedures: 'الإجراءات القانونية',
   documents: 'إدارة المستندات',
   poa: 'إدارة الوكالات',
+  moj_studio: 'بوابة العدل واللوائح',
   tasks: 'إدارة المهام',
   finances: 'الأتعاب والمصاريف',
   reports: 'التقارير',
@@ -445,7 +469,9 @@ export const AppShell: React.FC<AppShellProps> = ({
                           {visibleSubs.map((sub, subIdx) => {
                             const subActive =
                               activeModule === item.id &&
-                              (activeSubmenuKey ? activeSubmenuKey === sub.key : subIdx === 0);
+                              (activeSubmenuKey
+                                ? activeSubmenuKey === sub.key
+                                : item.id !== 'moj_studio' && subIdx === 0);
                             const isCreateAction = sub.key.endsWith(':new') || sub.key.endsWith(':calc');
                             return (
                               <button
@@ -505,18 +531,6 @@ export const AppShell: React.FC<AppShellProps> = ({
             تثبيت التطبيق على الجهاز (PWA)
           </button>
         )}
-
-        <button
-          type="button"
-          onClick={() => {
-            setMobileMenuOpen(false);
-            window.location.hash = '#/Law2';
-          }}
-          className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl border border-[#D2A35A]/30 bg-[#D2A35A]/10 text-[#F3D7A4] hover:bg-[#D2A35A]/20 transition-colors cursor-pointer"
-        >
-          <Scale className="w-3.5 h-3.5" />
-          فتح المشروع الفرعي (Law2)
-        </button>
 
         <div className="px-3.5 py-2.5 rounded-xl bg-black/25 border border-white/10">
           <div className="text-xs font-semibold text-[#FFF9F2] truncate">{user.fullName}</div>

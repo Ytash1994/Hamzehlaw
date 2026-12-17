@@ -39,6 +39,7 @@ import {
   ClayDocumentIcon,
   ClayFinanceIcon,
   ClayHearingIcon,
+  ClayMojPortalIcon,
   ClayPoaIcon,
 } from '../components/ClayShortcutIcons';
 
@@ -243,18 +244,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           visible: canAccessModule(user, 'ai_assistant') && canUseAiTask(user, 'admin_report'),
           onClick: () => onNavigate('ai_assistant'),
         },
+        {
+          id: 'moj_studio',
+          label: 'بوابة العدل',
+          tooltipTitle: 'بوابة العدل واللوائح',
+          tooltipDesc: 'توليد اللوائح، تحويل رسائل المحاكم، وحاسبة الرسوم والأدلة',
+          icon: <ClayMojPortalIcon className="w-11 h-11" />,
+          visible: canAccessModule(user, 'moj_studio'),
+          onClick: () => onNavigate('moj_studio', { mojTab: 'overview' }),
+        },
       ].filter((item) => item.visible),
     [user, onNavigate]
   );
 
   const shortcutsGridCols =
-    quickShortcuts.length >= 7
-      ? 'grid-cols-2 sm:grid-cols-4 xl:grid-cols-8'
-      : quickShortcuts.length >= 5
-        ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
-        : quickShortcuts.length >= 3
-          ? 'grid-cols-2 sm:grid-cols-4'
-          : 'grid-cols-2';
+    quickShortcuts.length >= 9
+      ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9'
+      : quickShortcuts.length >= 7
+        ? 'grid-cols-2 sm:grid-cols-4 xl:grid-cols-8'
+        : quickShortcuts.length >= 5
+          ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
+          : quickShortcuts.length >= 3
+            ? 'grid-cols-2 sm:grid-cols-4'
+            : 'grid-cols-2';
 
   return (
     <div className="space-y-6">

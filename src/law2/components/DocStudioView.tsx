@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -15,6 +15,7 @@ import { auth } from '../../lib/firebase';
 import { triggerIsolatedPrint } from '../../lib/exportUtils';
 import { JORDAN_CITIES, JORDAN_COURTS, formatJod } from '../../lib/jordanCatalog';
 import { redactPiiText } from '../../lib/piiRedactor';
+import { inputClass, labelClass } from '../../components/UiPrimitives';
 import type { OfficeDataBundle, UserProfile } from '../../types/legal';
 import {
   APPEAL_TRACK_LABELS,
@@ -44,6 +45,8 @@ interface DocStudioViewProps {
   officeData: OfficeDataBundle | null;
   preloadedInput?: Partial<Law2DraftInput> | null;
   onClearPreload?: () => void;
+  preloadedCaseId?: string | null;
+  onClearPreloadedCaseId?: () => void;
 }
 
 const TRACK_KEYS: MojServiceTrack[] = [
@@ -61,6 +64,8 @@ export function DocStudioView({
   officeData,
   preloadedInput,
   onClearPreload,
+  preloadedCaseId,
+  onClearPreloadedCaseId,
 }: DocStudioViewProps) {
   const [input, setInput] = useState<Law2DraftInput>(() => createEmptyDraftInput('civil_lawsuit'));
   const [draftText, setDraftText] = useState<string>(() =>
@@ -73,7 +78,67 @@ export function DocStudioView({
   const [aiAssisted, setAiAssisted] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
-  // Apply preloaded fields (e.g., coming from SMS Parser)
+  const handleImportOfficeCase = useCallback(
+    (caseId: string) => {
+      setSelectedOfficeCaseId(caseId);
+      if (!caseId || !officeData) return;
+      const foundCase = officeData.cases.find((c) => c.id === caseId);
+      if (!foundCase) return;
+
+      const client = officeData.clients.find((cl) => cl.id === foundCase.clientId);
+      const firstOpponentId = foundCase.opponentIds?.[0];
+      const opponent = firstOpponentId
+        ? officeData.opponents.find((op) => op.id === firstOpponentId)
+        : undefined;
+      const poa = foundCase.poaId
+        ? officeData.poas.find((p) => p.id === foundCase.poaId)
+        : officeData.poas.find(
+            (p) => !p.isDeleted && p.clientId === foundCase.clientId && p.status === 'active'
+          );
+      const latestJudgment = officeData.judgments
+        .filter((j) => !j.isDeleted && j.caseId === foundCase.id)
+        .sort((a, b) => (b.issueDate || '').localeCompare(a.issueDate || ''))[0];
+
+      const caseParts = foundCase.caseNumber.split('/');
+      const parsedNum = caseParts[0] || foundCase.caseNumber;
+      const parsedYear =
+        caseParts[1] || foundCase.registrationDate?.slice(0, 4) || String(new Date().getFullYear());
+
+      setInput((prev) => ({
+        ...prev,
+        courtName: foundCase.courtName || prev.courtName,
+        caseNumber: parsedNum,
+        caseYear: parsedYear,
+        claimAmountJod: foundCase.claimAmountJod ?? prev.claimAmountJod,
+        primaryPartyName: client?.fullName || foundCase.clientNameSnapshot || prev.primaryPartyName,
+        primaryPartyId: client?.nationalOrCommercialId || prev.primaryPartyId,
+        primaryPartyAddress:
+          [client?.address, client?.city].filter(Boolean).join(' — ') || prev.primaryPartyAddress,
+        opposingPartyName:
+          opponent?.fullName || foundCase.opponentNamesSnapshot?.[0] || prev.opposingPartyName,
+        opposingPartyId: opponent?.nationalOrCommercialId || prev.opposingPartyId,
+        opposingPartyAddress: opponent?.address || prev.opposingPartyAddress,
+        lawyerName: foundCase.assignedLawyerName || officeUser?.fullName || prev.lawyerName,
+        poaNumber: poa?.poaNumber || prev.poaNumber,
+        subjectTitle: foundCase.title || prev.subjectTitle,
+        factsText: foundCase.factsSummary || prev.factsText,
+        judgmentDate: latestJudgment?.issueDate || prev.judgmentDate,
+        appealDays: foundCase.courtLevel === 'first_instance' ? 30 : 10,
+      }));
+      setManualEdited(false);
+      setAiAssisted(false);
+    },
+    [officeData, officeUser]
+  );
+
+  // Apply preloaded office case when launched from CasesView or Overview Hub
+  useEffect(() => {
+    if (!preloadedCaseId) return;
+    handleImportOfficeCase(preloadedCaseId);
+    onClearPreloadedCaseId?.();
+  }, [preloadedCaseId, handleImportOfficeCase, onClearPreloadedCaseId]);
+
+  // Apply preloaded fields (e.g., coming from SMS Parser or Manuals)
   useEffect(() => {
     if (!preloadedInput) return;
     setInput((prev) => {
@@ -93,7 +158,7 @@ export function DocStudioView({
     onClearPreload?.();
   }, [preloadedInput, onClearPreload]);
 
-  // Keep draft synced automatically unless user started hand-editing the right-side document
+  // Keep draft synced automatically unless user started hand-editing the left-side document
   useEffect(() => {
     if (!manualEdited) {
       setDraftText(generateOfficialJordanianDraft(input));
@@ -124,54 +189,6 @@ export function DocStudioView({
             ? prev.courtName
             : 'محكمة استئناف عمان'
           : prev.courtName,
-    }));
-    setManualEdited(false);
-    setAiAssisted(false);
-  };
-
-  const handleImportOfficeCase = (caseId: string) => {
-    setSelectedOfficeCaseId(caseId);
-    if (!caseId || !officeData) return;
-    const foundCase = officeData.cases.find((c) => c.id === caseId);
-    if (!foundCase) return;
-
-    const client = officeData.clients.find((cl) => cl.id === foundCase.clientId);
-    const firstOpponentId = foundCase.opponentIds?.[0];
-    const opponent = firstOpponentId
-      ? officeData.opponents.find((op) => op.id === firstOpponentId)
-      : undefined;
-    const poa = foundCase.poaId
-      ? officeData.poas.find((p) => p.id === foundCase.poaId)
-      : officeData.poas.find((p) => !p.isDeleted && p.clientId === foundCase.clientId && p.status === 'active');
-    const latestJudgment = officeData.judgments
-      .filter((j) => !j.isDeleted && j.caseId === foundCase.id)
-      .sort((a, b) => (b.issueDate || '').localeCompare(a.issueDate || ''))[0];
-
-    const caseParts = foundCase.caseNumber.split('/');
-    const parsedNum = caseParts[0] || foundCase.caseNumber;
-    const parsedYear =
-      caseParts[1] || foundCase.registrationDate?.slice(0, 4) || String(new Date().getFullYear());
-
-    setInput((prev) => ({
-      ...prev,
-      courtName: foundCase.courtName || prev.courtName,
-      caseNumber: parsedNum,
-      caseYear: parsedYear,
-      claimAmountJod: foundCase.claimAmountJod ?? prev.claimAmountJod,
-      primaryPartyName: client?.fullName || foundCase.clientNameSnapshot || prev.primaryPartyName,
-      primaryPartyId: client?.nationalOrCommercialId || prev.primaryPartyId,
-      primaryPartyAddress:
-        [client?.address, client?.city].filter(Boolean).join(' — ') || prev.primaryPartyAddress,
-      opposingPartyName:
-        opponent?.fullName || foundCase.opponentNamesSnapshot?.[0] || prev.opposingPartyName,
-      opposingPartyId: opponent?.nationalOrCommercialId || prev.opposingPartyId,
-      opposingPartyAddress: opponent?.address || prev.opposingPartyAddress,
-      lawyerName: foundCase.assignedLawyerName || officeUser?.fullName || prev.lawyerName,
-      poaNumber: poa?.poaNumber || prev.poaNumber,
-      subjectTitle: foundCase.title || prev.subjectTitle,
-      factsText: foundCase.factsSummary || prev.factsText,
-      judgmentDate: latestJudgment?.issueDate || prev.judgmentDate,
-      appealDays: foundCase.courtLevel === 'first_instance' ? 30 : 10,
     }));
     setManualEdited(false);
     setAiAssisted(false);
@@ -299,13 +316,13 @@ export function DocStudioView({
   return (
     <div className="space-y-6">
       {/* Top Action Bar: Office Import + Template Selector */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
+      <div className="clay-card p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
-            <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-              استوديو إعداد اللوائح والطلبات الجاهزة للرفع على بوابة وزارة العدل
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <h2 className="text-lg font-bold text-[#2C2422] dark:text-[#F5EDE4]">
+              مولّد اللوائح والمدقق قبل الرفع على بوابة وزارة العدل
+            </h2>
+            <p className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] mt-0.5">
               استورد بيانات القضية من مكتبك بضغطة واحدة، افحص أسباب رفض قلم المحكمة قبل الرفع، وحمّل ملف Word جاهزاً للتوقيع والتحويل إلى PDF.
             </p>
           </div>
@@ -315,7 +332,7 @@ export function DocStudioView({
               <select
                 value={selectedOfficeCaseId}
                 onChange={(e) => handleImportOfficeCase(e.target.value)}
-                className="px-3 py-2 text-xs font-medium bg-slate-50 dark:bg-slate-950 border border-[#143354]/40 dark:border-amber-500/40 rounded-lg text-slate-900 dark:text-slate-100 max-w-[260px]"
+                className={`${inputClass} text-xs font-medium max-w-[260px]`}
                 aria-label="استيراد تلقائي من قضايا مكتبك"
               >
                 <option value="">استيراد تلقائي من قضايا مكتبك ({activeCases.length})...</option>
@@ -329,7 +346,7 @@ export function DocStudioView({
               <button
                 type="button"
                 onClick={handleLoadQuickExample}
-                className="px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+                className="px-3.5 py-2 text-xs font-medium clay-btn-secondary rounded-xl whitespace-nowrap cursor-pointer"
               >
                 تعبئة مثال واقعي للتجربة
               </button>
@@ -339,16 +356,16 @@ export function DocStudioView({
               href={activeMeta.officialUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold clay-btn-secondary rounded-xl whitespace-nowrap"
             >
-              <ExternalLink className="w-3.5 h-3.5" />
+              <ExternalLink className="w-3.5 h-3.5 text-[#9E4735] dark:text-[#D2A35A]" />
               بوابة خدمات المحامين
             </a>
           </div>
         </div>
 
         {/* 7-Template Segmented Selector */}
-        <div className="flex flex-wrap gap-1.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+        <div className="flex flex-wrap gap-1.5 pt-3 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
           {TRACK_KEYS.map((key) => {
             const active = input.track === key;
             return (
@@ -356,10 +373,10 @@ export function DocStudioView({
                 key={key}
                 type="button"
                 onClick={() => handleTrackChange(key)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-3.5 py-1.5 text-xs font-semibold rounded-xl transition-all whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-[#143354] text-white'
-                    : 'bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    ? 'clay-btn-primary'
+                    : 'clay-recessed text-[#5E4E4A] dark:text-[#D5C3B8] hover:brightness-95'
                 }`}
               >
                 {MOJ_SERVICE_TRACK_META[key].shortTitle}
@@ -374,7 +391,7 @@ export function DocStudioView({
         {/* Right Column (RTL first): Inputs + Instant Rejection Audit */}
         <div className="xl:col-span-5 space-y-5">
           {/* Live Pre-Flight Rejection Audit Panel */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3.5">
+          <div className="clay-card p-5 space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 {audit.blockerCount > 0 ? (
@@ -384,11 +401,11 @@ export function DocStudioView({
                 ) : (
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 )}
-                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                <h3 className="text-sm font-bold text-[#2C2422] dark:text-[#F5EDE4]">
                   مدقق «قبل الرفع» لمنع رفض قلم المحكمة
-                </h2>
+                </h3>
               </div>
-              <span className="text-xs font-mono font-bold tabular-nums text-slate-700 dark:text-slate-300">
+              <span className="text-xs font-mono font-bold tabular-nums text-[#9E4735] dark:text-[#E2B976]">
                 {audit.blockerCount > 0
                   ? `${audit.blockerCount} سبب رفض محتمل`
                   : audit.warningCount > 0
@@ -397,7 +414,7 @@ export function DocStudioView({
               </span>
             </div>
 
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+            <div className="divide-y divide-[#8E5C4A]/12 dark:divide-[#EBD0C0]/10 text-xs">
               {audit.findings.map((f) => (
                 <div key={f.id} className="py-2 first:pt-0 last:pb-0">
                   <div
@@ -412,39 +429,37 @@ export function DocStudioView({
                     {f.severity === 'blocker' ? 'سبب رفض: ' : f.severity === 'warning' ? 'تنبيه: ' : 'سليم: '}
                     {f.title}
                   </div>
-                  <p className="text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
+                  <p className="text-[#5E4E4A] dark:text-[#B6A69E] mt-0.5 leading-relaxed">
                     {f.detail}
                   </p>
                 </div>
               ))}
             </div>
 
-            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
-              <span className="text-slate-500 dark:text-slate-400">
+            <div className="pt-3 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-center justify-between gap-2 text-xs">
+              <span className="text-[#6E5F5A] dark:text-[#B6A69E]">
                 التقدير الاسترشادي للرسوم (eFAWATEERcom):
               </span>
-              <span className="font-mono font-bold tabular-nums text-[#143354] dark:text-amber-400">
+              <span className="font-mono font-bold tabular-nums text-[#9E4735] dark:text-[#E2B976]">
                 {formatJod(audit.estimatedFeesJod)}
               </span>
             </div>
           </div>
 
           {/* Structured Inputs */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+          <div className="clay-card p-5 space-y-4">
+            <h3 className="text-sm font-bold text-[#2C2422] dark:text-[#F5EDE4]">
               بيانات {activeMeta.title}
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="sm:col-span-2">
-                <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                  المحكمة / الدائرة المختصة
-                </label>
+                <label className={labelClass}>المحكمة / الدائرة المختصة</label>
                 <input
                   list="studio-jordan-courts"
                   value={input.courtName}
                   onChange={(e) => setInput({ ...input, courtName: e.target.value })}
-                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                  className={`${inputClass} text-xs`}
                 />
                 <datalist id="studio-jordan-courts">
                   {JORDAN_COURTS.map((c) => (
@@ -454,13 +469,11 @@ export function DocStudioView({
               </div>
 
               <div>
-                <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                  المحافظة
-                </label>
+                <label className={labelClass}>المحافظة</label>
                 <select
                   value={input.courtGovernorate}
                   onChange={(e) => setInput({ ...input, courtGovernorate: e.target.value })}
-                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                  className={`${inputClass} text-xs`}
                 >
                   {JORDAN_CITIES.map((city) => (
                     <option key={city} value={city}>
@@ -471,9 +484,7 @@ export function DocStudioView({
               </div>
 
               <div>
-                <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                  قيمة الدعوى / السند (د.أ)
-                </label>
+                <label className={labelClass}>قيمة الدعوى / السند (د.أ)</label>
                 <input
                   type="number"
                   min="0"
@@ -483,29 +494,27 @@ export function DocStudioView({
                     setInput({ ...input, claimAmountJod: Number(e.target.value) || 0 })
                   }
                   placeholder="0.000"
-                  className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                  className={`${inputClass} text-xs font-mono tabular-nums`}
                 />
               </div>
 
               <div>
-                <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                  رقم الدعوى (للقضايا القائمة)
-                </label>
+                <label className={labelClass}>رقم الدعوى (للقضايا القائمة)</label>
                 <input
                   value={input.caseNumber}
                   onChange={(e) => setInput({ ...input, caseNumber: e.target.value })}
                   placeholder="4821"
-                  className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                  className={`${inputClass} text-xs font-mono tabular-nums`}
                 />
               </div>
 
               <div>
-                <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">السنة</label>
+                <label className={labelClass}>السنة</label>
                 <input
                   value={input.caseYear}
                   onChange={(e) => setInput({ ...input, caseYear: e.target.value })}
                   placeholder="2026"
-                  className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                  className={`${inputClass} text-xs font-mono tabular-nums`}
                 />
               </div>
 
@@ -513,9 +522,7 @@ export function DocStudioView({
               {input.track === 'execution_case' && (
                 <>
                   <div>
-                    <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                      نوع السند التنفيذي
-                    </label>
+                    <label className={labelClass}>نوع السند التنفيذي</label>
                     <select
                       value={input.executionInstrumentType}
                       onChange={(e) =>
@@ -524,7 +531,7 @@ export function DocStudioView({
                           executionInstrumentType: e.target.value as ExecutionInstrumentType,
                         })
                       }
-                      className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                      className={`${inputClass} text-xs`}
                     >
                       {(Object.keys(EXECUTION_INSTRUMENT_LABELS) as ExecutionInstrumentType[]).map(
                         (k) => (
@@ -536,36 +543,34 @@ export function DocStudioView({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                      رقم السند / الشيك / الحكم
-                    </label>
+                    <label className={labelClass}>رقم السند / الشيك / الحكم</label>
                     <input
                       value={input.instrumentReference}
                       onChange={(e) => setInput({ ...input, instrumentReference: e.target.value })}
                       placeholder="شيك رقم 004192..."
-                      className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                      className={`${inputClass} text-xs`}
                     />
                   </div>
                   {input.executionInstrumentType === 'court_judgment' && (
-                    <label className="sm:col-span-2 inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <label className="sm:col-span-2 inline-flex items-center gap-2 text-xs text-[#4E3F3B] dark:text-[#DFD1C8] cursor-pointer">
                       <input
                         type="checkbox"
                         checked={input.tarseemCompleted}
                         onChange={(e) => setInput({ ...input, tarseemCompleted: e.target.checked })}
-                        className="w-4 h-4 rounded"
+                        className="w-4 h-4 rounded accent-[#9E4735]"
                       />
                       تم إتمام «ترسيم الحكم» مسبقاً عبر بوابة وزارة العدل
                     </label>
                   )}
                   {input.executionInstrumentType === 'cheque' && (
-                    <label className="sm:col-span-2 inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <label className="sm:col-span-2 inline-flex items-center gap-2 text-xs text-[#4E3F3B] dark:text-[#DFD1C8] cursor-pointer">
                       <input
                         type="checkbox"
                         checked={input.hasBankReturnSlip}
                         onChange={(e) =>
                           setInput({ ...input, hasBankReturnSlip: e.target.checked })
                         }
-                        className="w-4 h-4 rounded"
+                        className="w-4 h-4 rounded accent-[#9E4735]"
                       />
                       ورقة الإرجاع البنكي للشيك جاهزة للإرفاق (PDF)
                     </label>
@@ -575,15 +580,13 @@ export function DocStudioView({
 
               {input.track === 'pleading_submission' && (
                 <div className="sm:col-span-2">
-                  <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                    نوع اللائحة
-                  </label>
+                  <label className={labelClass}>نوع اللائحة</label>
                   <select
                     value={input.pleadingKind}
                     onChange={(e) =>
                       setInput({ ...input, pleadingKind: e.target.value as PleadingKind })
                     }
-                    className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                    className={`${inputClass} text-xs`}
                   >
                     {(Object.keys(PLEADING_KIND_LABELS) as PleadingKind[]).map((k) => (
                       <option key={k} value={k}>
@@ -597,15 +600,13 @@ export function DocStudioView({
               {input.track === 'appeal_filing' && (
                 <>
                   <div>
-                    <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                      نوع الاستئناف
-                    </label>
+                    <label className={labelClass}>نوع الاستئناف</label>
                     <select
                       value={input.appealTrack}
                       onChange={(e) =>
                         setInput({ ...input, appealTrack: e.target.value as AppealTrackType })
                       }
-                      className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                      className={`${inputClass} text-xs`}
                     >
                       {(Object.keys(APPEAL_TRACK_LABELS) as AppealTrackType[]).map((k) => (
                         <option key={k} value={k}>
@@ -615,26 +616,22 @@ export function DocStudioView({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                      تاريخ التفهيم / التبليغ
-                    </label>
+                    <label className={labelClass}>تاريخ التفهيم / التبليغ</label>
                     <input
                       type="date"
                       value={input.judgmentDate}
                       onChange={(e) => setInput({ ...input, judgmentDate: e.target.value })}
-                      className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                      className={`${inputClass} text-xs font-mono tabular-nums`}
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                      مدة الطعن القانونية
-                    </label>
+                    <label className={labelClass}>مدة الطعن القانونية</label>
                     <select
                       value={input.appealDays}
                       onChange={(e) =>
                         setInput({ ...input, appealDays: Number(e.target.value) as 10 | 15 | 30 })
                       }
-                      className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                      className={`${inputClass} text-xs`}
                     >
                       <option value={10}>10 أيام (صلح / تنفيذي / جزائي صلح)</option>
                       <option value={15}>15 يوماً (جزائي بداية)</option>
@@ -646,15 +643,13 @@ export function DocStudioView({
 
               {input.track === 'civil_motion' && (
                 <div className="sm:col-span-2">
-                  <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                    تصنيف الطلب الحقوقي
-                  </label>
+                  <label className={labelClass}>تصنيف الطلب الحقوقي</label>
                   <select
                     value={input.motionCategory}
                     onChange={(e) =>
                       setInput({ ...input, motionCategory: e.target.value as MotionCategoryType })
                     }
-                    className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                    className={`${inputClass} text-xs`}
                   >
                     <option value="linked_to_case">طلب مرتبط بدعوى قائمة</option>
                     <option value="independent_motion">طلب مستقل (حجز تحفظي / منع سفر / كشف مستعجل)</option>
@@ -665,9 +660,7 @@ export function DocStudioView({
               {input.track === 'notary_notifications' && (
                 <>
                   <div className="sm:col-span-2">
-                    <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                      نوع المعاملة
-                    </label>
+                    <label className={labelClass}>نوع المعاملة</label>
                     <select
                       value={input.notaryServiceKind}
                       onChange={(e) =>
@@ -676,7 +669,7 @@ export function DocStudioView({
                           notaryServiceKind: e.target.value as NotaryServiceKind,
                         })
                       }
-                      className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                      className={`${inputClass} text-xs`}
                     >
                       {(Object.keys(NOTARY_SERVICE_LABELS) as NotaryServiceKind[]).map((k) => (
                         <option key={k} value={k}>
@@ -686,14 +679,14 @@ export function DocStudioView({
                     </select>
                   </div>
                   {input.notaryServiceKind === 'lift_warrant_kaf_talab' && (
-                    <label className="sm:col-span-2 inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <label className="sm:col-span-2 inline-flex items-center gap-2 text-xs text-[#4E3F3B] dark:text-[#DFD1C8] cursor-pointer">
                       <input
                         type="checkbox"
                         checked={input.hasSettlementReceipt}
                         onChange={(e) =>
                           setInput({ ...input, hasSettlementReceipt: e.target.checked })
                         }
-                        className="w-4 h-4 rounded"
+                        className="w-4 h-4 rounded accent-[#9E4735]"
                       />
                       وصل السداد أو كتاب المصالحة جاهز للإرفاق
                     </label>
@@ -703,86 +696,72 @@ export function DocStudioView({
 
               {/* Parties */}
               <div>
-                <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                  اسم الموكل ({input.primaryPartyRole})
-                </label>
+                <label className={labelClass}>اسم الموكل ({input.primaryPartyRole})</label>
                 <input
                   value={input.primaryPartyName}
                   onChange={(e) => setInput({ ...input, primaryPartyName: e.target.value })}
                   placeholder="الاسم الرباعي أو اسم الشركة"
-                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                  className={`${inputClass} text-xs`}
                 />
               </div>
               <div>
-                <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                  الرقم الوطني / المنشأة
-                </label>
+                <label className={labelClass}>الرقم الوطني / المنشأة</label>
                 <input
                   value={input.primaryPartyId}
                   onChange={(e) => setInput({ ...input, primaryPartyId: e.target.value })}
                   placeholder="9901012345"
-                  className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                  className={`${inputClass} text-xs font-mono tabular-nums`}
                 />
               </div>
 
               <div>
-                <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                  اسم الخصم
-                </label>
+                <label className={labelClass}>اسم الخصم</label>
                 <input
                   value={input.opposingPartyName}
                   onChange={(e) => setInput({ ...input, opposingPartyName: e.target.value })}
                   placeholder="اسم الخصم الكامل"
-                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                  className={`${inputClass} text-xs`}
                 />
               </div>
               <div>
-                <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                  رقم الوكالة القضائية
-                </label>
+                <label className={labelClass}>رقم الوكالة القضائية</label>
                 <input
                   value={input.poaNumber}
                   onChange={(e) => setInput({ ...input, poaNumber: e.target.value })}
                   placeholder="ك-2026/..."
-                  className="w-full px-3 py-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                  className={`${inputClass} text-xs font-mono tabular-nums`}
                 />
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                  موضوع الدعوى / الطلب
-                </label>
+                <label className={labelClass}>موضوع الدعوى / الطلب</label>
                 <input
                   value={input.subjectTitle}
                   onChange={(e) => setInput({ ...input, subjectTitle: e.target.value })}
                   placeholder="مطالبة مالية / إخلاء مأجور / استئناف حكم..."
-                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                  className={`${inputClass} text-xs`}
                 />
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                  الوقائع / أسباب الطعن / مبررات الطلب
-                </label>
+                <label className={labelClass}>الوقائع / أسباب الطعن / مبررات الطلب</label>
                 <textarea
                   rows={4}
                   value={input.factsText}
                   onChange={(e) => setInput({ ...input, factsText: e.target.value })}
                   placeholder="اكتب نقاط الوقائع الأساسية ليتم إدراجها فوراً في المسودة الجاهزة..."
-                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 leading-relaxed"
+                  className={`${inputClass} text-xs leading-relaxed`}
                 />
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-xs text-slate-600 dark:text-slate-400 mb-1">
-                  المرفقات والبينات (اختياري — يوجد افتراضي جاهز)
-                </label>
+                <label className={labelClass}>المرفقات والبينات (اختياري — يوجد افتراضي جاهز)</label>
                 <textarea
                   rows={2}
                   value={input.attachmentsList}
                   onChange={(e) => setInput({ ...input, attachmentsList: e.target.value })}
                   placeholder="مثال: عقد الإيجار، كشف الحساب، الإنذار العدلي..."
-                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
+                  className={`${inputClass} text-xs`}
                 />
               </div>
             </div>
@@ -790,12 +769,12 @@ export function DocStudioView({
         </div>
 
         {/* Left Column (RTL second): Live Official Court Pleading Preview + Export */}
-        <div className="xl:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col">
+        <div className="xl:col-span-7 clay-card overflow-hidden flex flex-col">
           {/* Document Action Bar */}
-          <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5 bg-slate-50/70 dark:bg-slate-950/40">
+          <div className="px-5 py-3.5 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex flex-wrap items-center justify-between gap-2.5 bg-[#EFE4D8]/45 dark:bg-[#1B171D]/60">
             <div className="flex items-center gap-2 min-w-0">
-              <FileText className="w-4 h-4 text-[#143354] dark:text-amber-400 shrink-0" />
-              <span className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+              <FileText className="w-4 h-4 text-[#9E4735] dark:text-[#D2A35A] shrink-0" />
+              <span className="text-xs font-bold text-[#2C2422] dark:text-[#F5EDE4] truncate">
                 المسودة الرسمية الجاهزة للتوقيع والرفع ({activeMeta.shortTitle})
               </span>
             </div>
@@ -809,7 +788,7 @@ export function DocStudioView({
                     setAiAssisted(false);
                     setDraftText(generateOfficialJordanianDraft(input));
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs clay-btn-secondary rounded-xl cursor-pointer"
                   title="إعادة توليد النص من الحقول"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
@@ -817,12 +796,12 @@ export function DocStudioView({
                 </button>
               )}
 
-              {officeUser && (
+              {officeUser && officeUser.canUseAi !== false && officeUser.role !== 'accountant' && (
                 <button
                   type="button"
                   disabled={aiPolishing}
                   onClick={() => void handleAiPolish()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700/70 bg-amber-50/70 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-950/60 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#8A5D21] dark:text-[#E2B976] border border-[#B6833A]/40 bg-[#B6833A]/12 hover:bg-[#B6833A]/20 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   {aiPolishing ? 'جارٍ التحسين...' : 'تحسين الصياغة بالذكاء الاصطناعي'}
@@ -832,7 +811,7 @@ export function DocStudioView({
               <button
                 type="button"
                 onClick={() => void handleCopyDraft()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium clay-btn-secondary rounded-xl cursor-pointer"
               >
                 <Copy className="w-3.5 h-3.5" />
                 {copied ? 'تم النسخ' : 'نسخ'}
@@ -841,7 +820,7 @@ export function DocStudioView({
               <button
                 type="button"
                 onClick={triggerIsolatedPrint}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium clay-btn-secondary rounded-xl cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
                 طباعة / PDF
@@ -850,7 +829,7 @@ export function DocStudioView({
               <button
                 type="button"
                 onClick={handleDownloadWord}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#143354] hover:bg-[#0F2740] rounded-lg transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold clay-btn-primary rounded-xl cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 تحميل Word (.doc)
@@ -871,7 +850,7 @@ export function DocStudioView({
           )}
 
           {/* Editable A4 Legal Sheet */}
-          <div className="p-5 sm:p-6 bg-slate-50/50 dark:bg-slate-950/30">
+          <div className="p-4 sm:p-5 bg-[#EFE4D8]/35 dark:bg-[#1A161C]/50">
             <textarea
               value={draftText}
               onChange={(e) => {
@@ -879,7 +858,7 @@ export function DocStudioView({
                 setManualEdited(true);
               }}
               rows={24}
-              className="w-full p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-sm leading-8 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#143354] font-normal"
+              className="w-full p-6 bg-[#FFFDF9] dark:bg-[#221D24] border border-[#8E5C4A]/18 dark:border-[#EBD0C0]/12 rounded-2xl text-sm leading-8 text-[#2C2422] dark:text-[#F5EDE4] focus:outline-none focus:ring-2 focus:ring-[#9E4735]/35 font-normal shadow-inner"
               aria-label="نص اللائحة القانونية القابل للتعديل"
             />
           </div>

@@ -531,6 +531,7 @@ export const MODULE_REFRESH_SLICES: Record<string, readonly OfficeDataSlice[]> =
   procedures: ['procedures', 'timeline'],
   documents: ['documents', 'timeline'],
   poa: ['poas', 'timeline'],
+  moj_studio: ['settings', 'cases', 'clients', 'opponents', 'poas', 'judgments', 'hearings', 'procedures'],
   tasks: ['tasks'],
   finances: ['financialEntries', 'timeline'],
   reports: ['cases', 'hearings', 'procedures', 'tasks', 'financialEntries', 'users'],
