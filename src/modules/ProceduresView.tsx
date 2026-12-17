@@ -1,7 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { deleteField } from 'firebase/firestore';
 import { Plus, CheckCircle2, Edit2, Trash2, Calculator, AlertCircle } from 'lucide-react';
-import type { LegalProcedure, OfficeDataBundle, ProcedureStatus, ProcedureType, UserProfile } from '../types/legal';
+import type {
+  LegalProcedure,
+  ModuleNavigationOptions,
+  OfficeDataBundle,
+  ProcedureStatus,
+  ProcedureType,
+  UserProfile,
+} from '../types/legal';
 import {
   calculateJordanDeadline,
   JORDAN_STATUTORY_DEADLINES,
@@ -25,10 +32,20 @@ interface ProceduresViewProps {
   data: OfficeDataBundle;
   onRefresh: () => Promise<void>;
   onOpenCase: (caseId: string) => void;
+  navIntent?: ModuleNavigationOptions | null;
+  navIntentNonce?: number;
 }
 
-export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRefresh, onOpenCase }) => {
+export const ProceduresView: React.FC<ProceduresViewProps> = ({
+  user,
+  data,
+  onRefresh,
+  onOpenCase,
+  navIntent,
+  navIntentNonce = 0,
+}) => {
   const [filter, setFilter] = useState<'all' | 'open' | 'statutory' | 'completed'>('open');
+  const lastHandledNonceRef = React.useRef(0);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProc, setEditingProc] = useState<LegalProcedure | null>(null);
   const [caseId, setCaseId] = useState('');
@@ -47,6 +64,17 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({ user, data, onRe
   const [showCalc, setShowCalc] = useState(false);
   const [calcPresetId, setCalcPresetId] = useState(JORDAN_STATUTORY_DEADLINES[0].id);
   const [calcStartDate, setCalcStartDate] = useState(todayIso());
+
+  React.useEffect(() => {
+    if (!navIntentNonce || !navIntent || navIntentNonce === lastHandledNonceRef.current) return;
+    lastHandledNonceRef.current = navIntentNonce;
+    if (navIntent.proceduresFilter) {
+      setFilter(navIntent.proceduresFilter);
+    }
+    if (navIntent.openCalculator) {
+      setShowCalc(true);
+    }
+  }, [navIntentNonce, navIntent]);
 
   const activeCases = useMemo(() => data.cases.filter((c) => !c.isDeleted), [data.cases]);
   const today = todayIso();

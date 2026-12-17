@@ -1,6 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Search, ShieldAlert, Trash2, Edit2, Eye, UserCheck, FileSpreadsheet } from 'lucide-react';
-import type { Client, ClientStatus, ClientType, OfficeDataBundle, Opponent, UserProfile } from '../types/legal';
+import type {
+  Client,
+  ClientStatus,
+  ClientType,
+  ModuleNavigationOptions,
+  OfficeDataBundle,
+  Opponent,
+  UserProfile,
+} from '../types/legal';
 import {
   CLIENT_STATUS_LABELS,
   CLIENT_TYPE_LABELS,
@@ -36,9 +44,18 @@ interface ClientsViewProps {
   data: OfficeDataBundle;
   onRefresh: () => Promise<void>;
   onOpenCase: (caseId: string) => void;
+  navIntent?: ModuleNavigationOptions | null;
+  navIntentNonce?: number;
 }
 
-export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh, onOpenCase }) => {
+export const ClientsView: React.FC<ClientsViewProps> = ({
+  user,
+  data,
+  onRefresh,
+  onOpenCase,
+  navIntent,
+  navIntentNonce = 0,
+}) => {
   const [tab, setTab] = useState<'clients' | 'opponents' | 'conflict'>('clients');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('all');
@@ -135,6 +152,21 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
     setClientFormError(null);
     setClientModalOpen(true);
   };
+
+  const openNewClientRef = React.useRef(openNewClientModal);
+  openNewClientRef.current = openNewClientModal;
+  const lastHandledNonceRef = React.useRef(0);
+
+  React.useEffect(() => {
+    if (!navIntentNonce || !navIntent || navIntentNonce === lastHandledNonceRef.current) return;
+    lastHandledNonceRef.current = navIntentNonce;
+    if (navIntent.clientsTab) {
+      setTab(navIntent.clientsTab);
+    }
+    if (navIntent.openCreate && canCreateClient(user)) {
+      openNewClientRef.current();
+    }
+  }, [navIntentNonce, navIntent, user]);
 
   const openEditClientModal = (c: Client) => {
     setEditingClient(c);
@@ -936,7 +968,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({ user, data, onRefresh,
               </div>
             </div>
 
-            {user.role !== 'associate_lawyer' && (
+            {user.role !== 'associate_lawyer' &&
+              (user.role !== 'second_lawyer' || (user.scope === 'all_office' && user.canViewFinancials === true)) && (
               <div className="flex justify-end">
                 <button
                   type="button"

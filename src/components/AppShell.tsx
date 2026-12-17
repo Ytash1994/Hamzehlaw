@@ -23,17 +23,37 @@ import {
   WifiOff,
   RefreshCw,
   Search,
+  ChevronDown,
 } from 'lucide-react';
-import type { ModuleId, OfficeDataBundle, UserProfile } from '../types/legal';
-import { canAccessModule } from '../lib/permissions';
-import { PROFESSIONAL_RANK_LABELS, USER_ROLE_LABELS } from '../lib/jordanCatalog';
+import type { ModuleId, ModuleNavigationOptions, OfficeDataBundle, UserProfile } from '../types/legal';
+import {
+  canAccessModule,
+  canAddCourtExpense,
+  canCreateCase,
+  canCreateClient,
+} from '../lib/permissions';
+import { USER_ROLE_LABELS } from '../lib/jordanCatalog';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 import { GlobalSearchModal } from './GlobalSearchModal';
 import { NotificationsPopover } from './NotificationsPopover';
 
+interface SidebarSubmenuItem {
+  key: string;
+  label: string;
+  options: ModuleNavigationOptions;
+  isVisible?: (user: UserProfile) => boolean;
+}
+
+interface NavItemConfig {
+  id: ModuleId;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  submenus?: SidebarSubmenuItem[];
+}
+
 interface NavGroup {
   label: string;
-  items: Array<{ id: ModuleId; label: string; icon: React.ComponentType<{ className?: string }> }>;
+  items: NavItemConfig[];
 }
 
 const NAV_GROUPS: NavGroup[] = [
@@ -41,19 +61,139 @@ const NAV_GROUPS: NavGroup[] = [
     label: 'العمل القانوني',
     items: [
       { id: 'dashboard', label: 'لوحة التحكم', icon: LayoutDashboard },
-      { id: 'cases', label: 'إدارة القضايا', icon: Briefcase },
-      { id: 'clients', label: 'إدارة الموكلين', icon: Users },
-      { id: 'hearings', label: 'تقويم الجلسات', icon: Calendar },
-      { id: 'procedures', label: 'الإجراءات القانونية', icon: Scale },
+      {
+        id: 'cases',
+        label: 'إدارة القضايا',
+        icon: Briefcase,
+        submenus: [
+          { key: 'cases:all', label: 'كافة القضايا', options: { casesStatus: 'all', submenuKey: 'cases:all' } },
+          { key: 'cases:active', label: 'القضايا النشطة', options: { casesStatus: 'active', submenuKey: 'cases:active' } },
+          {
+            key: 'cases:reserved',
+            label: 'محجوزة للحكم',
+            options: { casesStatus: 'reserved_for_judgment', submenuKey: 'cases:reserved' },
+          },
+          { key: 'cases:closed', label: 'المغلقة والمؤرشفة', options: { casesStatus: 'closed', submenuKey: 'cases:closed' } },
+          {
+            key: 'cases:new',
+            label: '+ قضية جديدة',
+            options: { openCreate: true, submenuKey: 'cases:new' },
+            isVisible: (u) => canCreateCase(u),
+          },
+        ],
+      },
+      {
+        id: 'clients',
+        label: 'إدارة الموكلين',
+        icon: Users,
+        submenus: [
+          { key: 'clients:list', label: 'سجل الموكلين', options: { clientsTab: 'clients', submenuKey: 'clients:list' } },
+          { key: 'clients:opponents', label: 'الخصوم', options: { clientsTab: 'opponents', submenuKey: 'clients:opponents' } },
+          {
+            key: 'clients:conflict',
+            label: 'فحص تضارب المصالح',
+            options: { clientsTab: 'conflict', submenuKey: 'clients:conflict' },
+          },
+          {
+            key: 'clients:new',
+            label: '+ موكل جديد',
+            options: { clientsTab: 'clients', openCreate: true, submenuKey: 'clients:new' },
+            isVisible: (u) => canCreateClient(u),
+          },
+        ],
+      },
+      {
+        id: 'hearings',
+        label: 'تقويم الجلسات',
+        icon: Calendar,
+        submenus: [
+          { key: 'hearings:list', label: 'قائمة الجلسات', options: { hearingsView: 'list', submenuKey: 'hearings:list' } },
+          {
+            key: 'hearings:calendar',
+            label: 'التقويم الشهري',
+            options: { hearingsView: 'calendar', submenuKey: 'hearings:calendar' },
+          },
+          {
+            key: 'hearings:new',
+            label: '+ جدولة جلسة',
+            options: { openCreate: true, submenuKey: 'hearings:new' },
+            isVisible: (u) => u.role !== 'accountant',
+          },
+        ],
+      },
+      {
+        id: 'procedures',
+        label: 'الإجراءات القانونية',
+        icon: Scale,
+        submenus: [
+          { key: 'procedures:open', label: 'الإجراءات المفتوحة', options: { proceduresFilter: 'open', submenuKey: 'procedures:open' } },
+          {
+            key: 'procedures:statutory',
+            label: 'المدد الحتمية',
+            options: { proceduresFilter: 'statutory', submenuKey: 'procedures:statutory' },
+          },
+          {
+            key: 'procedures:calc',
+            label: 'حاسبة المدد الأردنية',
+            options: { openCalculator: true, submenuKey: 'procedures:calc' },
+          },
+        ],
+      },
       { id: 'poa', label: 'إدارة الوكالات', icon: FileSignature },
     ],
   },
   {
     label: 'المستندات والمالية',
     items: [
-      { id: 'documents', label: 'إدارة المستندات', icon: FileText },
+      {
+        id: 'documents',
+        label: 'إدارة المستندات',
+        icon: FileText,
+        submenus: [
+          { key: 'documents:all', label: 'كافة المستندات', options: { documentsCategory: 'all', submenuKey: 'documents:all' } },
+          {
+            key: 'documents:pleading',
+            label: 'اللوائح والمذكرات',
+            options: { documentsCategory: 'pleading', submenuKey: 'documents:pleading' },
+          },
+          {
+            key: 'documents:judgment',
+            label: 'الأحكام القضائية',
+            options: { documentsCategory: 'judgment', submenuKey: 'documents:judgment' },
+          },
+          {
+            key: 'documents:new',
+            label: '+ إضافة مستند',
+            options: { openCreate: true, submenuKey: 'documents:new' },
+            isVisible: (u) => u.role !== 'accountant',
+          },
+        ],
+      },
       { id: 'tasks', label: 'إدارة المهام', icon: CheckSquare },
-      { id: 'finances', label: 'الأتعاب والمصاريف', icon: Banknote },
+      {
+        id: 'finances',
+        label: 'الأتعاب والمصاريف',
+        icon: Banknote,
+        submenus: [
+          { key: 'finances:all', label: 'السجل المالي العام', options: { financesType: 'all', submenuKey: 'finances:all' } },
+          {
+            key: 'finances:fee_payment',
+            label: 'الدفعات المقبوضة',
+            options: { financesType: 'fee_payment', submenuKey: 'finances:fee_payment' },
+          },
+          {
+            key: 'finances:court_expense',
+            label: 'مصاريف المحاكم',
+            options: { financesType: 'court_expense', submenuKey: 'finances:court_expense' },
+          },
+          {
+            key: 'finances:new',
+            label: '+ قيد / سند مالي',
+            options: { openCreate: true, submenuKey: 'finances:new' },
+            isVisible: (u) => canAddCourtExpense(u),
+          },
+        ],
+      },
       { id: 'reports', label: 'التقارير', icon: BarChart3 },
     ],
   },
@@ -87,7 +227,8 @@ export const MODULE_TITLES: Record<ModuleId, string> = {
 
 interface AppShellProps {
   activeModule: ModuleId;
-  onSelectModule: (m: ModuleId, options?: { settingsTab?: 'general' | 'trash' | 'backup' }) => void;
+  activeSubmenuKey?: string | null;
+  onSelectModule: (m: ModuleId, options?: ModuleNavigationOptions) => void;
   onOpenCase: (caseId: string) => void;
   breadcrumbSub?: string;
   user: UserProfile;
@@ -103,6 +244,7 @@ interface AppShellProps {
 
 export const AppShell: React.FC<AppShellProps> = ({
   activeModule,
+  activeSubmenuKey,
   onSelectModule,
   onOpenCase,
   breadcrumbSub,
@@ -119,8 +261,40 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showIosGuide, setShowIosGuide] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [expandedMenus, setExpandedMenus] = useState<Partial<Record<ModuleId, boolean>>>({
+    cases: true,
+  });
+  const [spotlight, setSpotlight] = useState<{ top: number; height: number; visible: boolean }>({
+    top: 0,
+    height: 40,
+    visible: false,
+  });
+  const navRef = React.useRef<HTMLElement | null>(null);
+
   const { canInstall, isInstalled, isIOS, installApp } = usePWAInstall();
   const isOnline = useOnlineStatus();
+
+  // Auto-open submenu tree when switching to a module that has submenus
+  useEffect(() => {
+    const hasSubmenus = NAV_GROUPS.some((g) =>
+      g.items.some((it) => it.id === activeModule && it.submenus && it.submenus.length > 0)
+    );
+    if (hasSubmenus) {
+      setExpandedMenus((prev) => (prev[activeModule] ? prev : { ...prev, [activeModule]: true }));
+    }
+  }, [activeModule]);
+
+  const updateSpotlightFromElement = (el: HTMLElement) => {
+    const navEl = navRef.current;
+    if (!navEl) return;
+    const navRect = navEl.getBoundingClientRect();
+    const itemRect = el.getBoundingClientRect();
+    setSpotlight({
+      top: itemRect.top - navRect.top + navEl.scrollTop,
+      height: itemRect.height,
+      visible: true,
+    });
+  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -136,7 +310,11 @@ export const AppShell: React.FC<AppShellProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [showIosGuide, mobileMenuOpen]);
 
-  const renderSidebarContent = () => (
+  const toggleSubmenuGroup = (modId: ModuleId) => {
+    setExpandedMenus((prev) => ({ ...prev, [modId]: !prev[modId] }));
+  };
+
+  const renderSidebarContent = (isMobileDrawer = false) => (
     <div className="flex flex-col h-full clay-sidebar-shell text-[#F5EDE4]">
       <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-2">
         <div className="flex items-center gap-3 min-w-0">
@@ -158,12 +336,32 @@ export const AppShell: React.FC<AppShellProps> = ({
         </button>
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5" aria-label="القائمة الرئيسية">
+      <nav
+        ref={isMobileDrawer ? undefined : navRef}
+        onMouseLeave={() => {
+          if (!isMobileDrawer) setSpotlight((prev) => ({ ...prev, visible: false }));
+        }}
+        className="relative flex-1 overflow-y-auto px-3 py-4 space-y-5"
+        aria-label="القائمة الرئيسية"
+      >
+        {/* Sliding Mouse-Tracking Hover Spotlight (Desktop Sidebar) */}
+        {!isMobileDrawer && (
+          <div
+            aria-hidden="true"
+            style={{
+              transform: `translateY(${spotlight.top}px)`,
+              height: `${spotlight.height}px`,
+              opacity: spotlight.visible ? 1 : 0,
+            }}
+            className="pointer-events-none absolute top-0 inset-x-3 rounded-xl bg-gradient-to-l from-[#D2A35A]/20 via-[#9E4735]/16 to-transparent border-r-2 border-[#D2A35A]/75 shadow-[0_4px_16px_-4px_rgba(210,163,90,0.22)] transition-[transform,opacity,height] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] z-0"
+          />
+        )}
+
         {NAV_GROUPS.map((group) => {
           const visibleItems = group.items.filter((item) => canAccessModule(user, item.id));
           if (visibleItems.length === 0) return null;
           return (
-            <div key={group.label}>
+            <div key={group.label} className="relative z-10">
               <div className="px-3 mb-1.5 text-[11px] font-semibold text-[#A9958C]">
                 {group.label}
               </div>
@@ -171,25 +369,123 @@ export const AppShell: React.FC<AppShellProps> = ({
                 {visibleItems.map((item) => {
                   const Icon = item.icon;
                   const active = activeModule === item.id;
+                  const visibleSubs = (item.submenus ?? []).filter((sub) =>
+                    sub.isVisible ? sub.isVisible(user) : true
+                  );
+                  const hasSubs = visibleSubs.length > 0;
+                  const isExpanded = hasSubs && Boolean(expandedMenus[item.id]);
+
                   return (
-                    <button
-                      type="button"
-                      key={item.id}
-                      onClick={() => {
-                        onSelectModule(item.id);
-                        setMobileMenuOpen(false);
-                      }}
-                      className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm rounded-xl transition-all whitespace-nowrap cursor-pointer ${
-                        active
-                          ? 'clay-btn-primary font-semibold'
-                          : 'text-[#E7D8CE] hover:bg-white/8 hover:text-white'
-                      }`}
-                    >
-                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#FFF4E8]' : 'text-[#C9A882]'}`} />
-                      <span className="truncate">
-                        {item.id === 'settings' && user.role !== 'owner' ? 'النسخ الاحتياطي' : item.label}
-                      </span>
-                    </button>
+                    <div key={item.id}>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onMouseEnter={(e) => {
+                            if (!isMobileDrawer) updateSpotlightFromElement(e.currentTarget);
+                          }}
+                          onFocus={(e) => {
+                            if (!isMobileDrawer) updateSpotlightFromElement(e.currentTarget);
+                          }}
+                          onClick={() => {
+                            onSelectModule(item.id);
+                            if (hasSubs) {
+                              setExpandedMenus((prev) => ({ ...prev, [item.id]: true }));
+                            }
+                            setMobileMenuOpen(false);
+                          }}
+                          className={`flex-1 flex items-center justify-between gap-2 px-3.5 py-2.5 text-sm rounded-xl transition-colors whitespace-nowrap cursor-pointer ${
+                            active
+                              ? 'clay-btn-primary font-semibold'
+                              : 'text-[#E7D8CE] hover:text-white'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <Icon
+                              className={`w-4 h-4 shrink-0 ${
+                                active ? 'text-[#FFF4E8]' : 'text-[#C9A882]'
+                              }`}
+                            />
+                            <span className="truncate">
+                              {item.id === 'settings' && user.role !== 'owner'
+                                ? 'النسخ الاحتياطي'
+                                : item.label}
+                            </span>
+                          </span>
+                        </button>
+
+                        {hasSubs && (
+                          <button
+                            type="button"
+                            onMouseEnter={(e) => {
+                              if (!isMobileDrawer) updateSpotlightFromElement(e.currentTarget);
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleSubmenuGroup(item.id);
+                            }}
+                            aria-expanded={isExpanded}
+                            aria-label={isExpanded ? `طي قائمة ${item.label}` : `فتح قائمة ${item.label}`}
+                            className={`p-2 rounded-xl transition-colors cursor-pointer shrink-0 ${
+                              active
+                                ? 'text-[#FFF4E8] hover:bg-white/15'
+                                : 'text-[#B8A59B] hover:text-[#FFF9F2] hover:bg-white/8'
+                            }`}
+                          >
+                            <ChevronDown
+                              className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                                isExpanded ? 'rotate-180' : ''
+                              }`}
+                            />
+                          </button>
+                        )}
+                      </div>
+
+                      {hasSubs && isExpanded && (
+                        <div className="mt-1 mr-4 pr-3 border-r border-[#B6833A]/35 space-y-0.5">
+                          {visibleSubs.map((sub, subIdx) => {
+                            const subActive =
+                              activeModule === item.id &&
+                              (activeSubmenuKey ? activeSubmenuKey === sub.key : subIdx === 0);
+                            const isCreateAction = sub.key.endsWith(':new') || sub.key.endsWith(':calc');
+                            return (
+                              <button
+                                type="button"
+                                key={sub.key}
+                                onMouseEnter={(e) => {
+                                  if (!isMobileDrawer) updateSpotlightFromElement(e.currentTarget);
+                                }}
+                                onFocus={(e) => {
+                                  if (!isMobileDrawer) updateSpotlightFromElement(e.currentTarget);
+                                }}
+                                onClick={() => {
+                                  onSelectModule(item.id, sub.options);
+                                  setMobileMenuOpen(false);
+                                }}
+                                className={`w-full flex items-center gap-2.5 px-3 py-1.5 text-xs rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                                  subActive
+                                    ? 'bg-[#9E4735]/35 text-[#FFF9F2] font-semibold shadow-sm'
+                                    : isCreateAction
+                                      ? 'text-[#E6BD74] hover:text-[#FFF3D6] font-medium'
+                                      : 'text-[#CBBAB0] hover:text-[#FFF9F2]'
+                                }`}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 transition-transform duration-150 ${
+                                    subActive
+                                      ? 'bg-[#E2B976] scale-125 shadow-[0_0_8px_rgba(226,185,118,0.85)]'
+                                      : isCreateAction
+                                        ? 'bg-[#D2A35A]/80'
+                                        : 'bg-[#8E7C74]'
+                                  }`}
+                                />
+                                <span className="truncate">{sub.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>
@@ -226,7 +522,6 @@ export const AppShell: React.FC<AppShellProps> = ({
           <div className="text-xs font-semibold text-[#FFF9F2] truncate">{user.fullName}</div>
           <div className="text-[11px] text-[#CEBCB2] truncate mt-0.5">
             {USER_ROLE_LABELS[user.role]}
-            {user.professionalRank ? ` · ${PROFESSIONAL_RANK_LABELS[user.professionalRank]}` : ''}
           </div>
         </div>
 
@@ -246,13 +541,13 @@ export const AppShell: React.FC<AppShellProps> = ({
     <div className="min-h-screen flex clay-canvas-bg text-[#2C2422] dark:text-[#F5EDE4]" dir="rtl">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-[264px] shrink-0 sticky top-0 h-screen no-print">
-        {renderSidebarContent()}
+        {renderSidebarContent(false)}
       </aside>
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex no-print">
-          <div className="w-72 max-w-[85vw] h-full shadow-2xl">{renderSidebarContent()}</div>
+          <div className="w-72 max-w-[85vw] h-full shadow-2xl">{renderSidebarContent(true)}</div>
           <div
             className="flex-1 bg-[#1F1715]/55 backdrop-blur-[2px]"
             onClick={() => setMobileMenuOpen(false)}

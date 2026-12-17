@@ -44,7 +44,7 @@
         "uid": { "type": "string", "maxLength": 128 },
         "email": { "type": "string", "maxLength": 160 },
         "fullName": { "type": "string", "maxLength": 120 },
-        "role": { "type": "string", "enum": ["owner", "senior_lawyer", "associate_lawyer", "secretary", "accountant"] },
+        "role": { "type": "string", "enum": ["owner", "senior_lawyer", "second_lawyer", "associate_lawyer", "secretary", "accountant"] },
         "professionalRank": { "type": "string", "enum": ["senior_trainee", "second_lawyer", "associate_trainee"] },
         "scope": { "type": "string", "enum": ["all_office", "assigned_only"] },
         "isActive": { "type": "boolean" },
@@ -66,10 +66,13 @@
       "properties": {
         "email": { "type": "string", "maxLength": 160 },
         "fullName": { "type": "string", "maxLength": 120 },
-        "role": { "type": "string", "enum": ["owner", "senior_lawyer", "associate_lawyer", "secretary", "accountant"] },
+        "role": { "type": "string", "enum": ["owner", "senior_lawyer", "second_lawyer", "associate_lawyer", "secretary", "accountant"] },
         "professionalRank": { "type": "string", "enum": ["senior_trainee", "second_lawyer", "associate_trainee"] },
         "scope": { "type": "string", "enum": ["all_office", "assigned_only"] },
         "isActive": { "type": "boolean" },
+        "canExport": { "type": "boolean" },
+        "canUseAi": { "type": "boolean" },
+        "canViewFinancials": { "type": "boolean" },
         "canManageBackups": { "type": "boolean" },
         "invitedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" }

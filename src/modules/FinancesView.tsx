@@ -5,6 +5,7 @@ import type {
   Client,
   FinancialEntry,
   FinancialEntryType,
+  ModuleNavigationOptions,
   OfficeDataBundle,
   PaymentMethod,
   UserProfile,
@@ -41,9 +42,18 @@ interface FinancesViewProps {
   data: OfficeDataBundle;
   onRefresh: () => Promise<void>;
   onOpenCase: (caseId: string) => void;
+  navIntent?: ModuleNavigationOptions | null;
+  navIntentNonce?: number;
 }
 
-export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefresh, onOpenCase }) => {
+export const FinancesView: React.FC<FinancesViewProps> = ({
+  user,
+  data,
+  onRefresh,
+  onOpenCase,
+  navIntent,
+  navIntentNonce = 0,
+}) => {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [clientFilter, setClientFilter] = useState<string>('all');
@@ -120,6 +130,21 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ user, data, onRefres
     setFormError(null);
     setModalOpen(true);
   };
+
+  const openNewRef = React.useRef(openNew);
+  openNewRef.current = openNew;
+  const lastHandledNonceRef = React.useRef(0);
+
+  React.useEffect(() => {
+    if (!navIntentNonce || !navIntent || navIntentNonce === lastHandledNonceRef.current) return;
+    lastHandledNonceRef.current = navIntentNonce;
+    if (navIntent.financesType !== undefined) {
+      setTypeFilter(navIntent.financesType);
+    }
+    if (navIntent.openCreate && canCreateAny) {
+      openNewRef.current();
+    }
+  }, [navIntentNonce, navIntent, canCreateAny]);
 
   const openEdit = (entry: FinancialEntry) => {
     setEditing(entry);

@@ -9,8 +9,8 @@ import {
   HEARING_STATUS_LABELS,
   PROCEDURE_STATUS_LABELS,
   PROCEDURE_TYPE_LABELS,
-  PROFESSIONAL_RANK_LABELS,
   todayIso,
+  USER_ROLE_LABELS,
 } from '../lib/jordanCatalog';
 import { logAudit } from '../lib/firestoreService';
 import { computeUnifiedFinancialTotals, downloadSafeCsv } from '../lib/exportUtils';
@@ -107,7 +107,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
       map.set(u.uid, {
         uid: u.uid,
         name: u.fullName,
-        rankLabel: u.professionalRank ? PROFESSIONAL_RANK_LABELS[u.professionalRank] : undefined,
+        rankLabel: USER_ROLE_LABELS[u.role],
         activeCases: 0,
         upcomingHearings: 0,
         openTasks: 0,

@@ -1,22 +1,24 @@
 import React, { useMemo, useState } from 'react';
 import { deleteDoc, deleteField, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { Plus, UserCheck, Shield, Trash2, Edit2, AlertCircle } from 'lucide-react';
+import { Plus, UserCheck, Shield, Trash2, Edit2, AlertCircle, Lock } from 'lucide-react';
 import type {
   AccessScope,
   OfficeDataBundle,
-  ProfessionalRank,
   UserInvite,
   UserProfile,
   UserRole,
 } from '../types/legal';
 import { db } from '../lib/firebase';
 import { cleanText, formatUserFriendlyError, logAudit } from '../lib/firestoreService';
+import { USER_ROLE_LABELS } from '../lib/jordanCatalog';
 import {
-  PROFESSIONAL_RANK_LABELS,
-  PROFESSIONAL_RANK_OPTIONS,
-  USER_ROLE_LABELS,
-} from '../lib/jordanCatalog';
-import { canManageUsers } from '../lib/permissions';
+  canAssignRoleAndPermissions,
+  canInviteTeamMembers,
+  canManagePendingInvite,
+  canManageTeamMember,
+  getAssignableRolesForActor,
+  getDefaultPermissionsForRole,
+} from '../lib/permissions';
 import { inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
 
 interface UsersViewProps {
@@ -41,15 +43,23 @@ const ROLE_MATRIX: Array<{
     documents: 'كامل المستندات والسرية',
     finances: 'كامل الأتعاب والمصاريف',
     ai: 'جميع المهام الثماني',
-    admin: 'مدير الصيانة والنظام (Admin): إدارة الفريق، التدقيق، الإعدادات، الحذف النهائي، النسخ الاحتياطي',
+    admin: 'مدير الصيانة والنظام: إدارة جميع الرتب العليا والدنيا، التدقيق، الإعدادات، الحذف النهائي، النسخ الاحتياطي',
   },
   {
     role: 'senior_lawyer',
     cases: 'قضايا المكتب (عدا السرية للـ Admin)',
     documents: 'عادي ومقيّد',
-    finances: 'اطلاع على الملخصات',
+    finances: 'اطلاع على الملخصات (قابل للتخصيص)',
     ai: 'جميع المهام الثماني',
-    admin: 'حذف ناعم فقط (+ صلاحية النسخ الاحتياطي اختيارياً لمالك المكتب)',
+    admin: 'حذف ناعم + دعوة وتعديل رتب الفئة الأدنى فقط (دون مساس بـ Admin أو محامٍ أول آخر)',
+  },
+  {
+    role: 'second_lawyer',
+    cases: 'حسب النطاق المختار (المكتب أو المعينة)',
+    documents: 'عادي ومقيّد عند نطاق المكتب',
+    finances: 'حسب اختيار الصلاحية عند الدعوة/التعديل',
+    ai: 'جميع المهام الثماني (قابل للتخصيص)',
+    admin: 'صلاحيات قانونية متقدمة دون إدارة الفريق أو الحذف النهائي أو النسخ الاحتياطي',
   },
   {
     role: 'associate_lawyer',
@@ -77,25 +87,38 @@ const ROLE_MATRIX: Array<{
   },
 ];
 
+function supportsFinancialPermission(role: UserRole, scope: AccessScope): boolean {
+  return scope === 'all_office' && ['owner', 'senior_lawyer', 'second_lawyer', 'accountant'].includes(role);
+}
+
 export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) => {
-  const isOwner = canManageUsers(user);
+  const isOwner = user.role === 'owner' && user.isActive;
+  const canInvite = canInviteTeamMembers(user);
+  const assignableRoles = useMemo(() => getAssignableRolesForActor(user), [user]);
+
+  const initialDefaultRole: UserRole = assignableRoles.includes('second_lawyer')
+    ? 'second_lawyer'
+    : assignableRoles[0] ?? 'associate_lawyer';
+  const initialDefaults = getDefaultPermissionsForRole(initialDefaultRole);
 
   const [inviteOpen, setInviteOpen] = useState(false);
   const [invEmail, setInvEmail] = useState('');
   const [invName, setInvName] = useState('');
-  const [invRole, setInvRole] = useState<UserRole>('associate_lawyer');
-  const [invRank, setInvRank] = useState<ProfessionalRank | ''>('');
-  const [invScope, setInvScope] = useState<AccessScope>('assigned_only');
-  const [invCanManageBackups, setInvCanManageBackups] = useState(false);
+  const [invRole, setInvRole] = useState<UserRole>(initialDefaultRole);
+  const [invScope, setInvScope] = useState<AccessScope>(initialDefaults.scope);
+  const [invCanUseAi, setInvCanUseAi] = useState<boolean>(initialDefaults.canUseAi);
+  const [invCanExport, setInvCanExport] = useState<boolean>(initialDefaults.canExport);
+  const [invCanViewFinancials, setInvCanViewFinancials] = useState<boolean>(initialDefaults.canViewFinancials);
+  const [invCanManageBackups, setInvCanManageBackups] = useState<boolean>(false);
 
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
   const [editFullName, setEditFullName] = useState('');
   const [editRole, setEditRole] = useState<UserRole>('associate_lawyer');
-  const [editRank, setEditRank] = useState<ProfessionalRank | ''>('');
   const [editScope, setEditScope] = useState<AccessScope>('assigned_only');
   const [editActive, setEditActive] = useState(true);
   const [editCanExport, setEditCanExport] = useState(false);
   const [editCanUseAi, setEditCanUseAi] = useState(true);
+  const [editCanViewFinancials, setEditCanViewFinancials] = useState(false);
   const [editCanManageBackups, setEditCanManageBackups] = useState(false);
 
   const [busy, setBusy] = useState(false);
@@ -111,6 +134,31 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
 
   const totalSeatsUsed = activeUsersCount + pendingInvites.filter((i) => i.isActive).length;
 
+  const openInviteModal = () => {
+    const roleChoice: UserRole = assignableRoles[0] ?? 'associate_lawyer';
+    const d = getDefaultPermissionsForRole(roleChoice);
+    setErrorMsg(null);
+    setInvEmail('');
+    setInvName('');
+    setInvRole(roleChoice);
+    setInvScope(d.scope);
+    setInvCanUseAi(d.canUseAi);
+    setInvCanExport(d.canExport);
+    setInvCanViewFinancials(d.canViewFinancials);
+    setInvCanManageBackups(false);
+    setInviteOpen(true);
+  };
+
+  const handleInviteRoleChange = (nextRole: UserRole) => {
+    const d = getDefaultPermissionsForRole(nextRole);
+    setInvRole(nextRole);
+    setInvScope(d.scope);
+    setInvCanUseAi(d.canUseAi);
+    setInvCanExport(d.canExport);
+    setInvCanViewFinancials(d.canViewFinancials);
+    setInvCanManageBackups(false);
+  };
+
   const handleCreateInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -125,36 +173,45 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
       return;
     }
 
+    const effectiveScope: AccessScope =
+      invRole === 'associate_lawyer' ? 'assigned_only' : invScope;
+    const allowBackup =
+      isOwner && invRole === 'senior_lawyer' && effectiveScope === 'all_office' && invCanManageBackups;
+
+    if (!canAssignRoleAndPermissions(user, invRole, effectiveScope, allowBackup)) {
+      setErrorMsg('لا تملك الصلاحية لدعوة عضو بهذه الرتبة أو الصلاحيات.');
+      return;
+    }
+
+    const effectiveCanUseAi = invRole === 'accountant' ? false : invCanUseAi;
+    const effectiveCanViewFinancials = supportsFinancialPermission(invRole, effectiveScope)
+      ? invCanViewFinancials
+      : false;
+
     setBusy(true);
     try {
-      const scope: AccessScope =
-        invRole === 'associate_lawyer' ? 'assigned_only' : invScope;
-      const allowBackup = invRole === 'senior_lawyer' && scope === 'all_office' && invCanManageBackups;
       await setDoc(doc(db, 'user_invites', normalizedEmail), {
         email: cleanText(normalizedEmail, 160),
         fullName: cleanText(invName, 120),
         role: invRole,
-        ...(invRank ? { professionalRank: invRank } : {}),
-        scope,
+        scope: effectiveScope,
         isActive: true,
+        canUseAi: effectiveCanUseAi,
+        canExport: invCanExport,
+        canViewFinancials: effectiveCanViewFinancials,
         ...(allowBackup ? { canManageBackups: true } : {}),
         invitedBy: user.uid,
         createdAt: serverTimestamp(),
       });
-      const rankNote = invRank ? ` — الرتبة المهنية: ${PROFESSIONAL_RANK_LABELS[invRank]}` : '';
       const backupNote = allowBackup ? ' — مع صلاحية النسخ الاحتياطي' : '';
       await logAudit(
         user,
         'permission_change',
         'user_invites',
         normalizedEmail,
-        `دعوة عضو جديد (${invName}) بدور ${USER_ROLE_LABELS[invRole]}${rankNote}${backupNote}`
+        `دعوة عضو جديد (${invName}) برتبة ${USER_ROLE_LABELS[invRole]}${backupNote}`
       );
       setInviteOpen(false);
-      setInvEmail('');
-      setInvName('');
-      setInvRank('');
-      setInvCanManageBackups(false);
       await onRefresh();
     } catch (err) {
       setErrorMsg(formatUserFriendlyError(err, 'تعذّر حفظ الدعوة. يُرجى المحاولة مجدداً.'));
@@ -164,6 +221,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
   };
 
   const handleRevokeInvite = async (invite: UserInvite) => {
+    if (!canManagePendingInvite(user, invite.role)) return;
     setBusy(true);
     setPageError(null);
     try {
@@ -178,55 +236,80 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
   };
 
   const openEditUser = (u: UserProfile) => {
+    if (!canManageTeamMember(user, u)) return;
     setEditError(null);
     setEditingUser(u);
     setEditFullName(u.fullName);
     setEditRole(u.role);
-    setEditRank(u.professionalRank ?? '');
     setEditScope(u.scope);
     setEditActive(u.isActive);
     setEditCanExport(Boolean(u.canExport));
-    setEditCanUseAi(u.canUseAi !== false);
+    setEditCanUseAi(u.role === 'accountant' ? false : u.canUseAi !== false);
+    const defaultFin = getDefaultPermissionsForRole(u.role).canViewFinancials;
+    setEditCanViewFinancials(
+      supportsFinancialPermission(u.role, u.scope)
+        ? typeof u.canViewFinancials === 'boolean'
+          ? u.canViewFinancials
+          : defaultFin
+        : false
+    );
     setEditCanManageBackups(u.role === 'owner' ? true : Boolean(u.canManageBackups));
   };
 
   const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingUser) return;
-    setBusy(true);
+    if (!editingUser || !canManageTeamMember(user, editingUser)) return;
     setEditError(null);
+
+    const effectiveRole: UserRole = editingUser.uid === user.uid ? 'owner' : editRole;
+    const effectiveScope: AccessScope =
+      effectiveRole === 'owner'
+        ? 'all_office'
+        : effectiveRole === 'associate_lawyer'
+          ? 'assigned_only'
+          : editScope;
+    const effectiveCanManageBackups =
+      effectiveRole === 'owner' ||
+      (isOwner &&
+        effectiveRole === 'senior_lawyer' &&
+        effectiveScope === 'all_office' &&
+        editCanManageBackups);
+
+    if (
+      !(isOwner && editingUser.uid === user.uid) &&
+      !canAssignRoleAndPermissions(user, effectiveRole, effectiveScope, effectiveCanManageBackups)
+    ) {
+      setEditError('لا تملك الصلاحية لتعيين هذه الرتبة أو الصلاحيات.');
+      return;
+    }
+
+    const effectiveCanUseAi = effectiveRole === 'accountant' ? false : editCanUseAi;
+    const effectiveCanViewFinancials = supportsFinancialPermission(effectiveRole, effectiveScope)
+      ? editCanViewFinancials
+      : false;
+    const nextFullName = cleanText(editFullName.trim() || editingUser.fullName, 120);
+
+    setBusy(true);
     try {
-      const effectiveRole = editingUser.uid === user.uid ? 'owner' : editRole;
-      const effectiveScope: AccessScope =
-        effectiveRole === 'owner'
-          ? 'all_office'
-          : effectiveRole === 'associate_lawyer'
-            ? 'assigned_only'
-            : editScope;
-      const effectiveCanManageBackups =
-        effectiveRole === 'owner' ||
-        (effectiveRole === 'senior_lawyer' && effectiveScope === 'all_office' && editCanManageBackups);
-      const nextFullName = cleanText(editFullName.trim() || editingUser.fullName, 120);
       await updateDoc(doc(db, 'users', editingUser.uid), {
         fullName: nextFullName,
         role: effectiveRole,
-        professionalRank: editRank ? editRank : deleteField(),
+        professionalRank: deleteField(),
         scope: effectiveScope,
         isActive: editingUser.uid === user.uid ? true : editActive,
         canExport: editCanExport,
-        canUseAi: effectiveRole === 'accountant' ? false : editCanUseAi,
-        canViewFinancials: ['owner', 'senior_lawyer', 'accountant'].includes(effectiveRole) && effectiveScope === 'all_office',
+        canUseAi: effectiveCanUseAi,
+        canViewFinancials: effectiveCanViewFinancials,
         canManageBackups: effectiveCanManageBackups,
         updatedAt: serverTimestamp(),
       });
-      const rankSummary = editRank ? ` — الرتبة المهنية: ${PROFESSIONAL_RANK_LABELS[editRank]}` : '';
       const backupSummary = effectiveCanManageBackups ? ' — نسخ احتياطي' : '';
       await logAudit(
         user,
         'permission_change',
         'users',
         editingUser.uid,
-        `تعديل صلاحيات ${nextFullName} إلى دور ${USER_ROLE_LABELS[effectiveRole]}${rankSummary}${backupSummary} (${editActive ? 'فعّال' : 'معطّل'})`
+        `تعديل صلاحيات ${nextFullName} إلى رتبة ${USER_ROLE_LABELS[effectiveRole]}${backupSummary} (${editActive ? 'فعّال' : 'معطّل'})`
       );
       setEditingUser(null);
       await onRefresh();
@@ -236,6 +319,12 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
       setBusy(false);
     }
   };
+
+  const editRoleOptions: UserRole[] = useMemo(() => {
+    if (!editingUser) return [];
+    if (editingUser.uid === user.uid) return ['owner'];
+    return assignableRoles;
+  }, [editingUser, user.uid, assignableRoles]);
 
   return (
     <div className="space-y-5">
@@ -255,16 +344,13 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
         <div>
           <h1 className="text-lg font-bold text-slate-900 dark:text-white">المستخدمون والصلاحيات</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            إدارة فريق مكتب المحامي حمزه الشرعة (من 1 إلى 5 مستخدمين) عبر قائمة الدعوات المعتمدة (Allowlist).
+            نظام موحد للرتب والصلاحيات في مكتب المحامي حمزه الشرعة (من 1 إلى 5 مستخدمين). يتولى Admin إدارة جميع الرتب، ويتولى المحامي الأول إدارة الرتب الأدنى منه فقط.
           </p>
         </div>
-        {isOwner && (
+        {canInvite && (
           <button
             type="button"
-            onClick={() => {
-              setErrorMsg(null);
-              setInviteOpen(true);
-            }}
+            onClick={openInviteModal}
             disabled={totalSeatsUsed >= MAX_OFFICE_USERS}
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer disabled:opacity-50"
           >
@@ -290,66 +376,84 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
             <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-xs text-slate-500">
               <tr>
                 <th className="py-3 px-4 font-medium">الاسم والبريد الإلكتروني</th>
-                <th className="py-3 px-4 font-medium">الدور الأمني</th>
-                <th className="py-3 px-4 font-medium">الرتبة المهنية</th>
+                <th className="py-3 px-4 font-medium">الرتبة والصلاحيات</th>
                 <th className="py-3 px-4 font-medium">نطاق القضايا</th>
                 <th className="py-3 px-4 font-medium">المساعد الذكي</th>
                 <th className="py-3 px-4 font-medium">الحالة</th>
-                {isOwner && <th className="py-3 px-4 font-medium">إدارة</th>}
+                {canInvite && <th className="py-3 px-4 font-medium">إدارة</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
-              {data.users.map((u) => (
-                <tr key={u.uid}>
-                  <td className="py-3 px-4">
-                    <div className="font-semibold text-slate-900 dark:text-white">{u.fullName}</div>
-                    <div className="text-xs text-slate-500 font-mono">{u.email}</div>
-                  </td>
-                  <td className="py-3 px-4 text-xs font-medium text-slate-700 dark:text-slate-300">
-                    <div>{USER_ROLE_LABELS[u.role]}</div>
-                    {(u.role === 'owner' || (u.role === 'senior_lawyer' && u.scope === 'all_office' && u.canManageBackups)) && (
-                      <div className="mt-1">
-                        <StatusLabel tone="info" text="صلاحية النسخ الاحتياطي" />
-                      </div>
-                    )}
-                  </td>
-                  <td className="py-3 px-4 text-xs text-slate-700 dark:text-slate-300">
-                    {u.professionalRank ? PROFESSIONAL_RANK_LABELS[u.professionalRank] : '—'}
-                  </td>
-                  <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-400">
-                    {u.scope === 'all_office' ? 'كامل المكتب' : 'القضايا المعيّنة فقط'}
-                  </td>
-                  <td className="py-3 px-4 text-xs">
-                    <StatusLabel
-                      tone={u.role !== 'accountant' && u.canUseAi !== false ? 'success' : 'neutral'}
-                      text={u.role !== 'accountant' && u.canUseAi !== false ? 'مسموح' : 'محجوب'}
-                    />
-                  </td>
-                  <td className="py-3 px-4">
-                    <StatusLabel tone={u.isActive ? 'success' : 'danger'} text={u.isActive ? 'فعّال' : 'معطّل'} />
-                  </td>
-                  {isOwner && (
+              {data.users.map((u) => {
+                const canEditThisMember = canManageTeamMember(user, u);
+                const hasFinancialAccess =
+                  u.role === 'owner' ||
+                  (u.scope === 'all_office' &&
+                    ((u.role === 'senior_lawyer' && u.canViewFinancials !== false) ||
+                      (u.role === 'accountant' && u.canViewFinancials !== false) ||
+                      (u.role === 'second_lawyer' && u.canViewFinancials === true)));
+                return (
+                  <tr key={u.uid}>
                     <td className="py-3 px-4">
-                      <button
-                        type="button"
-                        onClick={() => openEditUser(u)}
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                        title="تعديل الصلاحيات"
-                        aria-label={`تعديل صلاحيات ${u.fullName}`}
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
+                      <div className="font-semibold text-slate-900 dark:text-white">{u.fullName}</div>
+                      <div className="text-xs text-slate-500 font-mono">{u.email}</div>
                     </td>
-                  )}
-                </tr>
-              ))}
+                    <td className="py-3 px-4 text-xs font-medium text-slate-700 dark:text-slate-300">
+                      <div className="font-semibold text-slate-900 dark:text-white">{USER_ROLE_LABELS[u.role]}</div>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {(u.role === 'owner' ||
+                          (u.role === 'senior_lawyer' && u.scope === 'all_office' && u.canManageBackups)) && (
+                          <StatusLabel tone="info" text="نسخ احتياطي" />
+                        )}
+                        {hasFinancialAccess && <StatusLabel tone="neutral" text="اطلاع مالي" />}
+                        {u.canExport && <StatusLabel tone="neutral" text="تصدير CSV" />}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-400">
+                      {u.scope === 'all_office' ? 'كامل المكتب' : 'القضايا المعيّنة فقط'}
+                    </td>
+                    <td className="py-3 px-4 text-xs">
+                      <StatusLabel
+                        tone={u.role !== 'accountant' && u.canUseAi !== false ? 'success' : 'neutral'}
+                        text={u.role !== 'accountant' && u.canUseAi !== false ? 'مسموح' : 'محجوب'}
+                      />
+                    </td>
+                    <td className="py-3 px-4">
+                      <StatusLabel tone={u.isActive ? 'success' : 'danger'} text={u.isActive ? 'فعّال' : 'معطّل'} />
+                    </td>
+                    {canInvite && (
+                      <td className="py-3 px-4">
+                        {canEditThisMember ? (
+                          <button
+                            type="button"
+                            onClick={() => openEditUser(u)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            title="تعديل الرتبة والصلاحيات"
+                            aria-label={`تعديل صلاحيات ${u.fullName}`}
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                        ) : (
+                          <span
+                            className="inline-flex items-center gap-1 text-[11px] text-slate-400"
+                            title="لا يمكن تعديل رتبة مساوية أو أعلى"
+                          >
+                            <Lock className="w-3.5 h-3.5" />
+                            محمي
+                          </span>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* Pending Invites (Owner only) */}
-      {isOwner && pendingInvites.length > 0 && (
+      {/* Pending Invites */}
+      {canInvite && pendingInvites.length > 0 && (
         <div className="clay-card overflow-hidden">
           <div className="px-5 py-3.5 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -361,40 +465,45 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
               <div key={inv.id} className="px-5 py-3 flex items-center justify-between gap-4">
                 <div>
                   <div className="text-sm font-semibold text-slate-900 dark:text-white">{inv.fullName}</div>
-                  <div className="text-xs text-slate-500 font-mono">
-                    {inv.email} • {USER_ROLE_LABELS[inv.role]}
-                    {inv.professionalRank ? ` • ${PROFESSIONAL_RANK_LABELS[inv.professionalRank]}` : ''}
+                  <div className="text-xs text-slate-500">
+                    <span className="font-mono">{inv.email}</span> • {USER_ROLE_LABELS[inv.role]} •{' '}
+                    {inv.scope === 'all_office' ? 'كامل المكتب' : 'القضايا المعيّنة'}
+                    {inv.canUseAi !== false && inv.role !== 'accountant' ? ' • مساعد ذكي' : ''}
+                    {inv.canExport ? ' • تصدير CSV' : ''}
+                    {inv.canViewFinancials ? ' • اطلاع مالي' : ''}
                     {inv.canManageBackups ? ' • نسخ احتياطي' : ''}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleRevokeInvite(inv)}
-                  disabled={busy}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  إلغاء الدعوة
-                </button>
+                {canManagePendingInvite(user, inv.role) && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRevokeInvite(inv)}
+                    disabled={busy}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    إلغاء الدعوة
+                  </button>
+                )}
               </div>
             ))}
           </div>
         </div>
       )}
 
-      {/* RBAC Matrix Reference */}
+      {/* Unified RBAC Matrix Reference */}
       <div className="clay-card overflow-hidden">
         <div className="px-5 py-3.5 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-center gap-2">
           <Shield className="w-4 h-4 text-[#9E4735] dark:text-[#DF8671]" />
           <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-            مصفوفة الصلاحيات المطبّقة في قواعد Firestore Security Rules
+            السلم الموحّد للرتب والصلاحيات في قواعد Firestore Security Rules
           </h2>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-right text-xs">
             <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-slate-500">
               <tr>
-                <th className="py-2.5 px-4 font-medium">الدور</th>
+                <th className="py-2.5 px-4 font-medium">الرتبة</th>
                 <th className="py-2.5 px-4 font-medium">القضايا</th>
                 <th className="py-2.5 px-4 font-medium">المستندات</th>
                 <th className="py-2.5 px-4 font-medium">المالية</th>
@@ -420,39 +529,13 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
         </div>
       </div>
 
-      {/* Professional Ranks Hierarchy Reference (Organizational Only) */}
-      <div className="clay-card overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-            التدرّج المهني للرتب داخل المكتب (تصنيف تنظيمي مستقل عن الأدوار الأمنية)
-          </h2>
-        </div>
-        <div className="p-5 space-y-3 text-xs text-slate-600 dark:text-slate-300">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {PROFESSIONAL_RANK_OPTIONS.map((rankKey, idx) => (
-              <div
-                key={rankKey}
-                className="p-3 rounded-lg border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]"
-              >
-                <div className="text-[11px] text-slate-500">المستوى {idx + 1}</div>
-                <div className="font-bold text-slate-900 dark:text-white mt-0.5">
-                  {PROFESSIONAL_RANK_LABELS[rankKey]}
-                </div>
-              </div>
-            ))}
-          </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            الرتبة المهنية تصنيف تنظيمي لبيان التدرّج المهني داخل المكتب فقط، ولا تمنح صلاحيات أمنية إضافية ولا تتجاوز الدور الأمني المعتمد في قواعد Firestore Security Rules.
-          </p>
-        </div>
-      </div>
-
       {/* Invite Modal */}
       <Modal
         open={inviteOpen}
         onClose={() => setInviteOpen(false)}
+        closeDisabled={busy}
         title="دعوة عضو جديد لفريق المكتب"
-        subtitle="بمجرد تسجيل دخول العضو بحساب Google المطابق سيُفعّل حسابه تلقائياً بالصلاحية المحددة"
+        subtitle="اختر الرتبة ونظام الصلاحيات عند الدعوة — ولا يستطيع العضو تغييرها بعد الإضافة"
       >
         <form onSubmit={handleCreateInvite} className="space-y-4">
           {errorMsg && (
@@ -485,28 +568,21 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className={labelClass}>الدور الأمني</label>
+              <label className={labelClass}>الرتبة في المكتب</label>
               <select
                 value={invRole}
-                onChange={(e) => {
-                  const r = e.target.value as UserRole;
-                  setInvRole(r);
-                  const nextScope: AccessScope = r === 'associate_lawyer' ? 'assigned_only' : 'all_office';
-                  setInvScope(nextScope);
-                  if (r !== 'senior_lawyer' || nextScope !== 'all_office') {
-                    setInvCanManageBackups(false);
-                  }
-                }}
+                onChange={(e) => handleInviteRoleChange(e.target.value as UserRole)}
                 className={inputClass}
               >
-                <option value="senior_lawyer">{USER_ROLE_LABELS.senior_lawyer}</option>
-                <option value="associate_lawyer">{USER_ROLE_LABELS.associate_lawyer}</option>
-                <option value="secretary">{USER_ROLE_LABELS.secretary}</option>
-                <option value="accountant">{USER_ROLE_LABELS.accountant}</option>
+                {assignableRoles.map((r) => (
+                  <option key={r} value={r}>
+                    {USER_ROLE_LABELS[r]}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
-              <label className={labelClass}>نطاق الوصول</label>
+              <label className={labelClass}>نطاق القضايا</label>
               <select
                 value={invScope}
                 onChange={(e) => {
@@ -514,6 +590,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                   setInvScope(nextScope);
                   if (nextScope !== 'all_office') {
                     setInvCanManageBackups(false);
+                    setInvCanViewFinancials(false);
                   }
                 }}
                 disabled={invRole === 'associate_lawyer'}
@@ -524,31 +601,50 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
               </select>
             </div>
           </div>
-          <div>
-            <label className={labelClass}>الرتبة المهنية (تصنيف مهني اختياري مستقل عن الدور الأمني)</label>
-            <select
-              value={invRank}
-              onChange={(e) => setInvRank(e.target.value as ProfessionalRank | '')}
-              className={inputClass}
-            >
-              <option value="">بدون رتبة محددة</option>
-              {PROFESSIONAL_RANK_OPTIONS.map((rankKey) => (
-                <option key={rankKey} value={rankKey}>
-                  {PROFESSIONAL_RANK_LABELS[rankKey]}
-                </option>
-              ))}
-            </select>
-          </div>
-          {invRole === 'senior_lawyer' && invScope === 'all_office' && (
-            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer pt-1">
+
+          <div className="p-3.5 rounded-xl clay-recessed space-y-2.5">
+            <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              نظام الصلاحيات الممنوحة عند التفعيل:
+            </div>
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
               <input
                 type="checkbox"
-                checked={invCanManageBackups}
-                onChange={(e) => setInvCanManageBackups(e.target.checked)}
+                checked={invRole === 'accountant' ? false : invCanUseAi}
+                disabled={invRole === 'accountant'}
+                onChange={(e) => setInvCanUseAi(e.target.checked)}
               />
-              منح صلاحية النسخ الاحتياطي واستعادة البيانات (مخصّص لمالك المكتب المحامي الأول)
+              السماح باستخدام المساعد القانوني الذكي
             </label>
-          )}
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={invCanExport}
+                onChange={(e) => setInvCanExport(e.target.checked)}
+              />
+              السماح بتصدير التقارير (CSV)
+            </label>
+            {supportsFinancialPermission(invRole, invScope) && (
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={invCanViewFinancials}
+                  onChange={(e) => setInvCanViewFinancials(e.target.checked)}
+                />
+                السماح بالاطلاع على الأتعاب والمصاريف المالية
+              </label>
+            )}
+            {isOwner && invRole === 'senior_lawyer' && invScope === 'all_office' && (
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={invCanManageBackups}
+                  onChange={(e) => setInvCanManageBackups(e.target.checked)}
+                />
+                منح صلاحية النسخ الاحتياطي واستعادة البيانات (خاص بـ Admin لمالك المكتب)
+              </label>
+            )}
+          </div>
+
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
             <button
               type="button"
@@ -573,7 +669,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
         open={Boolean(editingUser)}
         onClose={() => setEditingUser(null)}
         closeDisabled={busy}
-        title={`تعديل صلاحيات: ${editingUser?.fullName ?? ''}`}
+        title={`تعديل الرتبة والصلاحيات: ${editingUser?.fullName ?? ''}`}
       >
         {editingUser && (
           <form onSubmit={handleSaveUser} className="space-y-4">
@@ -595,17 +691,18 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className={labelClass}>الدور الأمني</label>
+                <label className={labelClass}>الرتبة في المكتب</label>
                 <select
                   value={editRole}
                   onChange={(e) => {
                     const nextRole = e.target.value as UserRole;
+                    const d = getDefaultPermissionsForRole(nextRole);
                     setEditRole(nextRole);
-                    if (nextRole === 'associate_lawyer') {
-                      setEditScope('assigned_only');
-                      setEditCanManageBackups(false);
-                    } else if (nextRole === 'owner') {
-                      setEditScope('all_office');
+                    setEditScope(d.scope);
+                    setEditCanUseAi(d.canUseAi);
+                    setEditCanExport(d.canExport);
+                    setEditCanViewFinancials(d.canViewFinancials);
+                    if (nextRole === 'owner') {
                       setEditCanManageBackups(true);
                     } else if (nextRole !== 'senior_lawyer') {
                       setEditCanManageBackups(false);
@@ -614,7 +711,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                   disabled={editingUser.uid === user.uid}
                   className={inputClass}
                 >
-                  {(Object.keys(USER_ROLE_LABELS) as UserRole[]).map((r) => (
+                  {editRoleOptions.map((r) => (
                     <option key={r} value={r}>
                       {USER_ROLE_LABELS[r]}
                     </option>
@@ -630,6 +727,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                     setEditScope(nextScope);
                     if (nextScope !== 'all_office' && editRole !== 'owner') {
                       setEditCanManageBackups(false);
+                      setEditCanViewFinancials(false);
                     }
                   }}
                   disabled={editRole === 'associate_lawyer' || editingUser.uid === user.uid}
@@ -641,23 +739,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
               </div>
             </div>
 
-            <div>
-              <label className={labelClass}>الرتبة المهنية (تصنيف مهني اختياري مستقل عن الدور الأمني)</label>
-              <select
-                value={editRank}
-                onChange={(e) => setEditRank(e.target.value as ProfessionalRank | '')}
-                className={inputClass}
-              >
-                <option value="">بدون رتبة محددة</option>
-                {PROFESSIONAL_RANK_OPTIONS.map((rankKey) => (
-                  <option key={rankKey} value={rankKey}>
-                    {PROFESSIONAL_RANK_LABELS[rankKey]}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-2.5 pt-2">
+            <div className="p-3.5 rounded-xl clay-recessed space-y-2.5">
               <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
@@ -670,7 +752,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
               <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={editCanUseAi}
+                  checked={editRole === 'accountant' ? false : editCanUseAi}
                   disabled={editRole === 'accountant'}
                   onChange={(e) => setEditCanUseAi(e.target.checked)}
                 />
@@ -684,7 +766,19 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                 />
                 السماح بتصدير التقارير (CSV)
               </label>
-              {(editRole === 'owner' || (editRole === 'senior_lawyer' && editScope === 'all_office')) && (
+              {supportsFinancialPermission(editRole, editScope) && (
+                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editRole === 'owner' ? true : editCanViewFinancials}
+                    disabled={editRole === 'owner'}
+                    onChange={(e) => setEditCanViewFinancials(e.target.checked)}
+                  />
+                  السماح بالاطلاع على الأتعاب والمصاريف المالية
+                </label>
+              )}
+              {(editRole === 'owner' ||
+                (isOwner && editRole === 'senior_lawyer' && editScope === 'all_office')) && (
                 <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                   <input
                     type="checkbox"

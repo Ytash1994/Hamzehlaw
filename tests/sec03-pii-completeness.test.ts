@@ -87,17 +87,17 @@ function createRulesEnforcingFirestoreFetch(
   const allOffice = isOwner || caller.scope === 'all_office';
   const canReadAllClients =
     isOwner ||
-    (allOffice && ['senior_lawyer', 'secretary', 'accountant'].includes(caller.role));
+    (allOffice && ['senior_lawyer', 'second_lawyer', 'secretary', 'accountant'].includes(caller.role));
   const isScopedClientReader =
     caller.role === 'associate_lawyer' ||
     (!isOwner &&
       !allOffice &&
-      ['senior_lawyer', 'secretary', 'accountant'].includes(caller.role));
+      ['senior_lawyer', 'second_lawyer', 'secretary', 'accountant'].includes(caller.role));
   const canReadAllOpponentsOrPoas =
-    isOwner || (allOffice && ['senior_lawyer', 'secretary'].includes(caller.role));
+    isOwner || (allOffice && ['senior_lawyer', 'second_lawyer', 'secretary'].includes(caller.role));
   const isScopedLegalReader =
     caller.role === 'associate_lawyer' ||
-    (!isOwner && !allOffice && ['senior_lawyer', 'secretary'].includes(caller.role));
+    (!isOwner && !allOffice && ['senior_lawyer', 'second_lawyer', 'secretary'].includes(caller.role));
 
   function isQueryPermittedByRules(collectionId: string, where?: FilterNode): boolean {
     if (!caller.isActive) return false;
@@ -591,6 +591,24 @@ describe('SEC-03: Complete PII Data Aligned with Firestore Rules (createdBy + as
     });
     assert.ok(seniorScopedRes.clients.some((c) => c.fullName === 'سامي فؤاد العمري'));
     assert.equal(seniorScopedRes.clients.some((c) => c.fullName === 'عميل سري لمحام آخر'), false);
+
+    // 3b. second_lawyer (all_office) vs second_lawyer (assigned_only)
+    const secondAll = makeUser({ uid: 'second_1', role: 'second_lawyer', scope: 'all_office' });
+    const secondAllRes = await fetchAuthorizedPartiesFromFirestore(DEMO_CONFIG, secondAll, {
+      fetchImpl: createRulesEnforcingFirestoreFetch(dataset, secondAll).mockFetch,
+    });
+    assert.ok(secondAllRes.clients.some((c) => c.fullName === 'عميل سري لمحام آخر'));
+    assert.equal(
+      secondAllRes.clients.some((c) => c.fullName === 'موكل قضية سرية للمالك فقط'),
+      false
+    );
+
+    const secondScoped = makeUser({ uid: 'assoc_1', role: 'second_lawyer', scope: 'assigned_only' });
+    const secondScopedRes = await fetchAuthorizedPartiesFromFirestore(DEMO_CONFIG, secondScoped, {
+      fetchImpl: createRulesEnforcingFirestoreFetch(dataset, secondScoped).mockFetch,
+    });
+    assert.ok(secondScopedRes.clients.some((c) => c.fullName === 'سامي فؤاد العمري'));
+    assert.equal(secondScopedRes.clients.some((c) => c.fullName === 'عميل سري لمحام آخر'), false);
 
     // 4. associate_lawyer with misconfigured scope='all_office': STILL strictly scoped!
     const assocMisconfig = makeUser({

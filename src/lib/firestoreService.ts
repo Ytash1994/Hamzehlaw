@@ -26,6 +26,7 @@ import {
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { normalizeArabic, timestampToMillis, todayIso } from './jordanCatalog';
+import { getDefaultPermissionsForRole } from './permissions';
 import { deleteLocalAttachment, parseAttachmentsJson } from './localAttachmentsDb';
 import {
   caseReferencesParty,
@@ -72,6 +73,7 @@ import {
   type LocalAttachmentVaultStore,
 } from './attachmentsVault';
 import type {
+  AccessScope,
   AiInteraction,
   AuditAction,
   AuditLog,
@@ -265,20 +267,44 @@ export async function bootstrapOrLoadUserProfile(
       return { profile: null, unauthorizedReason: 'الدعوة المرتبطة بهذا البريد غير فعالة حالياً.' };
     }
 
+    const defaults = getDefaultPermissionsForRole(invite.role);
+    const effectiveScope: AccessScope =
+      invite.role === 'owner'
+        ? 'all_office'
+        : invite.role === 'associate_lawyer'
+          ? 'assigned_only'
+          : invite.scope;
+    const effectiveCanExport =
+      typeof invite.canExport === 'boolean' ? invite.canExport : defaults.canExport;
+    const effectiveCanUseAi =
+      invite.role === 'accountant'
+        ? false
+        : typeof invite.canUseAi === 'boolean'
+          ? invite.canUseAi
+          : defaults.canUseAi;
+    const effectiveCanViewFinancials =
+      effectiveScope === 'all_office' &&
+      ['owner', 'senior_lawyer', 'second_lawyer', 'accountant'].includes(invite.role)
+        ? typeof invite.canViewFinancials === 'boolean'
+          ? invite.canViewFinancials
+          : defaults.canViewFinancials
+        : false;
+    const effectiveCanManageBackups =
+      invite.canManageBackups === true &&
+      invite.role === 'senior_lawyer' &&
+      effectiveScope === 'all_office';
+
     const newProfile: UserProfile = {
       uid: fbUser.uid,
       email,
       fullName: cleanText(invite.fullName || fbUser.displayName || email, 120),
       role: invite.role,
-      ...(invite.professionalRank ? { professionalRank: invite.professionalRank } : {}),
-      scope: invite.scope,
+      scope: effectiveScope,
       isActive: true,
-      canExport: invite.role === 'owner' || invite.role === 'senior_lawyer' || invite.role === 'accountant',
-      canUseAi: invite.role !== 'accountant',
-      canViewFinancials: invite.role === 'owner' || invite.role === 'accountant' || invite.role === 'senior_lawyer',
-      ...(invite.canManageBackups && invite.role === 'senior_lawyer' && invite.scope === 'all_office'
-        ? { canManageBackups: true }
-        : {}),
+      canExport: effectiveCanExport,
+      canUseAi: effectiveCanUseAi,
+      canViewFinancials: effectiveCanViewFinancials,
+      ...(effectiveCanManageBackups ? { canManageBackups: true } : {}),
     };
 
     await setDoc(userRef, {
@@ -553,7 +579,9 @@ export async function loadOfficeDataSlices(
   const role = user.role;
   const uid = user.uid;
   const hasOfficeWideScope = role === 'owner' || user.scope === 'all_office';
-  const isOfficeWideLegal = role === 'owner' || (role === 'senior_lawyer' && hasOfficeWideScope);
+  const isOfficeWideManager = role === 'owner' || (role === 'senior_lawyer' && hasOfficeWideScope);
+  const isOfficeWideLegal =
+    role === 'owner' || ((role === 'senior_lawyer' || role === 'second_lawyer') && hasOfficeWideScope);
   const isOfficeWideSecretary = role === 'secretary' && hasOfficeWideScope;
   const isOfficeWideAccountant = role === 'accountant' && hasOfficeWideScope;
   const isScopedToAssigned = role === 'associate_lawyer' || !hasOfficeWideScope;
@@ -611,7 +639,7 @@ export async function loadOfficeDataSlices(
   if (requested.has('users')) {
     tasks.push(
       (async () => {
-        partial.users = isOfficeWideLegal
+        partial.users = isOfficeWideManager
           ? await fetchCollectionFromDb<UserProfile>(firestoreInstance, 'users', [])
           : [user];
       })()
@@ -621,10 +649,16 @@ export async function loadOfficeDataSlices(
   if (requested.has('invites')) {
     tasks.push(
       (async () => {
-        partial.invites =
-          role === 'owner'
-            ? await fetchCollectionFromDb<UserInvite>(firestoreInstance, 'user_invites', [])
-            : [];
+        if (role === 'owner') {
+          partial.invites = await fetchCollectionFromDb<UserInvite>(firestoreInstance, 'user_invites', []);
+        } else if (role === 'senior_lawyer' && hasOfficeWideScope) {
+          partial.invites = await fetchBoundedCollectionFromDb<UserInvite>(firestoreInstance, 'user_invites', [
+            where('role', 'in', ['second_lawyer', 'associate_lawyer', 'secretary', 'accountant']),
+            limit(50),
+          ]);
+        } else {
+          partial.invites = [];
+        }
       })()
     );
   }
@@ -832,14 +866,20 @@ export async function loadOfficeDataSlices(
   if (requested.has('financialEntries')) {
     tasks.push(
       (async () => {
-        partial.financialEntries =
-          role === 'associate_lawyer' || !hasOfficeWideScope
-            ? []
-            : await fetchCollectionFromDb<FinancialEntry>(
-                firestoreInstance,
-                'financial_entries',
-                isOfficeWideSecretary ? [where('entryType', '==', 'court_expense')] : []
-              );
+        const canReadFinancesSlice =
+          role === 'owner' ||
+          (hasOfficeWideScope &&
+            (isOfficeWideSecretary ||
+              (role === 'accountant' && user.canViewFinancials !== false) ||
+              (role === 'senior_lawyer' && user.canViewFinancials !== false) ||
+              (role === 'second_lawyer' && user.canViewFinancials === true)));
+        partial.financialEntries = !canReadFinancesSlice
+          ? []
+          : await fetchCollectionFromDb<FinancialEntry>(
+              firestoreInstance,
+              'financial_entries',
+              isOfficeWideSecretary ? [where('entryType', '==', 'court_expense')] : []
+            );
       })()
     );
   }
@@ -1097,7 +1137,8 @@ export type { CasePartySnapshot, PartySyncResult } from './partyAssignmentSync';
 function actorCanSyncParties(actor: Pick<UserProfile, 'role' | 'scope'>): boolean {
   return (
     actor.role === 'owner' ||
-    ((actor.role === 'senior_lawyer' || actor.role === 'secretary') && actor.scope === 'all_office')
+    ((actor.role === 'senior_lawyer' || actor.role === 'second_lawyer' || actor.role === 'secretary') &&
+      actor.scope === 'all_office')
   );
 }
 
@@ -3446,6 +3487,9 @@ const ALLOWED_USER_INVITE_RESTORE_KEYS = new Set([
   'professionalRank',
   'scope',
   'isActive',
+  'canExport',
+  'canUseAi',
+  'canViewFinancials',
   'canManageBackups',
   'invitedBy',
   'createdAt',

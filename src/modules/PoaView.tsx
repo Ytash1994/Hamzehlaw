@@ -1,6 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Trash2, Edit2, AlertCircle } from 'lucide-react';
-import type { OfficeDataBundle, PoaStatus, PoaType, PowerOfAttorney, UserProfile } from '../types/legal';
+import type {
+  ModuleNavigationOptions,
+  OfficeDataBundle,
+  PoaStatus,
+  PoaType,
+  PowerOfAttorney,
+  UserProfile,
+} from '../types/legal';
 import { POA_STATUS_LABELS, POA_TYPE_LABELS, todayIso } from '../lib/jordanCatalog';
 import {
   cleanText,
@@ -16,9 +23,17 @@ interface PoaViewProps {
   user: UserProfile;
   data: OfficeDataBundle;
   onRefresh: () => Promise<void>;
+  navIntent?: ModuleNavigationOptions | null;
+  navIntentNonce?: number;
 }
 
-export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
+export const PoaView: React.FC<PoaViewProps> = ({
+  user,
+  data,
+  onRefresh,
+  navIntent,
+  navIntentNonce = 0,
+}) => {
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<PowerOfAttorney | null>(null);
@@ -59,6 +74,21 @@ export const PoaView: React.FC<PoaViewProps> = ({ user, data, onRefresh }) => {
     setScopeSummary('');
     setModalOpen(true);
   };
+
+  const openNewRef = React.useRef(openNew);
+  openNewRef.current = openNew;
+  const lastHandledNonceRef = React.useRef(0);
+
+  React.useEffect(() => {
+    if (!navIntentNonce || !navIntent || navIntentNonce === lastHandledNonceRef.current) return;
+    lastHandledNonceRef.current = navIntentNonce;
+    if (navIntent.poasStatus !== undefined) {
+      setStatusFilter(navIntent.poasStatus);
+    }
+    if (navIntent.openCreate && canCreateOrEdit) {
+      openNewRef.current();
+    }
+  }, [navIntentNonce, navIntent, canCreateOrEdit]);
 
   const openEdit = (p: PowerOfAttorney) => {
     setFormError(null);

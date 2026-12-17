@@ -239,6 +239,7 @@ function normalizeSnapshotKey(value: string | undefined): string {
 const VALID_OFFICE_ROLES = new Set([
   'owner',
   'senior_lawyer',
+  'second_lawyer',
   'associate_lawyer',
   'secretary',
   'accountant',
@@ -251,7 +252,7 @@ const VALID_OFFICE_ROLES = new Set([
  *
  * Strictly aligned with `firestore.rules`:
  * - Office-wide authorized roles query their permitted collections directly.
- * - Scoped readers (`associate_lawyer`, or `senior_lawyer`/`secretary`/`accountant`
+ * - Scoped readers (`associate_lawyer`, or `senior_lawyer`/`second_lawyer`/`secretary`/`accountant`
  *   with `scope == 'assigned_only'`) execute BOTH `assignedLawyerIds ARRAY_CONTAINS uid`
  *   AND `createdBy EQUAL uid` queries for `clients`, `opponents` (non-accountant), and
  *   `power_of_attorneys` (non-accountant), merging and deduplicating all results.
@@ -282,18 +283,18 @@ export async function fetchAuthorizedPartiesFromFirestore(
   const canReadAllClients =
     isOwner ||
     (hasOfficeWideScope &&
-      (role === 'senior_lawyer' || role === 'secretary' || role === 'accountant'));
+      (role === 'senior_lawyer' || role === 'second_lawyer' || role === 'secretary' || role === 'accountant'));
   const isScopedClientReader =
     role === 'associate_lawyer' ||
     (!isOwner &&
       !hasOfficeWideScope &&
-      (role === 'senior_lawyer' || role === 'secretary' || role === 'accountant'));
+      (role === 'senior_lawyer' || role === 'second_lawyer' || role === 'secretary' || role === 'accountant'));
 
   const canReadAllOpponentsOrPoas =
-    isOwner || (hasOfficeWideScope && (role === 'senior_lawyer' || role === 'secretary'));
+    isOwner || (hasOfficeWideScope && (role === 'senior_lawyer' || role === 'second_lawyer' || role === 'secretary'));
   const isScopedLegalReader =
     role === 'associate_lawyer' ||
-    (!isOwner && !hasOfficeWideScope && (role === 'senior_lawyer' || role === 'secretary'));
+    (!isOwner && !hasOfficeWideScope && (role === 'senior_lawyer' || role === 'second_lawyer' || role === 'secretary'));
 
   const makeAssignedFilterQuery = (collectionId: string): Record<string, unknown> => ({
     from: [{ collectionId }],

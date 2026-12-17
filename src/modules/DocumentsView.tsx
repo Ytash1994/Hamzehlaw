@@ -22,6 +22,7 @@ import type {
   DocumentAttachmentMeta,
   DocumentCategory,
   LegalDocument,
+  ModuleNavigationOptions,
   OfficeDataBundle,
   StorageMode,
   UserProfile,
@@ -66,6 +67,8 @@ interface DocumentsViewProps {
   onRefresh: () => Promise<void>;
   onOpenCase: (caseId: string) => void;
   onSendDocumentToAi: (docItem: LegalDocument) => void;
+  navIntent?: ModuleNavigationOptions | null;
+  navIntentNonce?: number;
 }
 
 const STORAGE_MODE_LABELS: Record<StorageMode, string> = {
@@ -94,6 +97,8 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
   onRefresh,
   onOpenCase,
   onSendDocumentToAi,
+  navIntent,
+  navIntentNonce = 0,
 }) => {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -158,9 +163,11 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
 
   const allowedConfidentialityOptions: ConfidentialityLevel[] = useMemo(() => {
     if (user.role === 'owner') return ['normal', 'restricted', 'owner_only'];
-    if (user.role === 'senior_lawyer') return ['normal', 'restricted'];
+    if (user.role === 'senior_lawyer' || (user.role === 'second_lawyer' && user.scope === 'all_office')) {
+      return ['normal', 'restricted'];
+    }
     return ['normal'];
-  }, [user.role]);
+  }, [user.role, user.scope]);
 
   const openNew = () => {
     setEditing(null);
@@ -184,6 +191,21 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
     setFormError(null);
     setModalOpen(true);
   };
+
+  const openNewRef = React.useRef(openNew);
+  openNewRef.current = openNew;
+  const lastHandledNonceRef = React.useRef(0);
+
+  React.useEffect(() => {
+    if (!navIntentNonce || !navIntent || navIntentNonce === lastHandledNonceRef.current) return;
+    lastHandledNonceRef.current = navIntentNonce;
+    if (navIntent.documentsCategory !== undefined) {
+      setCategoryFilter(navIntent.documentsCategory);
+    }
+    if (navIntent.openCreate && canCreate) {
+      openNewRef.current();
+    }
+  }, [navIntentNonce, navIntent, canCreate]);
 
   const openEdit = (docItem: LegalDocument) => {
     setEditing(docItem);
@@ -449,7 +471,13 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
 
   const canEditDoc = (d: LegalDocument) => {
     if (user.role === 'owner') return true;
-    if (user.role === 'senior_lawyer' && d.confidentialityLevel !== 'owner_only') return true;
+    if (
+      (user.role === 'senior_lawyer' || user.role === 'second_lawyer') &&
+      user.scope === 'all_office' &&
+      d.confidentialityLevel !== 'owner_only'
+    ) {
+      return true;
+    }
     if (user.role === 'secretary' && d.confidentialityLevel === 'normal') return true;
     return false;
   };

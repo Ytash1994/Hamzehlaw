@@ -10,7 +10,7 @@ import {
   HardDriveDownload,
   Scale,
 } from 'lucide-react';
-import type { ModuleId, OfficeDataBundle, UserProfile } from '../types/legal';
+import type { ModuleId, ModuleNavigationOptions, OfficeDataBundle, UserProfile } from '../types/legal';
 import {
   CASE_STATUS_LABELS,
   formatJod,
@@ -21,14 +21,42 @@ import {
   todayIso,
 } from '../lib/jordanCatalog';
 import { computeUnifiedFinancialTotals } from '../lib/exportUtils';
-import { canViewFinancials } from '../lib/permissions';
+import {
+  canAccessModule,
+  canAddCourtExpense,
+  canCreateCase,
+  canCreateClient,
+  canManagePoas,
+  canUseAiTask,
+  canViewFinancials,
+} from '../lib/permissions';
 import { StatusLabel } from '../components/UiPrimitives';
+import {
+  ClayAiPenIcon,
+  ClayCaseIcon,
+  ClayClientIcon,
+  ClayDeadlineIcon,
+  ClayDocumentIcon,
+  ClayFinanceIcon,
+  ClayHearingIcon,
+  ClayPoaIcon,
+} from '../components/ClayShortcutIcons';
 
 interface DashboardViewProps {
   user: UserProfile;
   data: OfficeDataBundle;
-  onNavigate: (module: ModuleId, options?: { settingsTab?: 'general' | 'trash' | 'backup' }) => void;
+  onNavigate: (module: ModuleId, options?: ModuleNavigationOptions) => void;
   onOpenCase: (caseId: string) => void;
+}
+
+interface QuickShortcutItem {
+  id: string;
+  label: string;
+  tooltipTitle: string;
+  tooltipDesc: string;
+  icon: React.ReactNode;
+  visible: boolean;
+  onClick: () => void;
 }
 
 const ARABIC_MONTH_NAMES = [
@@ -138,6 +166,96 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const showFinancialKpi = canViewFinancials(user);
 
+  const quickShortcuts: QuickShortcutItem[] = useMemo(
+    () =>
+      [
+        {
+          id: 'new_case',
+          label: 'قضية جديدة',
+          tooltipTitle: 'إضافة قضية جديدة',
+          tooltipDesc: 'فتح نموذج تسجيل دعوى أو ملف جديد فوراً',
+          icon: <ClayCaseIcon className="w-11 h-11" />,
+          visible: canCreateCase(user),
+          onClick: () => onNavigate('cases', { openCreate: true, submenuKey: 'cases:new' }),
+        },
+        {
+          id: 'new_client',
+          label: 'موكل جديد',
+          tooltipTitle: 'إضافة موكل جديد',
+          tooltipDesc: 'تسجيل بيانات الموكل وفحص تضارب المصالح',
+          icon: <ClayClientIcon className="w-11 h-11" />,
+          visible: canCreateClient(user),
+          onClick: () =>
+            onNavigate('clients', { clientsTab: 'clients', openCreate: true, submenuKey: 'clients:new' }),
+        },
+        {
+          id: 'new_hearing',
+          label: 'جدولة جلسة',
+          tooltipTitle: 'جدولة جلسة محكمة',
+          tooltipDesc: 'إضافة موعد جلسة جديدة وربطه بملف القضية',
+          icon: <ClayHearingIcon className="w-11 h-11" />,
+          visible: canAccessModule(user, 'hearings') && user.role !== 'accountant',
+          onClick: () => onNavigate('hearings', { openCreate: true, submenuKey: 'hearings:new' }),
+        },
+        {
+          id: 'deadline_calc',
+          label: 'المدد القانونية',
+          tooltipTitle: 'حاسبة المدد الأردنية',
+          tooltipDesc: 'احتساب مواعيد الطعن واللوائح مع ترحيل العطل',
+          icon: <ClayDeadlineIcon className="w-11 h-11" />,
+          visible: canAccessModule(user, 'procedures'),
+          onClick: () =>
+            onNavigate('procedures', { openCalculator: true, submenuKey: 'procedures:calc' }),
+        },
+        {
+          id: 'new_poa',
+          label: 'توثيق وكالة',
+          tooltipTitle: 'إضافة وكالة جديدة',
+          tooltipDesc: 'توثيق وكالة عامة أو خاصة وربطها بالموكل',
+          icon: <ClayPoaIcon className="w-11 h-11" />,
+          visible: canManagePoas(user),
+          onClick: () => onNavigate('poa', { openCreate: true }),
+        },
+        {
+          id: 'new_doc',
+          label: 'رفع مستند',
+          tooltipTitle: 'أرشفة مستند أو مرفق',
+          tooltipDesc: 'حفظ لائحة أو بينة وربطها بالقضية',
+          icon: <ClayDocumentIcon className="w-11 h-11" />,
+          visible: canAccessModule(user, 'documents') && user.role !== 'accountant',
+          onClick: () => onNavigate('documents', { openCreate: true, submenuKey: 'documents:new' }),
+        },
+        {
+          id: 'new_finance',
+          label: 'سند أتعاب',
+          tooltipTitle: 'تسجيل دفعة أو رسم محكمة',
+          tooltipDesc: 'إدخال مقبوضات الأتعاب أو مصاريف المحاكم',
+          icon: <ClayFinanceIcon className="w-11 h-11" />,
+          visible: canAddCourtExpense(user),
+          onClick: () => onNavigate('finances', { openCreate: true, submenuKey: 'finances:new' }),
+        },
+        {
+          id: 'ai_assistant',
+          label: 'المساعد الذكي',
+          tooltipTitle: 'المساعد القانوني الذكي',
+          tooltipDesc: 'تلخيص الملفات وصياغة المسودات بخصوصية محمية',
+          icon: <ClayAiPenIcon className="w-11 h-11" />,
+          visible: canAccessModule(user, 'ai_assistant') && canUseAiTask(user, 'admin_report'),
+          onClick: () => onNavigate('ai_assistant'),
+        },
+      ].filter((item) => item.visible),
+    [user, onNavigate]
+  );
+
+  const shortcutsGridCols =
+    quickShortcuts.length >= 7
+      ? 'grid-cols-2 sm:grid-cols-4 xl:grid-cols-8'
+      : quickShortcuts.length >= 5
+        ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
+        : quickShortcuts.length >= 3
+          ? 'grid-cols-2 sm:grid-cols-4'
+          : 'grid-cols-2';
+
   return (
     <div className="space-y-6">
       {/* Header Summary */}
@@ -172,6 +290,55 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Quick Shortcuts Strip with Sculpted Clay Icons & Hover Tooltips */}
+      {quickShortcuts.length > 0 && (
+        <section aria-label="الاختصارات السريعة" className="clay-card p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-2 mb-3.5">
+            <h2 className="text-xs font-bold text-[#5E4E4A] dark:text-[#D5C3B8]">
+              الاختصارات السريعة
+            </h2>
+            <span className="text-[11px] text-[#8A7770] dark:text-[#A9958C] hidden sm:inline">
+              مرّر المؤشر لمعرفة تفاصيل الاختصار واضغط للانتقال الفوري
+            </span>
+          </div>
+
+          <div className={`grid ${shortcutsGridCols} gap-3`}>
+            {quickShortcuts.map((shortcut) => (
+              <div key={shortcut.id} className="relative group">
+                <button
+                  type="button"
+                  onClick={shortcut.onClick}
+                  aria-label={`${shortcut.label}: ${shortcut.tooltipDesc}`}
+                  className="clay-shortcut-tile w-full min-h-[104px] px-2.5 py-3.5 flex flex-col items-center justify-center gap-2 text-center cursor-pointer focus:outline-none"
+                >
+                  <div className="transition-transform duration-150 group-hover:scale-105">
+                    {shortcut.icon}
+                  </div>
+                  <span className="text-xs font-semibold text-[#2C2422] dark:text-[#F5EDE4] leading-tight whitespace-nowrap">
+                    {shortcut.label}
+                  </span>
+                </button>
+
+                {/* Floating Dark Espresso Hover Tooltip */}
+                <div
+                  role="tooltip"
+                  className="pointer-events-none hidden sm:block opacity-0 translate-y-1.5 group-hover:opacity-100 group-hover:translate-y-0 group-focus-within:opacity-100 group-focus-within:translate-y-0 transition-all duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] absolute bottom-[calc(100%+10px)] left-1/2 -translate-x-1/2 z-30 w-52 px-3.5 py-2.5 rounded-xl bg-[#2A2429] text-[#FFF9F2] shadow-xl border border-[#D2A35A]/30 text-center"
+                >
+                  <div className="text-xs font-bold text-[#F3D7A4]">{shortcut.tooltipTitle}</div>
+                  <div className="text-[11px] text-[#E7D8CE] mt-0.5 leading-snug">
+                    {shortcut.tooltipDesc}
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-full left-1/2 -translate-x-1/2 -mt-px w-2.5 h-2.5 rotate-45 bg-[#2A2429] border-r border-b border-[#D2A35A]/30"
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Backup Reminder for Owner */}
       {backupOverdue && (

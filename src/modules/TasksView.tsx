@@ -2,10 +2,10 @@ import React, { useMemo, useState } from 'react';
 import { Plus, Edit2, Trash2, AlertCircle } from 'lucide-react';
 import type { OfficeDataBundle, OfficeTask, TaskPriority, TaskStatus, UserProfile } from '../types/legal';
 import {
-  PROFESSIONAL_RANK_LABELS,
   TASK_PRIORITY_LABELS,
   TASK_STATUS_LABELS,
   todayIso,
+  USER_ROLE_LABELS,
 } from '../lib/jordanCatalog';
 import {
   cleanText,
@@ -327,8 +327,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
               <select value={assignedToUserId} disabled={!allowFullEdit} onChange={(e) => setAssignedToUserId(e.target.value)} className={inputClass}>
                 {activeUsers.map((u) => (
                   <option key={u.uid} value={u.uid}>
-                    {u.fullName}
-                    {u.professionalRank ? ` — ${PROFESSIONAL_RANK_LABELS[u.professionalRank]}` : ''}
+                    {u.fullName} — {USER_ROLE_LABELS[u.role]}
                   </option>
                 ))}
               </select>

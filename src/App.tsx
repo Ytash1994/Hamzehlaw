@@ -24,7 +24,13 @@ import {
 } from './lib/autoDailyBackupManager';
 import { loadAutoBackupDevicePassphrase } from './lib/localBackupArchiveDb';
 import { formatAmmanDateKey, sanitizeBackupErrorMessage } from './lib/backupEngine';
-import type { LegalDocument, ModuleId, OfficeDataBundle, UserProfile } from './types/legal';
+import type {
+  LegalDocument,
+  ModuleId,
+  ModuleNavigationOptions,
+  OfficeDataBundle,
+  UserProfile,
+} from './types/legal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppShell } from './components/AppShell';
 import { LoginView } from './components/LoginView';
@@ -83,6 +89,9 @@ function AppContent() {
   const [data, setData] = useState<OfficeDataBundle>(EMPTY_BUNDLE);
   const [loadingData, setLoadingData] = useState(false);
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
+  const [activeSubmenuKey, setActiveSubmenuKey] = useState<string | null>(null);
+  const [navIntent, setNavIntent] = useState<ModuleNavigationOptions | null>(null);
+  const [navIntentNonce, setNavIntentNonce] = useState(0);
   const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'trash' | 'backup'>('general');
   const [settingsTabNonce, setSettingsTabNonce] = useState(0);
   const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
@@ -461,18 +470,20 @@ function AppContent() {
     autoBackupCheckedUidRef.current = null;
   };
 
-  const handleSelectModule = (
-    mod: ModuleId,
-    options?: { settingsTab?: 'general' | 'trash' | 'backup' }
-  ) => {
+  const handleSelectModule = (mod: ModuleId, options?: ModuleNavigationOptions) => {
     if (!canAccessModule(userProfile, mod)) return;
     if (mod === 'settings') {
       const nextTab = userProfile?.role === 'owner' ? (options?.settingsTab ?? 'general') : 'backup';
       setSettingsInitialTab(nextTab);
       setSettingsTabNonce((n) => n + 1);
     }
+    setActiveSubmenuKey(options?.submenuKey ?? null);
+    if (options) {
+      setNavIntent(options);
+      setNavIntentNonce((n) => n + 1);
+    }
     setActiveModule(mod);
-    if (mod !== 'cases') {
+    if (mod !== 'cases' || options?.casesStatus !== undefined || options?.openCreate) {
       setSelectedCaseId(null);
     }
   };
@@ -556,6 +567,7 @@ function AppContent() {
   return (
     <AppShell
       activeModule={effectiveModule}
+      activeSubmenuKey={activeSubmenuKey}
       onSelectModule={handleSelectModule}
       onOpenCase={handleOpenCase}
       breadcrumbSub={effectiveModule === 'cases' && activeCase ? `قضية رقم ${activeCase.caseNumber}` : undefined}
@@ -649,6 +661,8 @@ function AppContent() {
             data={data}
             onRefresh={() => handleModuleRefresh('clients')}
             onOpenCase={handleOpenCase}
+            navIntent={navIntent}
+            navIntentNonce={navIntentNonce}
           />
         )}
         {effectiveModule === 'cases' && (
@@ -659,6 +673,8 @@ function AppContent() {
             onSelectCase={setSelectedCaseId}
             onRefresh={(slices) => handleModuleRefresh('cases', slices)}
             onOpenAiForCase={handleOpenAiForCase}
+            navIntent={navIntent}
+            navIntentNonce={navIntentNonce}
           />
         )}
         {effectiveModule === 'hearings' && (
@@ -667,6 +683,8 @@ function AppContent() {
             data={data}
             onRefresh={() => handleModuleRefresh('hearings')}
             onOpenCase={handleOpenCase}
+            navIntent={navIntent}
+            navIntentNonce={navIntentNonce}
           />
         )}
         {effectiveModule === 'procedures' && (
@@ -675,6 +693,8 @@ function AppContent() {
             data={data}
             onRefresh={() => handleModuleRefresh('procedures')}
             onOpenCase={handleOpenCase}
+            navIntent={navIntent}
+            navIntentNonce={navIntentNonce}
           />
         )}
         {effectiveModule === 'documents' && (
@@ -684,10 +704,18 @@ function AppContent() {
             onRefresh={() => handleModuleRefresh('documents')}
             onOpenCase={handleOpenCase}
             onSendDocumentToAi={handleSendDocumentToAi}
+            navIntent={navIntent}
+            navIntentNonce={navIntentNonce}
           />
         )}
         {effectiveModule === 'poa' && (
-          <PoaView user={userProfile} data={data} onRefresh={() => handleModuleRefresh('poa')} />
+          <PoaView
+            user={userProfile}
+            data={data}
+            onRefresh={() => handleModuleRefresh('poa')}
+            navIntent={navIntent}
+            navIntentNonce={navIntentNonce}
+          />
         )}
         {effectiveModule === 'tasks' && (
           <TasksView user={userProfile} data={data} onRefresh={() => handleModuleRefresh('tasks')} />
@@ -698,6 +726,8 @@ function AppContent() {
             data={data}
             onRefresh={() => handleModuleRefresh('finances')}
             onOpenCase={handleOpenCase}
+            navIntent={navIntent}
+            navIntentNonce={navIntentNonce}
           />
         )}
         {effectiveModule === 'reports' && (

@@ -35,6 +35,7 @@ import type {
   HearingStatus,
   Judgment,
   LegalCase,
+  ModuleNavigationOptions,
   NoteVisibility,
   OfficeDataBundle,
   PaymentMethod,
@@ -49,7 +50,6 @@ import {
   CASE_TYPE_LABELS,
   CLIENT_ROLE_LABELS,
   CONFIDENTIALITY_LABELS,
-  PROFESSIONAL_RANK_LABELS,
   COURT_LEVEL_LABELS,
   DOCUMENT_CATEGORY_LABELS,
   FINANCIAL_TYPE_LABELS,
@@ -67,6 +67,7 @@ import {
   RULING_TYPE_LABELS,
   timestampToMillis,
   todayIso,
+  USER_ROLE_LABELS,
 } from '../lib/jordanCatalog';
 import {
   addTimelineEvent,
@@ -91,7 +92,7 @@ import {
   wouldAttachmentsFit,
 } from '../lib/localAttachmentsDb';
 import { isSafeHttpUrl } from '../lib/exportUtils';
-import { canAddCourtExpense, canCreateCase, canManageFinances, canSoftDelete } from '../lib/permissions';
+import { canAddCourtExpense, canCreateCase, canManageFinances, canSoftDelete, canViewFinancials } from '../lib/permissions';
 import {
   ConfirmActionModal,
   EmptyState,
@@ -108,6 +109,8 @@ interface CasesViewProps {
   onSelectCase: (id: string | null) => void;
   onRefresh: (slices?: readonly OfficeDataSlice[]) => Promise<void>;
   onOpenAiForCase: (caseId: string) => void;
+  navIntent?: ModuleNavigationOptions | null;
+  navIntentNonce?: number;
 }
 
 type CaseTab =
@@ -127,6 +130,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
   onSelectCase,
   onRefresh,
   onOpenAiForCase,
+  navIntent,
+  navIntentNonce = 0,
 }) => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -216,7 +221,10 @@ export const CasesView: React.FC<CasesViewProps> = ({
   const activeClients = useMemo(() => data.clients.filter((c) => !c.isDeleted), [data.clients]);
   const activeOpponents = useMemo(() => data.opponents.filter((o) => !o.isDeleted), [data.opponents]);
   const lawyers = useMemo(
-    () => data.users.filter((u) => u.isActive && ['owner', 'senior_lawyer', 'associate_lawyer'].includes(u.role)),
+    () =>
+      data.users.filter(
+        (u) => u.isActive && ['owner', 'senior_lawyer', 'second_lawyer', 'associate_lawyer'].includes(u.role)
+      ),
     [data.users]
   );
 
@@ -293,6 +301,21 @@ export const CasesView: React.FC<CasesViewProps> = ({
     setSyncBaseCase(undefined);
     setCaseModalOpen(true);
   };
+
+  const openNewCaseRef = React.useRef(openNewCase);
+  openNewCaseRef.current = openNewCase;
+  const lastHandledNonceRef = React.useRef(0);
+
+  React.useEffect(() => {
+    if (!navIntentNonce || !navIntent || navIntentNonce === lastHandledNonceRef.current) return;
+    lastHandledNonceRef.current = navIntentNonce;
+    if (navIntent.casesStatus !== undefined) {
+      setStatusFilter(navIntent.casesStatus);
+    }
+    if (navIntent.openCreate && canCreateCase(user)) {
+      openNewCaseRef.current();
+    }
+  }, [navIntentNonce, navIntent, user]);
 
   const openEditCase = (c: LegalCase) => {
     setEditingCase(c);
@@ -1135,8 +1158,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
             <select value={assignedLawyerId} onChange={(e) => setAssignedLawyerId(e.target.value)} className={inputClass}>
               {lawyers.map((l) => (
                 <option key={l.uid} value={l.uid}>
-                  {l.fullName}
-                  {l.professionalRank ? ` — ${PROFESSIONAL_RANK_LABELS[l.professionalRank]}` : ''}
+                  {l.fullName} — {USER_ROLE_LABELS[l.role]}
                 </option>
               ))}
             </select>
@@ -1192,7 +1214,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
       { id: 'documents', label: 'المستندات', icon: FileText, count: caseRelated.documents.length },
       { id: 'judgments', label: 'الأحكام', icon: Gavel, count: caseRelated.judgments.length },
       { id: 'notes', label: 'الملاحظات', icon: MessageSquare, count: caseRelated.notes.length },
-      ...(user.role !== 'associate_lawyer'
+      ...(user.role === 'owner' || user.role === 'secretary' || canViewFinancials(user)
         ? [{ id: 'finances' as CaseTab, label: 'الأتعاب والمصاريف', icon: Banknote, count: caseRelated.finances.length }]
         : []),
       { id: 'timeline', label: 'السجل الزمني', icon: Clock, count: caseRelated.timeline.length },
@@ -1247,7 +1269,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
                   تحليل بالمساعد الذكي
                 </button>
               )}
-              {['owner', 'senior_lawyer'].includes(user.role) && (
+              {(user.role === 'owner' ||
+                (['senior_lawyer', 'second_lawyer'].includes(user.role) && user.scope === 'all_office')) && (
                 <button
                   type="button"
                   onClick={() => openEditCase(currentCase)}
@@ -1333,7 +1356,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                   <span className="text-slate-500">الأحكام الصادرة</span>
                   <span className="font-mono font-semibold">{caseRelated.judgments.length}</span>
                 </div>
-                {user.role !== 'associate_lawyer' && (
+                {(user.role === 'owner' || user.role === 'secretary' || canViewFinancials(user)) && (
                   <>
                     <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
                       <span className="text-slate-500">المقبوض من الأتعاب</span>
@@ -1545,7 +1568,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
           <div className="clay-card p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold">الأحكام والقرارات القضائية</h3>
-              {['owner', 'senior_lawyer', 'associate_lawyer'].includes(user.role) && (
+              {['owner', 'senior_lawyer', 'second_lawyer', 'associate_lawyer'].includes(user.role) && (
                 <button type="button" onClick={openNewJudgment} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer">
                   <Plus className="w-3.5 h-3.5" /> تسجيل حكم
                 </button>
@@ -1561,7 +1584,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                       <span className="text-sm font-semibold">قرار رقم {j.judgmentNumber} — {RULING_TYPE_LABELS[j.rulingType]}</span>
                       <div className="flex items-center gap-2">
                         <StatusLabel tone={j.outcome === 'favorable' ? 'success' : j.outcome === 'unfavorable' ? 'danger' : 'warning'} text={RULING_OUTCOME_LABELS[j.outcome]} />
-                        {['owner', 'senior_lawyer', 'associate_lawyer'].includes(user.role) && (
+                        {['owner', 'senior_lawyer', 'second_lawyer', 'associate_lawyer'].includes(user.role) && (
                           <button
                             type="button"
                             onClick={() => openEditJudgment(j)}
@@ -2090,7 +2113,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
                     </td>
                     <td className="py-3 px-4" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center gap-1">
-                        {['owner', 'senior_lawyer'].includes(user.role) && (
+                        {(user.role === 'owner' ||
+                          (['senior_lawyer', 'second_lawyer'].includes(user.role) && user.scope === 'all_office')) && (
                           <button type="button" onClick={() => openEditCase(c)} className="p-1.5 rounded-md text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer" title="تعديل">
                             <Edit2 className="w-4 h-4" />
                           </button>

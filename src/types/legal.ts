@@ -1,4 +1,11 @@
-export type UserRole = 'owner' | 'senior_lawyer' | 'associate_lawyer' | 'secretary' | 'accountant';
+export type UserRole =
+  | 'owner'
+  | 'senior_lawyer'
+  | 'second_lawyer'
+  | 'associate_lawyer'
+  | 'secretary'
+  | 'accountant';
+/** @deprecated Legacy organizational rank kept optional only for old backup payload compatibility */
 export type ProfessionalRank = 'senior_trainee' | 'second_lawyer' | 'associate_trainee';
 export type AccessScope = 'all_office' | 'assigned_only';
 
@@ -263,6 +270,7 @@ export interface UserProfile {
   email: string;
   fullName: string;
   role: UserRole;
+  /** @deprecated Legacy organizational rank — unified directly into UserRole */
   professionalRank?: ProfessionalRank;
   scope: AccessScope;
   isActive: boolean;
@@ -281,9 +289,13 @@ export interface UserInvite {
   email: string;
   fullName: string;
   role: UserRole;
+  /** @deprecated Legacy organizational rank — unified directly into UserRole */
   professionalRank?: ProfessionalRank;
   scope: AccessScope;
   isActive: boolean;
+  canExport?: boolean;
+  canUseAi?: boolean;
+  canViewFinancials?: boolean;
   canManageBackups?: boolean;
   invitedBy: string;
   createdAt?: unknown;
@@ -587,3 +599,18 @@ export interface OfficeDataBundle {
   aiInteractions: AiInteraction[];
   auditLogs: AuditLog[];
 }
+
+export interface ModuleNavigationOptions {
+  settingsTab?: 'general' | 'trash' | 'backup';
+  casesStatus?: 'all' | 'active' | 'postponed' | 'reserved_for_judgment' | 'closed' | 'archived';
+  clientsTab?: 'clients' | 'opponents' | 'conflict';
+  hearingsView?: 'list' | 'calendar';
+  proceduresFilter?: 'all' | 'open' | 'statutory' | 'completed';
+  documentsCategory?: 'all' | DocumentCategory;
+  financesType?: 'all' | FinancialEntryType;
+  poasStatus?: 'all' | PoaStatus;
+  openCreate?: boolean;
+  openCalculator?: boolean;
+  submenuKey?: string;
+}
+

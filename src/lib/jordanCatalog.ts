@@ -17,7 +17,6 @@ import type {
   PoaType,
   ProcedureStatus,
   ProcedureType,
-  ProfessionalRank,
   RulingOutcome,
   RulingType,
   TaskPriority,
@@ -72,51 +71,43 @@ export const JORDAN_CITIES: string[] = [
 export const USER_ROLE_LABELS: Record<UserRole, string> = {
   owner: 'مدير الصيانة والنظام (Admin)',
   senior_lawyer: 'محامٍ أول',
+  second_lawyer: 'محامٍ ثانٍ',
   associate_lawyer: 'محامٍ متدرب / مساعد',
-  secretary: 'سكرتير قانوني وإداري',
+  secretary: 'سكرتير/ة',
   accountant: 'محاسب مالي',
 };
 
 /**
- * الرتب المهنية التنظيمية داخل المكتب (مستقلة تماماً عن الأدوار الأمنية الخمسة في Firestore Rules):
- * 1. متدرب أول (senior_trainee) — أعلى من محامٍ ثانٍ
- * 2. محامٍ ثانٍ (second_lawyer) — أعلى من محامٍ متدرب / مساعد وأدنى من متدرب أول
- * 3. محامٍ متدرب / مساعد (associate_trainee) — أدنى من محامٍ ثانٍ
+ * السلم الموحد للرتب داخل المكتب (من الأعلى للأدنى):
+ * 5: مدير الصيانة والنظام (Admin)
+ * 4: محامٍ أول
+ * 3: محامٍ ثانٍ
+ * 2: محامٍ متدرب / مساعد
+ * 1: سكرتير/ة | محاسب مالي
  */
-export const PROFESSIONAL_RANK_LABELS: Record<ProfessionalRank, string> = {
-  senior_trainee: 'متدرب أول',
-  second_lawyer: 'محامٍ ثانٍ',
-  associate_trainee: 'محامٍ متدرب / مساعد',
+export const USER_ROLE_RANK_LEVEL: Record<UserRole, number> = {
+  owner: 5,
+  senior_lawyer: 4,
+  second_lawyer: 3,
+  associate_lawyer: 2,
+  secretary: 1,
+  accountant: 1,
 };
 
-export const PROFESSIONAL_RANK_ORDER: Record<ProfessionalRank, number> = {
-  senior_trainee: 3,
-  second_lawyer: 2,
-  associate_trainee: 1,
-};
-
-export const PROFESSIONAL_RANK_OPTIONS: readonly ProfessionalRank[] = [
-  'senior_trainee',
+export const TEAM_ROLE_ORDER: readonly UserRole[] = [
+  'senior_lawyer',
   'second_lawyer',
-  'associate_trainee',
+  'associate_lawyer',
+  'secretary',
+  'accountant',
 ] as const;
 
-export function compareProfessionalRanks(a: ProfessionalRank, b: ProfessionalRank): number {
-  return PROFESSIONAL_RANK_ORDER[a] - PROFESSIONAL_RANK_ORDER[b];
+export function getUserRoleLabel(role: UserRole): string {
+  return USER_ROLE_LABELS[role] ?? role;
 }
 
-export function isProfessionalRankHigher(a: ProfessionalRank, b: ProfessionalRank): boolean {
-  return PROFESSIONAL_RANK_ORDER[a] > PROFESSIONAL_RANK_ORDER[b];
-}
-
-export function getProfessionalRankLabel(rank?: ProfessionalRank | null): string {
-  return rank ? PROFESSIONAL_RANK_LABELS[rank] : '—';
-}
-
-export function formatUserRankDisplay(user: { role: UserRole; professionalRank?: ProfessionalRank }): string {
-  const roleLabel = USER_ROLE_LABELS[user.role];
-  if (!user.professionalRank) return roleLabel;
-  return `${roleLabel} — ${PROFESSIONAL_RANK_LABELS[user.professionalRank]}`;
+export function formatUserRankDisplay(user: { role: UserRole }): string {
+  return getUserRoleLabel(user.role);
 }
 
 export const CLIENT_TYPE_LABELS: Record<ClientType, string> = {

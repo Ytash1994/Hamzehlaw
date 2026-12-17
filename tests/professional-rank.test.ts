@@ -2,28 +2,35 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AiTaskType, ModuleId, ProfessionalRank, UserInvite, UserProfile } from '../src/types/legal';
+import type { UserInvite, UserProfile } from '../src/types/legal';
 import {
-  compareProfessionalRanks,
   formatUserRankDisplay,
-  getProfessionalRankLabel,
-  isProfessionalRankHigher,
-  PROFESSIONAL_RANK_LABELS,
-  PROFESSIONAL_RANK_OPTIONS,
-  PROFESSIONAL_RANK_ORDER,
+  getUserRoleLabel,
+  TEAM_ROLE_ORDER,
   USER_ROLE_LABELS,
+  USER_ROLE_RANK_LEVEL,
 } from '../src/lib/jordanCatalog';
 import {
   canAccessModule,
-  canAddCourtExpense,
+  canAssignRoleAndPermissions,
   canCreateCase,
   canCreateClient,
   canEditClient,
+  canFullEditTask,
   canHardDeleteOrRestore,
+  canInviteTeamMembers,
+  canManageBackups,
   canManageFinances,
+  canManagePendingInvite,
+  canManagePoas,
+  canManageTeamMember,
   canManageUsers,
   canSoftDelete,
   canUseAiTask,
+  canViewFinancials,
+  getAssignableRolesForActor,
+  getDefaultPermissionsForRole,
+  getRoleRankLevel,
 } from '../src/lib/permissions';
 
 function makeUser(overrides: Partial<UserProfile> = {}): UserProfile {
@@ -41,196 +48,269 @@ function makeUser(overrides: Partial<UserProfile> = {}): UserProfile {
   };
 }
 
-describe('Professional Rank «محامٍ ثانٍ» (second_lawyer) — Ordering, Display & Security Separation', () => {
-  it('defines exact Arabic labels and strict professional hierarchy: متدرب أول > محامٍ ثانٍ > محامٍ متدرب / مساعد', () => {
-    assert.deepEqual(PROFESSIONAL_RANK_OPTIONS, ['senior_trainee', 'second_lawyer', 'associate_trainee']);
+describe('Unified 5-Rank Hierarchy & Senior-Lawyer Delegation System', () => {
+  it('defines unified Arabic rank labels and strict hierarchy without «متدرب أول»', () => {
+    assert.deepEqual(TEAM_ROLE_ORDER, [
+      'senior_lawyer',
+      'second_lawyer',
+      'associate_lawyer',
+      'secretary',
+      'accountant',
+    ]);
 
-    assert.equal(PROFESSIONAL_RANK_LABELS.senior_trainee, 'متدرب أول');
-    assert.equal(PROFESSIONAL_RANK_LABELS.second_lawyer, 'محامٍ ثانٍ');
-    assert.equal(PROFESSIONAL_RANK_LABELS.associate_trainee, 'محامٍ متدرب / مساعد');
+    assert.equal(USER_ROLE_LABELS.owner, 'مدير الصيانة والنظام (Admin)');
+    assert.equal(USER_ROLE_LABELS.senior_lawyer, 'محامٍ أول');
+    assert.equal(USER_ROLE_LABELS.second_lawyer, 'محامٍ ثانٍ');
+    assert.equal(USER_ROLE_LABELS.associate_lawyer, 'محامٍ متدرب / مساعد');
+    assert.equal(USER_ROLE_LABELS.secretary, 'سكرتير/ة');
+    assert.equal(USER_ROLE_LABELS.accountant, 'محاسب مالي');
 
-    // Numeric ordering
-    assert.ok(PROFESSIONAL_RANK_ORDER.senior_trainee > PROFESSIONAL_RANK_ORDER.second_lawyer);
-    assert.ok(PROFESSIONAL_RANK_ORDER.second_lawyer > PROFESSIONAL_RANK_ORDER.associate_trainee);
+    // No separate senior_trainee rank in catalog
+    assert.equal(Object.values(USER_ROLE_LABELS).includes('متدرب أول'), false);
 
-    // Pairwise helpers
-    assert.equal(isProfessionalRankHigher('senior_trainee', 'second_lawyer'), true);
-    assert.equal(isProfessionalRankHigher('second_lawyer', 'associate_trainee'), true);
-    assert.equal(isProfessionalRankHigher('senior_trainee', 'associate_trainee'), true);
-    assert.equal(isProfessionalRankHigher('second_lawyer', 'senior_trainee'), false);
-    assert.equal(isProfessionalRankHigher('associate_trainee', 'second_lawyer'), false);
-    assert.equal(isProfessionalRankHigher('second_lawyer', 'second_lawyer'), false);
+    // Numeric ordering: owner (5) > senior_lawyer (4) > second_lawyer (3) > associate_lawyer (2) > secretary/accountant (1)
+    assert.ok(USER_ROLE_RANK_LEVEL.owner > USER_ROLE_RANK_LEVEL.senior_lawyer);
+    assert.ok(USER_ROLE_RANK_LEVEL.senior_lawyer > USER_ROLE_RANK_LEVEL.second_lawyer);
+    assert.ok(USER_ROLE_RANK_LEVEL.second_lawyer > USER_ROLE_RANK_LEVEL.associate_lawyer);
+    assert.ok(USER_ROLE_RANK_LEVEL.associate_lawyer > USER_ROLE_RANK_LEVEL.secretary);
+    assert.ok(USER_ROLE_RANK_LEVEL.associate_lawyer > USER_ROLE_RANK_LEVEL.accountant);
+    assert.equal(getRoleRankLevel('secretary'), getRoleRankLevel('accountant'));
 
-    assert.ok(compareProfessionalRanks('senior_trainee', 'second_lawyer') > 0);
-    assert.ok(compareProfessionalRanks('second_lawyer', 'associate_trainee') > 0);
-    assert.ok(compareProfessionalRanks('associate_trainee', 'second_lawyer') < 0);
-    assert.equal(compareProfessionalRanks('second_lawyer', 'second_lawyer'), 0);
-
-    // Sorting shuffled ranks descending yields exact hierarchy
-    const shuffled: ProfessionalRank[] = ['associate_trainee', 'senior_trainee', 'second_lawyer'];
-    const sortedDesc = [...shuffled].sort((a, b) => compareProfessionalRanks(b, a));
-    assert.deepEqual(sortedDesc, ['senior_trainee', 'second_lawyer', 'associate_trainee']);
+    assert.equal(getUserRoleLabel('second_lawyer'), 'محامٍ ثانٍ');
+    assert.equal(formatUserRankDisplay({ role: 'second_lawyer' }), 'محامٍ ثانٍ');
   });
 
-  it('supports creating, editing, clearing, and displaying user profiles/invites with rank «محامٍ ثانٍ»', () => {
+  it('provides clean default permission presets per rank and supports invite-level permission overrides', () => {
+    assert.deepEqual(getDefaultPermissionsForRole('owner'), {
+      scope: 'all_office',
+      canUseAi: true,
+      canExport: true,
+      canViewFinancials: true,
+      canManageBackups: true,
+    });
+    assert.deepEqual(getDefaultPermissionsForRole('senior_lawyer'), {
+      scope: 'all_office',
+      canUseAi: true,
+      canExport: true,
+      canViewFinancials: true,
+      canManageBackups: false,
+    });
+    assert.deepEqual(getDefaultPermissionsForRole('second_lawyer'), {
+      scope: 'assigned_only',
+      canUseAi: true,
+      canExport: false,
+      canViewFinancials: false,
+      canManageBackups: false,
+    });
+    assert.deepEqual(getDefaultPermissionsForRole('associate_lawyer'), {
+      scope: 'assigned_only',
+      canUseAi: true,
+      canExport: false,
+      canViewFinancials: false,
+      canManageBackups: false,
+    });
+    assert.deepEqual(getDefaultPermissionsForRole('secretary'), {
+      scope: 'all_office',
+      canUseAi: true,
+      canExport: false,
+      canViewFinancials: false,
+      canManageBackups: false,
+    });
+    assert.deepEqual(getDefaultPermissionsForRole('accountant'), {
+      scope: 'all_office',
+      canUseAi: false,
+      canExport: true,
+      canViewFinancials: true,
+      canManageBackups: false,
+    });
+
     const invite: UserInvite = {
       id: 'second.lawyer@hamza-law.jo',
       email: 'second.lawyer@hamza-law.jo',
       fullName: 'الأستاذة ريم الخالدي',
-      role: 'associate_lawyer',
-      professionalRank: 'second_lawyer',
-      scope: 'assigned_only',
+      role: 'second_lawyer',
+      scope: 'all_office',
       isActive: true,
-      invitedBy: 'owner_uid',
+      canUseAi: true,
+      canExport: true,
+      canViewFinancials: true,
+      invitedBy: 'senior_uid',
     };
-    assert.equal(invite.professionalRank, 'second_lawyer');
-
-    // Create user from invite
-    const createdUser: UserProfile = makeUser({
-      uid: 'u_second',
-      email: invite.email,
-      fullName: invite.fullName,
-      role: invite.role,
-      professionalRank: invite.professionalRank,
-      scope: invite.scope,
-    });
-    assert.equal(getProfessionalRankLabel(createdUser.professionalRank), 'محامٍ ثانٍ');
-    assert.equal(
-      formatUserRankDisplay(createdUser),
-      `${USER_ROLE_LABELS.associate_lawyer} — محامٍ ثانٍ`
-    );
-
-    // Edit user rank across hierarchy and unset (backward-compatible)
-    const promotedToSeniorTrainee: UserProfile = { ...createdUser, professionalRank: 'senior_trainee' };
-    assert.equal(getProfessionalRankLabel(promotedToSeniorTrainee.professionalRank), 'متدرب أول');
-
-    const demotedToAssociate: UserProfile = { ...createdUser, professionalRank: 'associate_trainee' };
-    assert.equal(getProfessionalRankLabel(demotedToAssociate.professionalRank), 'محامٍ متدرب / مساعد');
-
-    const legacyUnranked: UserProfile = makeUser({ uid: 'u_legacy' });
-    assert.equal(legacyUnranked.professionalRank, undefined);
-    assert.equal(getProfessionalRankLabel(legacyUnranked.professionalRank), '—');
-    assert.equal(formatUserRankDisplay(legacyUnranked), USER_ROLE_LABELS.associate_lawyer);
+    assert.equal(invite.role, 'second_lawyer');
+    assert.equal(invite.canExport, true);
+    assert.equal(invite.canViewFinancials, true);
   });
 
-  it('enforces strict separation: rank «محامٍ ثانٍ» (and even «متدرب أول») NEVER escalates security permissions beyond UserRole', () => {
-    const baselineAssoc = makeUser({ role: 'associate_lawyer', scope: 'assigned_only' });
-    const associateTrainee = makeUser({
-      role: 'associate_lawyer',
-      scope: 'assigned_only',
-      professionalRank: 'associate_trainee',
-    });
-    const secondLawyer = makeUser({
-      role: 'associate_lawyer',
-      scope: 'assigned_only',
-      professionalRank: 'second_lawyer',
-    });
-    const seniorTrainee = makeUser({
-      role: 'associate_lawyer',
-      scope: 'assigned_only',
-      professionalRank: 'senior_trainee',
-    });
-    const seniorLawyerRole = makeUser({
-      role: 'senior_lawyer',
+  it('grants second_lawyer (all_office) operational legal capabilities while respecting financial & soft-delete boundaries', () => {
+    const secondAllOffice = makeUser({
+      uid: 'u_sec2_all',
+      role: 'second_lawyer',
       scope: 'all_office',
+      canExport: true,
+      canUseAi: true,
+      canViewFinancials: true,
     });
-    const ownerRole = makeUser({
-      role: 'owner',
+    const secondAllNoFin = makeUser({
+      uid: 'u_sec2_nofin',
+      role: 'second_lawyer',
       scope: 'all_office',
+      canExport: false,
+      canUseAi: true,
+      canViewFinancials: false,
+    });
+    const secondScoped = makeUser({
+      uid: 'u_sec2_scoped',
+      role: 'second_lawyer',
+      scope: 'assigned_only',
+      canViewFinancials: true,
     });
 
-    const allModules: ModuleId[] = [
-      'dashboard',
-      'clients',
-      'cases',
-      'hearings',
-      'procedures',
-      'documents',
-      'poa',
-      'tasks',
-      'finances',
-      'reports',
-      'users',
-      'ai_assistant',
-      'audit_logs',
-      'settings',
-    ];
-    const allAiTasks: AiTaskType[] = [
-      'summarize_pdf',
-      'extract_info',
-      'analyze_facts',
-      'draft_memo',
-      'summarize_judgment',
-      'office_search',
-      'jordan_legislation',
-      'admin_report',
-    ];
+    // all_office second_lawyer can create clients/cases/POAs and full-edit tasks
+    assert.equal(canCreateClient(secondAllOffice), true);
+    assert.equal(canEditClient(secondAllOffice), true);
+    assert.equal(canCreateCase(secondAllOffice), true);
+    assert.equal(canManagePoas(secondAllOffice), true);
+    assert.equal(canFullEditTask(secondAllOffice), true);
+    assert.equal(canAccessModule(secondAllOffice, 'finances'), true);
+    assert.equal(canViewFinancials(secondAllOffice), true);
 
-    // All associate_lawyer users MUST have identical permissions regardless of professionalRank
-    for (const candidate of [associateTrainee, secondLawyer, seniorTrainee]) {
-      for (const mod of allModules) {
-        assert.equal(
-          canAccessModule(candidate, mod),
-          canAccessModule(baselineAssoc, mod),
-          `Module ${mod} access must not change for rank ${candidate.professionalRank}`
-        );
-      }
-      for (const task of allAiTasks) {
-        assert.equal(
-          canUseAiTask(candidate, task),
-          canUseAiTask(baselineAssoc, task),
-          `AI task ${task} must not change for rank ${candidate.professionalRank}`
-        );
-      }
-      assert.equal(canCreateClient(candidate), false);
-      assert.equal(canEditClient(candidate), false);
-      assert.equal(canCreateCase(candidate), false);
-      assert.equal(canManageFinances(candidate), false);
-      assert.equal(canAddCourtExpense(candidate), false);
+    // Without canViewFinancials, second_lawyer cannot view finances even if all_office
+    assert.equal(canAccessModule(secondAllNoFin, 'finances'), false);
+    assert.equal(canViewFinancials(secondAllNoFin), false);
+
+    // Scoped second_lawyer cannot access office-wide creation or finances
+    assert.equal(canCreateClient(secondScoped), false);
+    assert.equal(canCreateCase(secondScoped), false);
+    assert.equal(canAccessModule(secondScoped, 'finances'), false);
+    assert.equal(canViewFinancials(secondScoped), false);
+
+    // second_lawyer NEVER gains soft-delete, hard-delete, backup, user management, or audit logs
+    for (const candidate of [secondAllOffice, secondAllNoFin, secondScoped]) {
       assert.equal(canSoftDelete(candidate), false);
       assert.equal(canHardDeleteOrRestore(candidate), false);
+      assert.equal(canManageBackups(candidate), false);
       assert.equal(canManageUsers(candidate), false);
+      assert.equal(canInviteTeamMembers(candidate), false);
+      assert.equal(canAccessModule(candidate, 'users'), false);
+      assert.equal(canAccessModule(candidate, 'audit_logs'), false);
+      assert.equal(canAccessModule(candidate, 'settings'), false);
+      assert.equal(canManageFinances(candidate), false);
+      assert.equal(canUseAiTask(candidate, 'draft_memo'), true);
     }
-
-    // Confirm second_lawyer with associate_lawyer role does NOT gain senior_lawyer or owner privileges
-    assert.equal(canAccessModule(secondLawyer, 'finances'), false);
-    assert.equal(canAccessModule(seniorLawyerRole, 'finances'), true);
-
-    assert.equal(canAccessModule(secondLawyer, 'users'), false);
-    assert.equal(canAccessModule(seniorLawyerRole, 'users'), true);
-
-    assert.equal(canSoftDelete(secondLawyer), false);
-    assert.equal(canSoftDelete(seniorLawyerRole), true);
-
-    assert.equal(canAccessModule(secondLawyer, 'audit_logs'), false);
-    assert.equal(canAccessModule(secondLawyer, 'settings'), false);
-    assert.equal(canHardDeleteOrRestore(secondLawyer), false);
-    assert.equal(canManageUsers(secondLawyer), false);
-    assert.equal(canManageUsers(ownerRole), true);
   });
 
-  it('wires professional rank labels cleanly into UsersView, AppShell, CasesView, and ReportsView without altering the 5 security roles', () => {
-    const uiFiles = [
-      'src/modules/UsersView.tsx',
-      'src/components/AppShell.tsx',
-      'src/modules/CasesView.tsx',
-      'src/modules/ReportsView.tsx',
-    ];
-    for (const relPath of uiFiles) {
-      const content = fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf-8');
-      assert.ok(
-        content.includes('PROFESSIONAL_RANK_LABELS'),
-        `${relPath} must reference PROFESSIONAL_RANK_LABELS to render professional ranks`
-      );
+  it('enforces strict hierarchical delegation: Admin manages all tiers; all_office senior_lawyer manages ONLY lower tiers and NEVER self, peers, Admin, or backups', () => {
+    const admin = makeUser({ uid: 'uid_admin', role: 'owner', scope: 'all_office', canManageBackups: true });
+    const seniorAll = makeUser({ uid: 'uid_hamza', role: 'senior_lawyer', scope: 'all_office', canManageBackups: true });
+    const peerSenior = makeUser({ uid: 'uid_ziyad', role: 'senior_lawyer', scope: 'all_office' });
+    const scopedSenior = makeUser({ uid: 'uid_scoped_sr', role: 'senior_lawyer', scope: 'assigned_only' });
+    const secondLawyer = makeUser({ uid: 'uid_second', role: 'second_lawyer', scope: 'all_office' });
+    const associate = makeUser({ uid: 'uid_assoc', role: 'associate_lawyer', scope: 'assigned_only' });
+    const secretary = makeUser({ uid: 'uid_sec', role: 'secretary', scope: 'all_office' });
+    const accountant = makeUser({ uid: 'uid_acc', role: 'accountant', scope: 'all_office' });
+
+    // Assignable roles
+    assert.deepEqual(getAssignableRolesForActor(admin), [
+      'senior_lawyer',
+      'second_lawyer',
+      'associate_lawyer',
+      'secretary',
+      'accountant',
+    ]);
+    assert.deepEqual(getAssignableRolesForActor(seniorAll), [
+      'second_lawyer',
+      'associate_lawyer',
+      'secretary',
+      'accountant',
+    ]);
+    assert.deepEqual(getAssignableRolesForActor(scopedSenior), []);
+    assert.deepEqual(getAssignableRolesForActor(secondLawyer), []);
+
+    // Invite capability
+    assert.equal(canInviteTeamMembers(admin), true);
+    assert.equal(canInviteTeamMembers(seniorAll), true);
+    assert.equal(canInviteTeamMembers(scopedSenior), false);
+    assert.equal(canInviteTeamMembers(secondLawyer), false);
+
+    // Admin can manage everyone including senior_lawyer
+    assert.equal(canManageTeamMember(admin, seniorAll), true);
+    assert.equal(canManageTeamMember(admin, secondLawyer), true);
+    assert.equal(canManageTeamMember(admin, associate), true);
+    assert.equal(canManagePendingInvite(admin, 'senior_lawyer'), true);
+    assert.equal(canAssignRoleAndPermissions(admin, 'senior_lawyer', 'all_office', true), true);
+    assert.equal(canAssignRoleAndPermissions(admin, 'senior_lawyer', 'assigned_only', true), false);
+
+    // senior_lawyer (all_office) can manage ONLY strictly lower tiers
+    assert.equal(canManageTeamMember(seniorAll, secondLawyer), true);
+    assert.equal(canManageTeamMember(seniorAll, associate), true);
+    assert.equal(canManageTeamMember(seniorAll, secretary), true);
+    assert.equal(canManageTeamMember(seniorAll, accountant), true);
+    assert.equal(canManagePendingInvite(seniorAll, 'second_lawyer'), true);
+    assert.equal(canManagePendingInvite(seniorAll, 'accountant'), true);
+
+    // senior_lawyer (all_office) CANNOT manage Admin, self, peer senior_lawyer, or backups
+    assert.equal(canManageTeamMember(seniorAll, admin), false);
+    assert.equal(canManageTeamMember(seniorAll, seniorAll), false);
+    assert.equal(canManageTeamMember(seniorAll, peerSenior), false);
+    assert.equal(canManagePendingInvite(seniorAll, 'senior_lawyer'), false);
+    assert.equal(canManagePendingInvite(seniorAll, 'owner'), false);
+
+    assert.equal(canAssignRoleAndPermissions(seniorAll, 'second_lawyer', 'all_office', false), true);
+    assert.equal(canAssignRoleAndPermissions(seniorAll, 'associate_lawyer', 'assigned_only', false), true);
+    assert.equal(canAssignRoleAndPermissions(seniorAll, 'second_lawyer', 'all_office', true), false);
+    assert.equal(canAssignRoleAndPermissions(seniorAll, 'senior_lawyer', 'all_office', false), false);
+    assert.equal(canAssignRoleAndPermissions(seniorAll, 'owner', 'all_office', false), false);
+
+    // Scoped senior_lawyer cannot manage anyone
+    assert.equal(canManageTeamMember(scopedSenior, associate), false);
+    assert.equal(canAssignRoleAndPermissions(scopedSenior, 'associate_lawyer', 'assigned_only', false), false);
+  });
+
+  it('wires the unified rank & permission hierarchy across UI, firestore.rules, blueprint, server, and firestoreService', () => {
+    const read = (relPath: string) => fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf-8');
+
+    const rulesText = read('firestore.rules');
+    const blueprintText = read('firebase-blueprint.json');
+    const usersViewText = read('src/modules/UsersView.tsx');
+    const appShellText = read('src/components/AppShell.tsx');
+    const casesViewText = read('src/modules/CasesView.tsx');
+    const reportsViewText = read('src/modules/ReportsView.tsx');
+    const serverText = read('server.ts');
+    const fsServiceText = read('src/lib/firestoreService.ts');
+
+    // Legacy separate PROFESSIONAL_RANK_* constants must not remain in main UI files
+    for (const content of [usersViewText, appShellText, casesViewText, reportsViewText]) {
+      assert.equal(content.includes('PROFESSIONAL_RANK_LABELS'), false);
     }
 
-    // Verify all 5 security roles remain completely unchanged
+    // Unified 6-key USER_ROLE_LABELS
     assert.deepEqual(Object.keys(USER_ROLE_LABELS).sort(), [
       'accountant',
       'associate_lawyer',
       'owner',
+      'second_lawyer',
       'secretary',
       'senior_lawyer',
     ]);
+
+    // Blueprint & rules alignment
+    assert.ok(blueprintText.includes('"second_lawyer"'));
+    assert.ok(blueprintText.includes('"canExport"'));
+    assert.ok(blueprintText.includes('"canUseAi"'));
+    assert.ok(blueprintText.includes('"canViewFinancials"'));
+
+    assert.ok(rulesText.includes('function isOfficeWideSenior()'));
+    assert.ok(rulesText.includes('function isLowerRankRole(role)'));
+    assert.ok(rulesText.includes('function invitePermissionsMatch(inc, inv)'));
+    assert.ok(rulesText.includes("u.role in ['senior_lawyer', 'second_lawyer']"));
+    assert.ok(rulesText.includes("isOfficeWideSenior() && data.resourceType in ['users', 'user_invites']"));
+
+    // Server & firestoreService alignment
+    assert.ok(serverText.includes("'second_lawyer'"));
+    assert.ok(fsServiceText.includes('invite.canExport'));
+    assert.ok(fsServiceText.includes('invite.canUseAi'));
+    assert.ok(fsServiceText.includes('invite.canViewFinancials'));
+    assert.ok(usersViewText.includes('canInviteTeamMembers'));
+    assert.ok(usersViewText.includes('canManageTeamMember'));
   });
 });

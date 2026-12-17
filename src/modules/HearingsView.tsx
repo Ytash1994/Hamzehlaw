@@ -1,6 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, ChevronRight, ChevronLeft, CheckCircle2, Trash2 } from 'lucide-react';
-import type { Hearing, HearingStatus, OfficeDataBundle, UserProfile } from '../types/legal';
+import type {
+  Hearing,
+  HearingStatus,
+  ModuleNavigationOptions,
+  OfficeDataBundle,
+  UserProfile,
+} from '../types/legal';
 import { HEARING_STATUS_LABELS, todayIso } from '../lib/jordanCatalog';
 import {
   addTimelineEvent,
@@ -19,11 +25,20 @@ interface HearingsViewProps {
   data: OfficeDataBundle;
   onRefresh: () => Promise<void>;
   onOpenCase: (caseId: string) => void;
+  navIntent?: ModuleNavigationOptions | null;
+  navIntentNonce?: number;
 }
 
 const WEEKDAYS_AR = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 
-export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefresh, onOpenCase }) => {
+export const HearingsView: React.FC<HearingsViewProps> = ({
+  user,
+  data,
+  onRefresh,
+  onOpenCase,
+  navIntent,
+  navIntentNonce = 0,
+}) => {
   const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [monthCursor, setMonthCursor] = useState(() => {
@@ -71,6 +86,21 @@ export const HearingsView: React.FC<HearingsViewProps> = ({ user, data, onRefres
     setFormError(null);
     setModalOpen(true);
   };
+
+  const openNewRef = React.useRef(openNew);
+  openNewRef.current = openNew;
+  const lastHandledNonceRef = React.useRef(0);
+
+  React.useEffect(() => {
+    if (!navIntentNonce || !navIntent || navIntentNonce === lastHandledNonceRef.current) return;
+    lastHandledNonceRef.current = navIntentNonce;
+    if (navIntent.hearingsView) {
+      setViewMode(navIntent.hearingsView);
+    }
+    if (navIntent.openCreate && user.role !== 'accountant') {
+      openNewRef.current();
+    }
+  }, [navIntentNonce, navIntent, user.role]);
 
   const openEdit = (h: Hearing) => {
     setEditingHearing(h);
