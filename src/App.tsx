@@ -51,7 +51,6 @@ const AiAssistantView = lazy(() => import('./modules/AiAssistantView').then((m) 
 const AuditLogsView = lazy(() => import('./modules/AuditLogsView').then((m) => ({ default: m.AuditLogsView })));
 const SettingsView = lazy(() => import('./modules/SettingsView').then((m) => ({ default: m.SettingsView })));
 
-const TRIAL_ADMIN_EMAIL = 'admin@hamza-law.jo';
 
 interface AutoBackupBannerState {
   kind: 'running' | 'success' | 'needs_unlock' | 'failed';
@@ -438,10 +437,16 @@ function AppContent() {
     setNeedsConsoleEnableHint(false);
 
     const normalizedUser = username.trim().toLowerCase();
-    const resolvedEmail = normalizedUser === 'admin' ? TRIAL_ADMIN_EMAIL : normalizedUser;
+    if (normalizedUser === 'admin' || normalizedUser === 'admin@hamza-law.jo') {
+      setAuthError(
+        'تم إلغاء حساب التجربة (admin@hamza-law.jo) نهائياً. يُرجى الدخول بحساب Google المصرّح به (xtashtoush@gmail.com).'
+      );
+      setSigningIn(false);
+      return;
+    }
 
     try {
-      await signInWithEmailAndPassword(auth, resolvedEmail, password);
+      await signInWithEmailAndPassword(auth, normalizedUser, password);
     } catch (err) {
       const code = (err as { code?: string })?.code ?? '';
       if (code === 'auth/operation-not-allowed') {

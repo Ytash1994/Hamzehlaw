@@ -82,11 +82,9 @@ interface QueryFilter {
 
 // Mirrors the exact helper chain defined in `/firestore.rules`
 function createRuleEvaluator(auth: AuthContext | null, db: MockDb) {
-  const isTrialAdmin = () =>
-    auth !== null && auth.email === 'admin@hamza-law.jo' && auth.signInProvider === 'password';
-  const isSignedIn = () => auth !== null && (auth.emailVerified === true || isTrialAdmin());
+  const isSignedIn = () => auth !== null && auth.emailVerified === true;
   const isBootstrappedOwner = () =>
-    (auth !== null && auth.emailVerified === true && auth.email === 'xtashtoush@gmail.com') || isTrialAdmin();
+    auth !== null && auth.emailVerified === true && auth.email === 'xtashtoush@gmail.com';
   const userDocExists = () => isSignedIn() && auth !== null && Boolean(db.users[auth.uid]);
   const currentUserDoc = () => db.users[auth!.uid];
   const isActiveMember = () => isBootstrappedOwner() || (userDocExists() && currentUserDoc().isActive === true);

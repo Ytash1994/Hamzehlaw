@@ -11,17 +11,8 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     // Core Primitives & RBAC Helpers
     // -------------------------------------------------------------------------
-    function isTrialAdmin() {
-      return request.auth != null &&
-        request.auth.token.email == 'admin@hamza-law.jo' &&
-        request.auth.token.firebase.sign_in_provider == 'password';
-    }
-
     function isSignedIn() {
-      return request.auth != null && (
-        request.auth.token.email_verified == true ||
-        isTrialAdmin()
-      );
+      return request.auth != null && request.auth.token.email_verified == true;
     }
 
     function isValidId(id) {
@@ -37,13 +28,11 @@ service cloud.firestore {
     }
 
     function isBootstrappedOwner() {
-      return request.auth != null && (
-        (request.auth.token.email_verified == true &&
-         'email' in request.auth.token &&
-         request.auth.token.email is string &&
-         request.auth.token.email.lower() == 'xtashtoush@gmail.com') ||
-        isTrialAdmin()
-      );
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'xtashtoush@gmail.com';
     }
 
     function activeUser() {

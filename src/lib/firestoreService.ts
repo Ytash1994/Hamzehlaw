@@ -110,7 +110,6 @@ import type {
 } from '../types/legal';
 
 const BOOTSTRAP_OWNER_EMAIL = 'xtashtoush@gmail.com';
-const TRIAL_ADMIN_EMAIL = 'admin@hamza-law.jo';
 
 export function makeSafeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 10);
@@ -186,19 +185,72 @@ export async function bootstrapOrLoadUserProfile(
   fbUser: User
 ): Promise<{ profile: UserProfile | null; unauthorizedReason?: string }> {
   const email = (fbUser.email ?? '').trim().toLowerCase();
-  const isTrialPasswordAdmin =
-    email === TRIAL_ADMIN_EMAIL &&
-    fbUser.providerData.some((p) => p.providerId === 'password');
 
-  if (!email || (!fbUser.emailVerified && !isTrialPasswordAdmin)) {
+  // Explicitly block deprecated trial admin login
+  if (email === 'admin@hamza-law.jo') {
+    return {
+      profile: null,
+      unauthorizedReason:
+        'تم إلغاء حساب التجربة (admin@hamza-law.jo) نهائياً. الدخول محصور بالمالك عبر حساب Google (xtashtoush@gmail.com) أو أعضاء الفريق المعتمدين.',
+    };
+  }
+
+  if (!email || !fbUser.emailVerified) {
     return { profile: null, unauthorizedReason: 'يجب استخدام حساب بريد إلكتروني موثّق للدخول.' };
   }
 
+  const isBootstrapOwner = email === BOOTSTRAP_OWNER_EMAIL;
   const userRef = doc(db, 'users', fbUser.uid);
   try {
     const snap = await getDoc(userRef);
     if (snap.exists()) {
       const data = snap.data() as UserProfile;
+
+      // Ensure bootstrapped owner always holds full active ownership
+      if (isBootstrapOwner) {
+        if (
+          data.role !== 'owner' ||
+          data.scope !== 'all_office' ||
+          !data.isActive ||
+          !data.canManageBackups
+        ) {
+          const ownerUpgrade: Partial<UserProfile> = {
+            role: 'owner',
+            scope: 'all_office',
+            isActive: true,
+            canExport: true,
+            canUseAi: true,
+            canViewFinancials: true,
+            canManageBackups: true,
+          };
+          await updateDoc(userRef, {
+            ...ownerUpgrade,
+            updatedAt: serverTimestamp(),
+          });
+          data.role = 'owner';
+          data.scope = 'all_office';
+          data.isActive = true;
+          data.canExport = true;
+          data.canUseAi = true;
+          data.canViewFinancials = true;
+          data.canManageBackups = true;
+        }
+
+        // Auto-cleanup legacy trial admin from Firestore if present
+        try {
+          const trialQ = query(collection(db, 'users'), where('email', '==', 'admin@hamza-law.jo'));
+          const trialSnap = await getDocs(trialQ);
+          for (const trialDoc of trialSnap.docs) {
+            await deleteDoc(trialDoc.ref);
+          }
+          await deleteDoc(doc(db, 'user_invites', 'admin@hamza-law.jo')).catch(() => {});
+        } catch {
+          // Non-blocking cleanup
+        }
+
+        return { profile: data };
+      }
+
       if (!data.isActive) {
         return { profile: null, unauthorizedReason: 'تم تعطيل هذا الحساب من قبل إدارة المكتب.' };
       }
@@ -208,8 +260,8 @@ export async function bootstrapOrLoadUserProfile(
     handleFirestoreError(err, OperationType.GET, `users/${fbUser.uid}`);
   }
 
-  // First-time login: check if bootstrapped owner or designated trial admin
-  if (email === BOOTSTRAP_OWNER_EMAIL || isTrialPasswordAdmin) {
+  // First-time login: check if bootstrapped owner
+  if (isBootstrapOwner) {
     const ownerProfile: UserProfile = {
       uid: fbUser.uid,
       email,
@@ -255,7 +307,25 @@ export async function bootstrapOrLoadUserProfile(
         });
       }
 
-      await logAudit(ownerProfile, 'login', 'user', fbUser.uid, 'تأسيس حساب مدير الصيانة والنظام (Admin) وتشغيل مكتب المحامي حمزه الشرعة');
+      // Auto-cleanup legacy trial admin from Firestore if present
+      try {
+        const trialQ = query(collection(db, 'users'), where('email', '==', 'admin@hamza-law.jo'));
+        const trialSnap = await getDocs(trialQ);
+        for (const trialDoc of trialSnap.docs) {
+          await deleteDoc(trialDoc.ref);
+        }
+        await deleteDoc(doc(db, 'user_invites', 'admin@hamza-law.jo')).catch(() => {});
+      } catch {
+        // Non-blocking cleanup
+      }
+
+      await logAudit(
+        ownerProfile,
+        'login',
+        'user',
+        fbUser.uid,
+        'تأسيس حساب مدير الصيانة والنظام (Admin) وتشغيل مكتب المحامي حمزه الشرعة'
+      );
       return { profile: ownerProfile };
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `users/${fbUser.uid}`);
@@ -651,9 +721,26 @@ export async function loadOfficeDataSlices(
   if (requested.has('users')) {
     tasks.push(
       (async () => {
-        partial.users = isOfficeWideManager
+        const rawUsers = isOfficeWideManager
           ? await fetchCollectionFromDb<UserProfile>(firestoreInstance, 'users', [])
           : [user];
+        partial.users = rawUsers
+          .filter((u) => u.email?.toLowerCase() !== 'admin@hamza-law.jo')
+          .map((u) => {
+            if (u.email?.toLowerCase() === BOOTSTRAP_OWNER_EMAIL) {
+              return {
+                ...u,
+                role: 'owner',
+                scope: 'all_office',
+                isActive: true,
+                canExport: true,
+                canUseAi: true,
+                canViewFinancials: true,
+                canManageBackups: true,
+              };
+            }
+            return u;
+          });
       })()
     );
   }
@@ -661,16 +748,16 @@ export async function loadOfficeDataSlices(
   if (requested.has('invites')) {
     tasks.push(
       (async () => {
+        let rawInvites: UserInvite[] = [];
         if (role === 'owner') {
-          partial.invites = await fetchCollectionFromDb<UserInvite>(firestoreInstance, 'user_invites', []);
+          rawInvites = await fetchCollectionFromDb<UserInvite>(firestoreInstance, 'user_invites', []);
         } else if (role === 'senior_lawyer' && hasOfficeWideScope) {
-          partial.invites = await fetchBoundedCollectionFromDb<UserInvite>(firestoreInstance, 'user_invites', [
+          rawInvites = await fetchBoundedCollectionFromDb<UserInvite>(firestoreInstance, 'user_invites', [
             where('role', 'in', ['second_lawyer', 'associate_lawyer', 'secretary', 'accountant']),
             limit(50),
           ]);
-        } else {
-          partial.invites = [];
         }
+        partial.invites = rawInvites.filter((inv) => inv.email?.toLowerCase() !== 'admin@hamza-law.jo');
       })()
     );
   }

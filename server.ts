@@ -54,7 +54,6 @@ export interface AuthenticatedRequest extends Request {
 }
 
 const BOOTSTRAP_OWNER_EMAIL = 'xtashtoush@gmail.com';
-const TRIAL_ADMIN_EMAIL = 'admin@hamza-law.jo';
 
 interface FirestoreFieldVal {
   stringValue?: string;
@@ -515,11 +514,13 @@ async function defaultVerifyFirebaseAuth(req: AuthenticatedRequest, res: Respons
     };
     const user = payload.users?.[0];
     const normalizedEmail = (user?.email ?? '').trim().toLowerCase();
-    const isTrialPasswordAdmin =
-      normalizedEmail === TRIAL_ADMIN_EMAIL &&
-      Boolean(user?.providerUserInfo?.some((p) => p.providerId === 'password'));
 
-    if (!user?.localId || !normalizedEmail || (!user.emailVerified && !isTrialPasswordAdmin)) {
+    if (normalizedEmail === 'admin@hamza-law.jo') {
+      res.status(403).json({ error: 'تم إلغاء حساب التجربة نهائياً.' });
+      return;
+    }
+
+    if (!user?.localId || !normalizedEmail || !user.emailVerified) {
       res.status(403).json({ error: 'الحساب غير موثّق البريد الإلكتروني.' });
       return;
     }
@@ -530,7 +531,7 @@ async function defaultVerifyFirebaseAuth(req: AuthenticatedRequest, res: Respons
       fetchFirestoreDocWithToken(fbConfig, idToken, 'office_settings/primary'),
     ]);
 
-    const isBootstrapped = normalizedEmail === BOOTSTRAP_OWNER_EMAIL || isTrialPasswordAdmin;
+    const isBootstrapped = normalizedEmail === BOOTSTRAP_OWNER_EMAIL;
     const role = isBootstrapped
       ? 'owner'
       : (userDoc?.fields?.role?.stringValue ?? 'none');
@@ -567,7 +568,7 @@ async function defaultVerifyFirebaseAuth(req: AuthenticatedRequest, res: Respons
     req.verifiedUser = {
       uid: user.localId,
       email: normalizedEmail,
-      emailVerified: Boolean(user.emailVerified || isTrialPasswordAdmin),
+      emailVerified: Boolean(user.emailVerified),
       idToken,
       role,
       scope,

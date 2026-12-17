@@ -151,8 +151,8 @@ describe('Admin (Xtashtoush@gmail.com), Hamza (Owner+Backup), and Ziyad (Senior 
 
   it('allows Admin (owner) to delete other team members (never self or bootstrap admin), denies senior_lawyer, and sets office cap to 10', () => {
     const secondOwner = makeUser({
-      uid: 'trial_admin',
-      email: 'admin@hamza-law.jo',
+      uid: 'second_admin_uid',
+      email: 'second_admin@hamza-law.jo',
       role: 'owner',
     });
 
