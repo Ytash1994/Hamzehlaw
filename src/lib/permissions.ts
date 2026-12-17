@@ -99,6 +99,17 @@ export function canManageTeamMember(
   return false;
 }
 
+export function canDeleteTeamMember(
+  actor: UserProfile | null | undefined,
+  target: Pick<UserProfile, 'uid' | 'email' | 'role'> | null | undefined
+): boolean {
+  if (!actor || !actor.isActive || !target) return false;
+  if (actor.role !== 'owner') return false;
+  if (target.uid === actor.uid) return false;
+  if (target.email.trim().toLowerCase() === 'xtashtoush@gmail.com') return false;
+  return true;
+}
+
 export function canManagePendingInvite(
   actor: UserProfile | null | undefined,
   inviteRole: UserRole

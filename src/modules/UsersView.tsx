@@ -1,6 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import { deleteDoc, deleteField, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { Plus, UserCheck, Shield, Trash2, Edit2, AlertCircle, Lock } from 'lucide-react';
+import {
+  Plus,
+  UserCheck,
+  Shield,
+  Trash2,
+  Edit2,
+  AlertCircle,
+  Lock,
+  Download,
+  ArrowRightLeft,
+  CheckCircle2,
+  FolderArchive,
+} from 'lucide-react';
 import type {
   AccessScope,
   OfficeDataBundle,
@@ -9,10 +21,23 @@ import type {
   UserRole,
 } from '../types/legal';
 import { db } from '../lib/firebase';
-import { cleanText, formatUserFriendlyError, logAudit } from '../lib/firestoreService';
+import {
+  cleanText,
+  DEFAULT_TRANSFER_SCOPES,
+  executeUserOffboarding,
+  exportUserOffboardingArchive,
+  formatUserFriendlyError,
+  loadUserOffboardingInventory,
+  logAudit,
+  type OffboardingMode,
+  type OfficeDataSlice,
+  type TransferScopes,
+  type UserOffboardingInventory,
+} from '../lib/firestoreService';
 import { USER_ROLE_LABELS } from '../lib/jordanCatalog';
 import {
   canAssignRoleAndPermissions,
+  canDeleteTeamMember,
   canInviteTeamMembers,
   canManagePendingInvite,
   canManageTeamMember,
@@ -24,10 +49,22 @@ import { inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrim
 interface UsersViewProps {
   user: UserProfile;
   data: OfficeDataBundle;
-  onRefresh: () => Promise<void>;
+  onRefresh: (customSlices?: readonly OfficeDataSlice[]) => Promise<void>;
 }
 
-const MAX_OFFICE_USERS = 5;
+const MAX_OFFICE_USERS = 10;
+
+function triggerJsonDownload(fileName: string, content: string): void {
+  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 const ROLE_MATRIX: Array<{
   role: UserRole;
@@ -121,10 +158,22 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
   const [editCanViewFinancials, setEditCanViewFinancials] = useState(false);
   const [editCanManageBackups, setEditCanManageBackups] = useState(false);
 
+  const [deletingUser, setDeletingUser] = useState<UserProfile | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [offboardingLoading, setOffboardingLoading] = useState(false);
+  const [offboardingInventory, setOffboardingInventory] = useState<UserOffboardingInventory | null>(null);
+  const [offboardingMode, setOffboardingMode] = useState<OffboardingMode>('transfer');
+  const [recipientUid, setRecipientUid] = useState('');
+  const [transferScopes, setTransferScopes] = useState<TransferScopes>({ ...DEFAULT_TRANSFER_SCOPES });
+  const [autoBackupBeforeDelete, setAutoBackupBeforeDelete] = useState(true);
+  const [backupDownloadedName, setBackupDownloadedName] = useState<string | null>(null);
+  const [backupDownloading, setBackupDownloading] = useState(false);
+
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
+  const [pageSuccess, setPageSuccess] = useState<string | null>(null);
 
   const activeUsersCount = useMemo(() => data.users.filter((u) => u.isActive).length, [data.users]);
   const pendingInvites = useMemo(() => {
@@ -320,6 +369,148 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
     }
   };
 
+  const eligibleTransferRecipients = useMemo(
+    () =>
+      data.users.filter((candidate) => candidate.isActive && candidate.uid !== deletingUser?.uid),
+    [data.users, deletingUser?.uid]
+  );
+
+  const openDeleteUser = async (u: UserProfile) => {
+    if (!canDeleteTeamMember(user, u)) return;
+    setDeleteError(null);
+    setPageSuccess(null);
+    setDeletingUser(u);
+    setOffboardingInventory(null);
+    setOffboardingLoading(true);
+    setOffboardingMode('transfer');
+    setTransferScopes({ ...DEFAULT_TRANSFER_SCOPES });
+    setAutoBackupBeforeDelete(true);
+    setBackupDownloadedName(null);
+
+    const candidates = data.users.filter((c) => c.isActive && c.uid !== u.uid);
+    const defaultRecipient =
+      candidates.find((c) => c.role === 'senior_lawyer' && c.scope === 'all_office') ??
+      candidates.find((c) => c.uid === user.uid) ??
+      candidates[0];
+    setRecipientUid(defaultRecipient?.uid ?? '');
+
+    try {
+      const inv = await loadUserOffboardingInventory(user, u.uid);
+      setOffboardingInventory(inv);
+    } catch (err) {
+      setDeleteError(
+        formatUserFriendlyError(err, 'تعذّر فحص سجلات العضو من قاعدة البيانات. يُرجى المحاولة مجدداً.')
+      );
+    } finally {
+      setOffboardingLoading(false);
+    }
+  };
+
+  const handleDownloadUserBackup = async (): Promise<boolean> => {
+    if (!deletingUser || !offboardingInventory) return false;
+    setDeleteError(null);
+    setBackupDownloading(true);
+    try {
+      const archive = await exportUserOffboardingArchive(user, deletingUser, offboardingInventory);
+      triggerJsonDownload(archive.fileName, archive.content);
+      setBackupDownloadedName(archive.fileName);
+      return true;
+    } catch (err) {
+      setDeleteError(
+        formatUserFriendlyError(err, 'تعذّر إنشاء وتنزيل النسخة الاحتياطية لبيانات العضو.')
+      );
+      return false;
+    } finally {
+      setBackupDownloading(false);
+    }
+  };
+
+  const handleDeleteUser = async () => {
+    if (!deletingUser || !canDeleteTeamMember(user, deletingUser) || !offboardingInventory) return;
+    setDeleteError(null);
+
+    const hasData = offboardingInventory.totalRecords > 0;
+    const effectiveMode: OffboardingMode = hasData ? offboardingMode : 'delete_data';
+    const recipient =
+      effectiveMode === 'transfer'
+        ? eligibleTransferRecipients.find((c) => c.uid === recipientUid) ?? null
+        : null;
+
+    if (effectiveMode === 'transfer') {
+      if (!recipient) {
+        setDeleteError('يُرجى اختيار العضو البديل الذي ستُنقل إليه القضايا والبيانات.');
+        return;
+      }
+      const hasAnyScope = Object.values(transferScopes).some(Boolean);
+      if (!hasAnyScope) {
+        setDeleteError('يُرجى تحديد نوع واحد على الأقل من البيانات المراد نقل ملكيتها، أو اختيار وضع الحذف النهائي.');
+        return;
+      }
+    }
+
+    setBusy(true);
+    try {
+      if (hasData && autoBackupBeforeDelete && !backupDownloadedName) {
+        const archive = await exportUserOffboardingArchive(user, deletingUser, offboardingInventory);
+        triggerJsonDownload(archive.fileName, archive.content);
+        setBackupDownloadedName(archive.fileName);
+      }
+
+      const result = await executeUserOffboarding({
+        actor: user,
+        targetUser: deletingUser,
+        mode: effectiveMode,
+        recipient,
+        transferScopes,
+        inventory: offboardingInventory,
+      });
+
+      const removedName = deletingUser.fullName;
+      setDeletingUser(null);
+      setOffboardingInventory(null);
+
+      await onRefresh(
+        hasData
+          ? [
+              'users',
+              'invites',
+              'cases',
+              'clients',
+              'opponents',
+              'poas',
+              'documents',
+              'hearings',
+              'procedures',
+              'judgments',
+              'caseNotes',
+              'tasks',
+              'financialEntries',
+            ]
+          : ['users', 'invites']
+      );
+
+      if (!hasData) {
+        setPageSuccess(`تم حذف حساب العضو (${removedName}) وإزالة دعوته بنجاح.`);
+      } else if (result.mode === 'transfer') {
+        setPageSuccess(
+          `تم حذف حساب (${removedName}) ونقل الملكية إلى (${result.recipientName}): ${result.transferredCases} قضايا، ${result.transferredDocuments} مستندات، ${result.transferredParties} موكلين/وكالات/خصوم، ${result.transferredCaseRecords} جلسات/إجراءات/أحكام، ${result.transferredTasksAndFinances} مهام/قيود.`
+        );
+      } else {
+        const sharedNote =
+          result.preservedSharedRecords > 0
+            ? ` (تم الحفاظ على ${result.preservedSharedRecords} سجلات مشتركة مرتبطة بمحامين آخرين)`
+            : '';
+        setPageSuccess(
+          `تم حذف حساب (${removedName}) وحذف بياناته الحصرية (${result.purgedCases} قضايا، ${result.purgedDocuments} مستندات، ${result.purgedOtherRecords} سجلات أخرى)${sharedNote}.`
+        );
+      }
+    } catch (err) {
+      setDeleteError(formatUserFriendlyError(err, 'تعذّر إتمام العملية حالياً. يُرجى المحاولة مجدداً.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const editRoleOptions: UserRole[] = useMemo(() => {
     if (!editingUser) return [];
     if (editingUser.uid === user.uid) return ['owner'];
@@ -340,11 +531,23 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
         </div>
       )}
 
+      {pageSuccess && (
+        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            {pageSuccess}
+          </span>
+          <button type="button" onClick={() => setPageSuccess(null)} className="underline cursor-pointer shrink-0">
+            إغلاق
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-slate-900 dark:text-white">المستخدمون والصلاحيات</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            نظام موحد للرتب والصلاحيات في مكتب المحامي حمزه الشرعة (من 1 إلى 5 مستخدمين). يتولى Admin إدارة جميع الرتب، ويتولى المحامي الأول إدارة الرتب الأدنى منه فقط.
+            نظام موحد للرتب والصلاحيات في مكتب المحامي حمزه الشرعة (من 1 إلى {MAX_OFFICE_USERS} مستخدمين). يتولى Admin إدارة جميع الرتب، ويتولى المحامي الأول إدارة الرتب الأدنى منه فقط.
           </p>
         </div>
         {canInvite && (
@@ -386,6 +589,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
             <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
               {data.users.map((u) => {
                 const canEditThisMember = canManageTeamMember(user, u);
+                const canDeleteThisMember = canDeleteTeamMember(user, u);
                 const hasFinancialAccess =
                   u.role === 'owner' ||
                   (u.scope === 'all_office' &&
@@ -423,16 +627,31 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                     </td>
                     {canInvite && (
                       <td className="py-3 px-4">
-                        {canEditThisMember ? (
-                          <button
-                            type="button"
-                            onClick={() => openEditUser(u)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                            title="تعديل الرتبة والصلاحيات"
-                            aria-label={`تعديل صلاحيات ${u.fullName}`}
-                          >
-                            <Edit2 className="w-4 h-4" />
-                          </button>
+                        {canEditThisMember || canDeleteThisMember ? (
+                          <div className="inline-flex items-center gap-1">
+                            {canEditThisMember && (
+                              <button
+                                type="button"
+                                onClick={() => openEditUser(u)}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                title="تعديل الرتبة والصلاحيات"
+                                aria-label={`تعديل صلاحيات ${u.fullName}`}
+                              >
+                                <Edit2 className="w-4 h-4" />
+                              </button>
+                            )}
+                            {canDeleteThisMember && (
+                              <button
+                                type="button"
+                                onClick={() => void openDeleteUser(u)}
+                                className="p-1.5 rounded-lg text-red-600 hover:text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30 cursor-pointer"
+                                title="حذف العضو أو نقل ملكية بياناته"
+                                aria-label={`حذف ${u.fullName}`}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
                         ) : (
                           <span
                             className="inline-flex items-center gap-1 text-[11px] text-slate-400"
@@ -808,6 +1027,360 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
               </button>
             </div>
           </form>
+        )}
+      </Modal>
+
+      {/* Offboarding: Backup, Ownership Transfer & User Deletion Modal */}
+      <Modal
+        open={Boolean(deletingUser)}
+        onClose={() => {
+          if (!busy && !backupDownloading) setDeletingUser(null);
+        }}
+        closeDisabled={busy || backupDownloading}
+        title="إنهاء خدمة عضو وحفظ أو نقل بياناته"
+        subtitle="فحص السجلات المرتبطة بالعضو مع خيار النسخ الاحتياطي ونقل الملكية أو الحذف"
+      >
+        {deletingUser && (
+          <div className="space-y-4">
+            {deleteError && (
+              <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                {deleteError}
+              </div>
+            )}
+
+            {/* Departing Member Summary */}
+            <div className="p-3.5 rounded-xl clay-recessed flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div>
+                <div className="font-bold text-slate-900 dark:text-white">{deletingUser.fullName}</div>
+                <div className="font-mono text-slate-600 dark:text-slate-300 mt-0.5" dir="ltr">
+                  {deletingUser.email}
+                </div>
+              </div>
+              <StatusLabel tone="neutral" text={USER_ROLE_LABELS[deletingUser.role]} />
+            </div>
+
+            {offboardingLoading && (
+              <div className="py-8 flex flex-col items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <div className="w-6 h-6 border-2 border-[#9E4735] border-t-transparent rounded-full animate-spin" />
+                <span>جارٍ فحص القضايا والمستندات والوكالات المرتبطة بهذا العضو...</span>
+              </div>
+            )}
+
+            {!offboardingLoading && offboardingInventory && offboardingInventory.totalRecords === 0 && (
+              <div className="space-y-3">
+                <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/25 text-xs text-emerald-900 dark:text-emerald-200 leading-relaxed">
+                  لا توجد أي قضايا أو مستندات أو وكالات أو مهام مسجّلة على هذا الحساب. يمكنك حذفه مباشرة مع إزالة دعوته من المكتب.
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
+                  <button
+                    type="button"
+                    onClick={() => setDeletingUser(null)}
+                    disabled={busy}
+                    className="px-4 py-2 text-xs font-medium rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteUser()}
+                    disabled={busy}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-red-600 hover:bg-red-700 text-white cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {busy ? 'جارٍ الحذف...' : 'تأكيد حذف العضو'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {!offboardingLoading && offboardingInventory && offboardingInventory.totalRecords > 0 && (
+              <div className="space-y-4">
+                {/* Live Inventory Breakdown */}
+                <div className="p-3.5 rounded-xl border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 bg-[#EFE4D8]/45 dark:bg-[#231D24]/60 space-y-2.5">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    البيانات المرتبطة بهذا العضو ({offboardingInventory.totalRecords} سجل):
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+                    <div className="px-2.5 py-1.5 rounded-lg bg-white/75 dark:bg-[#19151B]/80 flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">القضايا</span>
+                      <span className="font-bold tabular-nums">{offboardingInventory.counts.cases}</span>
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded-lg bg-white/75 dark:bg-[#19151B]/80 flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">المستندات</span>
+                      <span className="font-bold tabular-nums">{offboardingInventory.counts.documents}</span>
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded-lg bg-white/75 dark:bg-[#19151B]/80 flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">الوكالات</span>
+                      <span className="font-bold tabular-nums">{offboardingInventory.counts.poas}</span>
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded-lg bg-white/75 dark:bg-[#19151B]/80 flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">الموكلون والخصوم</span>
+                      <span className="font-bold tabular-nums">
+                        {offboardingInventory.counts.clients + offboardingInventory.counts.opponents}
+                      </span>
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded-lg bg-white/75 dark:bg-[#19151B]/80 flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">الجلسات والإجراءات</span>
+                      <span className="font-bold tabular-nums">
+                        {offboardingInventory.counts.hearings +
+                          offboardingInventory.counts.procedures +
+                          offboardingInventory.counts.judgments +
+                          offboardingInventory.counts.caseNotes}
+                      </span>
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded-lg bg-white/75 dark:bg-[#19151B]/80 flex justify-between">
+                      <span className="text-slate-600 dark:text-slate-400">المهام والمالية والذكاء</span>
+                      <span className="font-bold tabular-nums">
+                        {offboardingInventory.counts.tasks +
+                          offboardingInventory.counts.financialEntries +
+                          offboardingInventory.counts.aiInteractions}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Step 1: Pre-delete Backup Copy */}
+                <div className="p-3.5 rounded-xl border border-[#B6833A]/35 bg-[#B6833A]/8 dark:bg-[#B6833A]/10 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                      <FolderArchive className="w-4 h-4 text-[#B6833A]" />
+                      1. حفظ نسخة احتياطية من بيانات العضو قبل الحذف
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadUserBackup()}
+                      disabled={backupDownloading || busy}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold clay-btn-secondary cursor-pointer disabled:opacity-50"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {backupDownloading ? 'جارٍ التجهيز...' : 'تنزيل النسخة الآن (JSON)'}
+                    </button>
+                  </div>
+
+                  {backupDownloadedName && (
+                    <div className="text-[11px] text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5 font-medium">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>تم تنزيل النسخة الاحتياطية: {backupDownloadedName}</span>
+                    </div>
+                  )}
+
+                  <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoBackupBeforeDelete}
+                      onChange={(e) => setAutoBackupBeforeDelete(e.target.checked)}
+                    />
+                    حفظ وتنزيل نسخة احتياطية تلقائياً قبل تنفيذ النقل أو الحذف (يشمل المرفقات المحلية)
+                  </label>
+                </div>
+
+                {/* Step 2: Ownership Transfer vs Permanent Deletion */}
+                <div className="space-y-2.5">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    2. ماذا تريد أن تفعل بالقضايا والمستندات والبيانات؟
+                  </div>
+
+                  {/* Option A: Transfer Ownership */}
+                  <div
+                    className={`p-3.5 rounded-xl border transition-all ${
+                      offboardingMode === 'transfer'
+                        ? 'border-[#9E4735] bg-[#9E4735]/6 dark:bg-[#9E4735]/12'
+                        : 'border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15'
+                    }`}
+                  >
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="offboardingMode"
+                        checked={offboardingMode === 'transfer'}
+                        onChange={() => setOffboardingMode('transfer')}
+                        className="mt-1"
+                      />
+                      <div className="flex-1 space-y-2">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                          <ArrowRightLeft className="w-3.5 h-3.5 text-[#9E4735] dark:text-[#DF8671]" />
+                          نقل ملكية القضايا والبيانات إلى عضو آخر (موصى به لاستكمال العمل)
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                          مناسب عند مغادرة متدرب أو محامٍ وقدوم بديل له: تُنقل الملفات إلى العضو المختار (أو مؤقتاً لحسابك/المحامي الأول لحين انضمام المتدرب الجديد) دون فقدان أي عمل.
+                        </p>
+
+                        {offboardingMode === 'transfer' && (
+                          <div className="pt-2 space-y-3 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
+                            <div>
+                              <label className={labelClass}>اختر العضو المستلم للملكية *</label>
+                              <select
+                                value={recipientUid}
+                                onChange={(e) => setRecipientUid(e.target.value)}
+                                className={inputClass}
+                              >
+                                {eligibleTransferRecipients.map((candidate) => (
+                                  <option key={candidate.uid} value={candidate.uid}>
+                                    {candidate.fullName} — {USER_ROLE_LABELS[candidate.role]}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-700 dark:text-slate-300">
+                              <label className="flex items-center gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={transferScopes.cases}
+                                  onChange={(e) =>
+                                    setTransferScopes((prev) => ({ ...prev, cases: e.target.checked }))
+                                  }
+                                />
+                                القضايا ({offboardingInventory.counts.cases})
+                              </label>
+                              <label className="flex items-center gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={transferScopes.documents}
+                                  onChange={(e) =>
+                                    setTransferScopes((prev) => ({
+                                      ...prev,
+                                      documents: e.target.checked,
+                                    }))
+                                  }
+                                />
+                                المستندات والملفات ({offboardingInventory.counts.documents})
+                              </label>
+                              <label className="flex items-center gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={transferScopes.parties}
+                                  onChange={(e) =>
+                                    setTransferScopes((prev) => ({ ...prev, parties: e.target.checked }))
+                                  }
+                                />
+                                الموكلون والوكالات والخصوم (
+                                {offboardingInventory.counts.clients +
+                                  offboardingInventory.counts.poas +
+                                  offboardingInventory.counts.opponents}
+                                )
+                              </label>
+                              <label className="flex items-center gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={transferScopes.caseRecords}
+                                  onChange={(e) =>
+                                    setTransferScopes((prev) => ({
+                                      ...prev,
+                                      caseRecords: e.target.checked,
+                                    }))
+                                  }
+                                />
+                                الجلسات والإجراءات والأحكام (
+                                {offboardingInventory.counts.hearings +
+                                  offboardingInventory.counts.procedures +
+                                  offboardingInventory.counts.judgments +
+                                  offboardingInventory.counts.caseNotes}
+                                )
+                              </label>
+                              <label className="flex items-center gap-2 cursor-pointer sm:col-span-2">
+                                <input
+                                  type="checkbox"
+                                  checked={transferScopes.tasksAndFinances}
+                                  onChange={(e) =>
+                                    setTransferScopes((prev) => ({
+                                      ...prev,
+                                      tasksAndFinances: e.target.checked,
+                                    }))
+                                  }
+                                />
+                                المهام والقيود المالية (
+                                {offboardingInventory.counts.tasks +
+                                  offboardingInventory.counts.financialEntries}
+                                )
+                              </label>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </label>
+                  </div>
+
+                  {/* Option B: Delete User + Exclusive Data */}
+                  <div
+                    className={`p-3.5 rounded-xl border transition-all ${
+                      offboardingMode === 'delete_data'
+                        ? 'border-red-500 bg-red-50/70 dark:bg-red-950/25'
+                        : 'border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15'
+                    }`}
+                  >
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="offboardingMode"
+                        checked={offboardingMode === 'delete_data'}
+                        onChange={() => setOffboardingMode('delete_data')}
+                        className="mt-1"
+                      />
+                      <div className="flex-1 space-y-1">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-red-700 dark:text-red-300">
+                          <Trash2 className="w-3.5 h-3.5" />
+                          حذف حساب العضو وجميع بياناته الحصرية نهائياً (عدم الحاجة إليها)
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                          يحذف القضايا المعيّنة له، ومستنداته، ومرفقاته المحلية، ومهامه، وجلساته نهائياً. أما السجلات المشتركة المرتبطة بقضايا محامين آخرين في المكتب فتُحفظ تلقائياً ولا تتأثر.
+                        </p>
+                        {offboardingMode === 'delete_data' &&
+                          offboardingInventory.counts.sharedClientsPreserved +
+                            offboardingInventory.counts.sharedOpponentsPreserved +
+                            offboardingInventory.counts.sharedPoasPreserved +
+                            offboardingInventory.counts.casesCreatedOnly >
+                            0 && (
+                            <div className="mt-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                              ملاحظة حماية: سيتم الاحتفاظ بـ{' '}
+                              {offboardingInventory.counts.casesCreatedOnly} قضايا مسندة لمحامين آخرين و
+                              {offboardingInventory.counts.sharedClientsPreserved +
+                                offboardingInventory.counts.sharedOpponentsPreserved +
+                                offboardingInventory.counts.sharedPoasPreserved}{' '}
+                              موكلين/وكالات/خصوم مشتركة دون حذف.
+                            </div>
+                          )}
+                      </div>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
+                  <button
+                    type="button"
+                    onClick={() => setDeletingUser(null)}
+                    disabled={busy || backupDownloading}
+                    className="px-4 py-2 text-xs font-medium rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteUser()}
+                    disabled={busy || backupDownloading}
+                    className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg text-white cursor-pointer disabled:opacity-50 ${
+                      offboardingMode === 'transfer'
+                        ? 'clay-btn-primary'
+                        : 'bg-red-600 hover:bg-red-700'
+                    }`}
+                  >
+                    {offboardingMode === 'transfer' ? (
+                      <>
+                        <ArrowRightLeft className="w-3.5 h-3.5" />
+                        {busy ? 'جارٍ النقل والحذف...' : 'نقل الملكية وحذف الحساب'}
+                      </>
+                    ) : (
+                      <>
+                        <Trash2 className="w-3.5 h-3.5" />
+                        {busy ? 'جارٍ الحذف النهائي...' : 'حذف الحساب وبياناته نهائياً'}
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         )}
       </Modal>
     </div>

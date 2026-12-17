@@ -26,8 +26,8 @@ import {
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { normalizeArabic, timestampToMillis, todayIso } from './jordanCatalog';
-import { getDefaultPermissionsForRole } from './permissions';
-import { deleteLocalAttachment, parseAttachmentsJson } from './localAttachmentsDb';
+import { getDefaultPermissionsForRole, canDeleteTeamMember } from './permissions';
+import { deleteLocalAttachment, getLocalAttachment, parseAttachmentsJson } from './localAttachmentsDb';
 import {
   caseReferencesParty,
   executeCoordinatedCasePartyMutation,
@@ -44,6 +44,7 @@ import {
 import {
   assertOwnerBackupAuthority,
   BackupSecurityError,
+  bytesToBase64,
   createVerifiedCompleteBackup,
   createVerifiedEncryptedBackup,
   FIREBASE_AUTH_BACKUP_SCOPE_NOTICE_AR,
@@ -72,6 +73,16 @@ import {
   type AttachmentsVaultImportReport,
   type LocalAttachmentVaultStore,
 } from './attachmentsVault';
+import {
+  buildUserOffboardingArchivePayload,
+  collectUserOffboardingInventory,
+  computeTransferredCaseUpdate,
+  DEFAULT_TRANSFER_SCOPES,
+  type ExportedAttachmentBlob,
+  type OffboardingMode,
+  type TransferScopes,
+  type UserOffboardingInventory,
+} from './userOffboarding';
 import type {
   AccessScope,
   AiInteraction,
@@ -3819,5 +3830,490 @@ export async function restoreCompleteBackup(
     authScopeNoticeAr: payload.authScopeNoticeAr || FIREBASE_AUTH_BACKUP_SCOPE_NOTICE_AR,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Admin Team Member Offboarding (Live Inventory, Pre-Delete Backup, Handover & Purge)
+// ---------------------------------------------------------------------------
+
+export type { OffboardingMode, TransferScopes, UserOffboardingInventory };
+export { DEFAULT_TRANSFER_SCOPES };
+
+export interface UserOffboardingResult {
+  mode: OffboardingMode;
+  transferredCases: number;
+  transferredDocuments: number;
+  transferredParties: number;
+  transferredCaseRecords: number;
+  transferredTasksAndFinances: number;
+  purgedCases: number;
+  purgedDocuments: number;
+  purgedOtherRecords: number;
+  preservedSharedRecords: number;
+  recipientName?: string;
+}
+
+const FIRESTORE_BATCH_CHUNK_SIZE = 400;
+
+async function commitBatchedOperations(
+  firestoreInstance: Firestore,
+  operations: Array<(batch: ReturnType<typeof writeBatch>) => void>
+): Promise<void> {
+  for (let i = 0; i < operations.length; i += FIRESTORE_BATCH_CHUNK_SIZE) {
+    const chunk = operations.slice(i, i + FIRESTORE_BATCH_CHUNK_SIZE);
+    const batch = writeBatch(firestoreInstance);
+    for (const apply of chunk) {
+      apply(batch);
+    }
+    await batch.commit();
+  }
+}
+
+export async function loadUserOffboardingInventory(
+  actor: UserProfile,
+  targetUid: string,
+  firestoreInstance: Firestore = db
+): Promise<UserOffboardingInventory> {
+  assertOwnerBackupAuthority(actor, 'backup');
+  const [source, aiInteractions] = await Promise.all([
+    exportFreshBackupSourceFromDb(actor, firestoreInstance),
+    fetchCollectionFromDb<AiInteraction>(firestoreInstance, 'ai_interactions', [
+      where('userId', '==', targetUid),
+    ]).catch(() => [] as AiInteraction[]),
+  ]);
+
+  return collectUserOffboardingInventory(targetUid, {
+    cases: source.cases as LegalCase[],
+    clients: source.clients as Client[],
+    opponents: source.opponents as Opponent[],
+    poas: source.poas as PowerOfAttorney[],
+    documents: source.documents as LegalDocument[],
+    hearings: source.hearings as Hearing[],
+    procedures: source.procedures as LegalProcedure[],
+    judgments: source.judgments as Judgment[],
+    caseNotes: source.caseNotes as CaseNote[],
+    tasks: source.tasks as OfficeTask[],
+    financialEntries: source.financialEntries as FinancialEntry[],
+    aiInteractions,
+  });
+}
+
+export async function exportUserOffboardingArchive(
+  actor: UserProfile,
+  departingUser: UserProfile,
+  inventory: UserOffboardingInventory
+): Promise<{
+  fileName: string;
+  content: string;
+  totalRecords: number;
+  attachmentsCount: number;
+}> {
+  assertOwnerBackupAuthority(actor, 'backup');
+  const localAttachments: ExportedAttachmentBlob[] = [];
+  const seenAttachmentIds = new Set<string>();
+
+  for (const d of inventory.documents) {
+    if (!d.attachmentsJson) continue;
+    const metas = parseAttachmentsJson(d.attachmentsJson);
+    for (const meta of metas) {
+      if (meta.storageKind !== 'local_device' || seenAttachmentIds.has(meta.id)) continue;
+      seenAttachmentIds.add(meta.id);
+      try {
+        const stored = await getLocalAttachment(meta.id);
+        if (stored?.blob) {
+          const buffer = await stored.blob.arrayBuffer();
+          localAttachments.push({
+            attachmentId: meta.id,
+            documentId: d.id,
+            name: stored.name || meta.name,
+            mimeType: stored.mimeType || meta.mimeType,
+            sizeBytes: stored.sizeBytes || meta.sizeBytes,
+            base64Data: bytesToBase64(new Uint8Array(buffer)),
+          });
+        }
+      } catch {
+        // Keep metadata record even if local browser blob was stored on another device
+      }
+    }
+  }
+
+  const payload = buildUserOffboardingArchivePayload({
+    actor,
+    departingUser,
+    inventory,
+    localAttachments,
+  });
+  const content = JSON.stringify(payload, null, 2);
+  const dateStamp = todayIso();
+  const safeEmailPart = departingUser.email.split('@')[0].replace(/[^a-zA-Z0-9_-]/g, '_') || 'member';
+  const fileName = `archive_${safeEmailPart}_${dateStamp}.json`;
+
+  await logAudit(
+    actor,
+    'export',
+    'users',
+    departingUser.uid,
+    `حفظ نسخة احتياطية قبل حذف العضو ${departingUser.fullName} (${inventory.totalRecords} سجل، ${localAttachments.length} مرفق محلي)`
+  );
+
+  return {
+    fileName,
+    content,
+    totalRecords: inventory.totalRecords,
+    attachmentsCount: localAttachments.length,
+  };
+}
+
+export async function executeUserOffboarding(params: {
+  actor: UserProfile;
+  targetUser: UserProfile;
+  mode: OffboardingMode;
+  recipient?: UserProfile | null;
+  transferScopes?: TransferScopes;
+  inventory: UserOffboardingInventory;
+  firestoreInstance?: Firestore;
+}): Promise<UserOffboardingResult> {
+  const {
+    actor,
+    targetUser,
+    mode,
+    recipient = null,
+    transferScopes = DEFAULT_TRANSFER_SCOPES,
+    inventory,
+    firestoreInstance = db,
+  } = params;
+
+  if (!canDeleteTeamMember(actor, targetUser)) {
+    throw new Error('لا تملك الصلاحية لحذف هذا الحساب أو أن الحساب محمي من الحذف.');
+  }
+
+  const normalizedEmail = targetUser.email.trim().toLowerCase();
+  const inviteRef = normalizedEmail ? doc(firestoreInstance, 'user_invites', normalizedEmail) : null;
+  const inviteSnap = inviteRef ? await getDoc(inviteRef) : null;
+
+  if (mode === 'transfer') {
+    if (!recipient || !recipient.isActive || recipient.uid === targetUser.uid) {
+      throw new Error('يُرجى اختيار عضو فعّال آخر لنقل ملكية القضايا والبيانات إليه.');
+    }
+
+    let transferredCases = 0;
+    let transferredDocuments = 0;
+    let transferredParties = 0;
+    let transferredCaseRecords = 0;
+    let transferredTasksAndFinances = 0;
+
+    if (transferScopes.cases) {
+      for (const c of inventory.casesToTransfer) {
+        const plan = computeTransferredCaseUpdate(c, targetUser.uid, recipient);
+        if (!plan.changed) continue;
+        const syncResult = await saveCaseWithPartySync({
+          actor,
+          caseId: c.id,
+          casePayload: plan.casePayload,
+          isNew: false,
+          previousCaseHint: c,
+          nextCaseSnapshot: plan.nextCaseSnapshot,
+          auditSummaryAr: `نقل ملكية القضية ${c.caseNumber} من ${targetUser.fullName} إلى ${recipient.fullName}`,
+        });
+        if (!syncResult.ok) {
+          throw new Error(
+            syncResult.errorMessageAr ||
+              `تعذّر نقل ملكية القضية (${c.caseNumber}) ومزامنة أطرافها.`
+          );
+        }
+        transferredCases += 1;
+      }
+    }
+
+    const updateOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+    if (transferScopes.parties) {
+      for (const cl of inventory.clients) {
+        if (cl.createdBy !== targetUser.uid) continue;
+        transferredParties += 1;
+        updateOps.push((batch) =>
+          batch.update(doc(firestoreInstance, 'clients', cl.id), {
+            createdBy: recipient.uid,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+      for (const op of inventory.opponents) {
+        if (op.createdBy !== targetUser.uid) continue;
+        transferredParties += 1;
+        updateOps.push((batch) =>
+          batch.update(doc(firestoreInstance, 'opponents', op.id), {
+            createdBy: recipient.uid,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+      for (const poa of inventory.poas) {
+        if (poa.createdBy !== targetUser.uid) continue;
+        transferredParties += 1;
+        updateOps.push((batch) =>
+          batch.update(doc(firestoreInstance, 'power_of_attorneys', poa.id), {
+            createdBy: recipient.uid,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    }
+
+    if (transferScopes.documents) {
+      for (const d of inventory.documents) {
+        const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+        if (d.assignedLawyerId === targetUser.uid) patch.assignedLawyerId = recipient.uid;
+        if (d.createdBy === targetUser.uid) patch.createdBy = recipient.uid;
+        if (Object.keys(patch).length > 1) {
+          transferredDocuments += 1;
+          updateOps.push((batch) =>
+            batch.update(doc(firestoreInstance, 'documents', d.id), patch)
+          );
+        }
+      }
+    }
+
+    if (transferScopes.caseRecords) {
+      const addLawyerOwnedTransfer = (
+        colName: 'hearings' | 'procedures' | 'judgments' | 'case_notes',
+        item: { id: string; assignedLawyerId?: string; createdBy?: string }
+      ) => {
+        const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+        if (item.assignedLawyerId === targetUser.uid) patch.assignedLawyerId = recipient.uid;
+        if (item.createdBy === targetUser.uid) patch.createdBy = recipient.uid;
+        if (Object.keys(patch).length > 1) {
+          transferredCaseRecords += 1;
+          updateOps.push((batch) => batch.update(doc(firestoreInstance, colName, item.id), patch));
+        }
+      };
+
+      for (const h of inventory.hearings) addLawyerOwnedTransfer('hearings', h);
+      for (const p of inventory.procedures) addLawyerOwnedTransfer('procedures', p);
+      for (const j of inventory.judgments) addLawyerOwnedTransfer('judgments', j);
+      for (const n of inventory.caseNotes) addLawyerOwnedTransfer('case_notes', n);
+    }
+
+    if (transferScopes.tasksAndFinances) {
+      for (const t of inventory.tasks) {
+        const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+        if (t.assignedToUserId === targetUser.uid) {
+          patch.assignedToUserId = recipient.uid;
+          patch.assignedToName = cleanText(recipient.fullName, 120);
+        }
+        if (t.assignedByUserId === targetUser.uid) {
+          patch.assignedByUserId = recipient.uid;
+        }
+        if (Object.keys(patch).length > 1) {
+          transferredTasksAndFinances += 1;
+          updateOps.push((batch) => batch.update(doc(firestoreInstance, 'tasks', t.id), patch));
+        }
+      }
+      for (const f of inventory.financialEntries) {
+        if (f.createdBy !== targetUser.uid) continue;
+        transferredTasksAndFinances += 1;
+        updateOps.push((batch) =>
+          batch.update(doc(firestoreInstance, 'financial_entries', f.id), {
+            createdBy: recipient.uid,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    }
+
+    updateOps.push((batch) => batch.delete(doc(firestoreInstance, 'users', targetUser.uid)));
+    if (inviteRef && inviteSnap?.exists()) {
+      updateOps.push((batch) => batch.delete(inviteRef));
+    }
+
+    await commitBatchedOperations(firestoreInstance, updateOps);
+
+    await logAudit(
+      actor,
+      'permission_change',
+      'users',
+      targetUser.uid,
+      `حذف العضو ${targetUser.fullName} (${targetUser.email}) مع نقل الملكية إلى ${recipient.fullName}: ${transferredCases} قضايا، ${transferredDocuments} مستندات، ${transferredParties} موكلين/وكالات/خصوم، ${transferredCaseRecords} جلسات/إجراءات/أحكام، ${transferredTasksAndFinances} مهام/قيود`
+    );
+
+    return {
+      mode: 'transfer',
+      transferredCases,
+      transferredDocuments,
+      transferredParties,
+      transferredCaseRecords,
+      transferredTasksAndFinances,
+      purgedCases: 0,
+      purgedDocuments: 0,
+      purgedOtherRecords: 0,
+      preservedSharedRecords: 0,
+      recipientName: recipient.fullName,
+    };
+  }
+
+  // mode === 'delete_data':
+  // 1. Preserve shared records linked to other lawyers' cases so nothing in the office breaks
+  const preserveOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  for (const c of inventory.casesCreatedOnlyByTarget) {
+    preserveOps.push((batch) =>
+      batch.update(doc(firestoreInstance, 'cases', c.id), {
+        createdBy: c.assignedLawyerId || actor.uid,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
+  for (const cl of inventory.sharedClients) {
+    preserveOps.push((batch) =>
+      batch.update(doc(firestoreInstance, 'clients', cl.id), {
+        createdBy: actor.uid,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
+  for (const op of inventory.sharedOpponents) {
+    preserveOps.push((batch) =>
+      batch.update(doc(firestoreInstance, 'opponents', op.id), {
+        createdBy: actor.uid,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
+  for (const poa of inventory.sharedPoas) {
+    preserveOps.push((batch) =>
+      batch.update(doc(firestoreInstance, 'power_of_attorneys', poa.id), {
+        createdBy: actor.uid,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
+  if (preserveOps.length > 0) {
+    await commitBatchedOperations(firestoreInstance, preserveOps);
+  }
+
+  // 2. Purge cases owned by target atomically with party_assignment_ledgers
+  let purgedCases = 0;
+  for (const c of inventory.casesOwnedByTarget) {
+    const label = c.caseNumber || c.title || c.id;
+    if (!c.isDeleted) {
+      const softRes = await softDeleteCaseWithPartySync({
+        actor,
+        targetCase: c,
+        label,
+      });
+      if (!softRes.ok) {
+        throw new Error(softRes.errorMessageAr || `تعذّر تهيئة القضية (${label}) للحذف النهائي.`);
+      }
+    }
+    const purgeRes = await purgeCaseWithPartySync({
+      actor,
+      targetCase: { ...c, isDeleted: true },
+      label,
+    });
+    if (!purgeRes.ok) {
+      throw new Error(purgeRes.errorMessageAr || `تعذّر حذف القضية (${label}) نهائياً.`);
+    }
+    purgedCases += 1;
+  }
+
+  // 3. Soft-delete non-deleted exclusive records first (required by firestore.rules before delete), then purge all
+  const nowIso = new Date().toISOString();
+  const softDeleteOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  const hardDeleteOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+  const queueSoftAndDelete = (
+    colName: string,
+    items: Array<{ id: string; isDeleted?: boolean }>,
+    supportsDeletedMeta: boolean
+  ) => {
+    for (const item of items) {
+      if (!item.isDeleted) {
+        softDeleteOps.push((batch) =>
+          batch.update(doc(firestoreInstance, colName, item.id), {
+            isDeleted: true,
+            ...(supportsDeletedMeta ? { deletedAt: nowIso, deletedBy: actor.uid } : {}),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+      hardDeleteOps.push((batch) => batch.delete(doc(firestoreInstance, colName, item.id)));
+    }
+  };
+
+  queueSoftAndDelete('documents', inventory.documents, true);
+  queueSoftAndDelete('hearings', inventory.hearings, false);
+  queueSoftAndDelete('procedures', inventory.procedures, false);
+  queueSoftAndDelete('judgments', inventory.judgments, false);
+  queueSoftAndDelete('case_notes', inventory.caseNotes, false);
+  queueSoftAndDelete('tasks', inventory.tasks, false);
+  queueSoftAndDelete('financial_entries', inventory.financialEntries, true);
+  queueSoftAndDelete('clients', inventory.exclusiveClients, true);
+  queueSoftAndDelete('opponents', inventory.exclusiveOpponents, false);
+  queueSoftAndDelete('power_of_attorneys', inventory.exclusivePoas, false);
+
+  for (const aiItem of inventory.aiInteractions) {
+    hardDeleteOps.push((batch) =>
+      batch.delete(doc(firestoreInstance, 'ai_interactions', aiItem.id))
+    );
+  }
+
+  hardDeleteOps.push((batch) => batch.delete(doc(firestoreInstance, 'users', targetUser.uid)));
+  if (inviteRef && inviteSnap?.exists()) {
+    hardDeleteOps.push((batch) => batch.delete(inviteRef));
+  }
+
+  if (softDeleteOps.length > 0) {
+    await commitBatchedOperations(firestoreInstance, softDeleteOps);
+  }
+  await commitBatchedOperations(firestoreInstance, hardDeleteOps);
+
+  // Clean up local binary attachments for deleted documents
+  for (const d of inventory.documents) {
+    if (!d.attachmentsJson) continue;
+    for (const att of parseAttachmentsJson(d.attachmentsJson)) {
+      if (att.storageKind === 'local_device') {
+        await deleteLocalAttachment(att.id).catch(() => {});
+      }
+    }
+  }
+
+  const purgedDocuments = inventory.documents.length;
+  const purgedOtherRecords =
+    inventory.hearings.length +
+    inventory.procedures.length +
+    inventory.judgments.length +
+    inventory.caseNotes.length +
+    inventory.tasks.length +
+    inventory.financialEntries.length +
+    inventory.exclusiveClients.length +
+    inventory.exclusiveOpponents.length +
+    inventory.exclusivePoas.length +
+    inventory.aiInteractions.length;
+  const preservedSharedRecords =
+    inventory.casesCreatedOnlyByTarget.length +
+    inventory.sharedClients.length +
+    inventory.sharedOpponents.length +
+    inventory.sharedPoas.length;
+
+  await logAudit(
+    actor,
+    'permanent_purge',
+    'users',
+    targetUser.uid,
+    `حذف العضو ${targetUser.fullName} (${targetUser.email}) مع حذف بياناته الحصرية نهائياً: ${purgedCases} قضايا، ${purgedDocuments} مستندات، ${purgedOtherRecords} سجلات أخرى (حُفظت ${preservedSharedRecords} سجلات مشتركة)`
+  );
+
+  return {
+    mode: 'delete_data',
+    transferredCases: 0,
+    transferredDocuments: 0,
+    transferredParties: 0,
+    transferredCaseRecords: 0,
+    transferredTasksAndFinances: 0,
+    purgedCases,
+    purgedDocuments,
+    purgedOtherRecords,
+    preservedSharedRecords,
+  };
+}
+
 
 

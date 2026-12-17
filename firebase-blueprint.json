@@ -38,7 +38,7 @@
     },
     "UserProfile": {
       "title": "UserProfile",
-      "description": "ملف مستخدم داخل مكتب المحاماة (بحد أقصى 5 مستخدمين)",
+      "description": "ملف مستخدم داخل مكتب المحاماة (بحد أقصى 10 مستخدمين)",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128 },

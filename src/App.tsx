@@ -765,7 +765,11 @@ function AppContent() {
           <ReportsView user={userProfile} data={data} />
         )}
         {effectiveModule === 'users' && (
-          <UsersView user={userProfile} data={data} onRefresh={() => handleModuleRefresh('users')} />
+          <UsersView
+            user={userProfile}
+            data={data}
+            onRefresh={(slices) => handleModuleRefresh('users', slices)}
+          />
         )}
         {effectiveModule === 'ai_assistant' && (
           <AiAssistantView

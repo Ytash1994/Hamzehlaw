@@ -156,7 +156,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-              <span>قواعد أمان Default Deny وعزل صلاحيات حسب الدور (1–5 مستخدمين).</span>
+              <span>قواعد أمان Default Deny وعزل صلاحيات حسب الدور (1–10 مستخدمين).</span>
             </div>
             <div className="pt-1.5">
               <button

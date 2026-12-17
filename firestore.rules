@@ -1295,7 +1295,10 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'barNumber', 'updatedAt'])
         )
       );
-      allow delete: if false;
+      allow delete: if isValidId(uid) &&
+        isOwner() &&
+        uid != request.auth.uid &&
+        !('email' in existing() && existing().email is string && existing().email.lower() == 'xtashtoush@gmail.com');
     }
 
     match /user_invites/{inviteId} {

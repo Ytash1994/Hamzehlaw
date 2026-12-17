@@ -10,6 +10,7 @@ import {
 } from '../src/lib/backupEngine';
 import {
   canAccessModule,
+  canDeleteTeamMember,
   canHardDeleteOrRestore,
   canManageBackups,
   canManageUsers,
@@ -20,6 +21,10 @@ import { USER_ROLE_LABELS } from '../src/lib/jordanCatalog';
 const RULES_TEXT = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf-8');
 const FS_SERVICE_TEXT = fs.readFileSync(
   path.resolve(process.cwd(), 'src/lib/firestoreService.ts'),
+  'utf-8'
+);
+const USERS_VIEW_TEXT = fs.readFileSync(
+  path.resolve(process.cwd(), 'src/modules/UsersView.tsx'),
   'utf-8'
 );
 
@@ -142,5 +147,22 @@ describe('Admin (Xtashtoush@gmail.com), Hamza (Owner+Backup), and Ziyad (Senior 
     assert.ok(RULES_TEXT.includes("affectedKeys().hasOnly(['fullName', 'phone', 'barNumber', 'updatedAt'])"));
     // Audit log read/list remains strictly Admin/owner-only
     assert.ok(RULES_TEXT.includes('match /audit_logs/{auditId} {\n      allow get: if isValidId(auditId) && isOwner();\n      allow list: if isOwner();'));
+  });
+
+  it('allows Admin (owner) to delete other team members (never self or bootstrap admin), denies senior_lawyer, and sets office cap to 10', () => {
+    const secondOwner = makeUser({
+      uid: 'trial_admin',
+      email: 'admin@hamza-law.jo',
+      role: 'owner',
+    });
+
+    assert.equal(canDeleteTeamMember(adminAccount, ziyadSeniorLawyer), true);
+    assert.equal(canDeleteTeamMember(adminAccount, hamzaOfficeOwner), true);
+    assert.equal(canDeleteTeamMember(adminAccount, adminAccount), false);
+    assert.equal(canDeleteTeamMember(secondOwner, adminAccount), false);
+    assert.equal(canDeleteTeamMember(hamzaOfficeOwner, ziyadSeniorLawyer), false);
+
+    assert.ok(USERS_VIEW_TEXT.includes('const MAX_OFFICE_USERS = 10;'));
+    assert.ok(RULES_TEXT.includes('allow delete: if isValidId(uid) &&\n        isOwner() &&\n        uid != request.auth.uid'));
   });
 });
