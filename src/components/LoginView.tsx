@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Scale, ShieldCheck, Lock, AlertCircle, User, KeyRound } from 'lucide-react';
+import { Scale, Lock, AlertCircle, User, KeyRound, Eye, EyeOff } from 'lucide-react';
 import ammanClayScalesImg from '../assets/images/amman_clay_scales_1797460463039.jpg';
 import { inputClass, labelClass } from './UiPrimitives';
 
@@ -18,8 +18,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
   errorMessage,
   needsConsoleEnableHint,
 }) => {
-  const [username, setUsername] = useState('Admin');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [artLoadedError, setArtLoadedError] = useState(false);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -81,7 +82,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   autoComplete="username"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Admin"
+                  placeholder="اسم المستخدم أو البريد الإلكتروني"
                   className={`${inputClass} pr-10 text-left`}
                   dir="ltr"
                 />
@@ -93,16 +94,25 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <div className="relative">
                 <KeyRound className="w-4 h-4 text-[#8E6F64] dark:text-[#B6A69E] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   required
                   minLength={6}
                   autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className={`${inputClass} pr-10 text-left`}
+                  className={`${inputClass} pr-10 pl-10 text-left`}
                   dir="ltr"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 p-1.5 text-[#8E6F64] hover:text-[#2C2422] dark:text-[#B6A69E] dark:hover:text-[#F5EDE4] cursor-pointer rounded-lg transition-colors"
+                  title={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                  aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 
@@ -149,26 +159,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
             تسجيل الدخول بحساب Google المصرّح به
           </button>
 
-          <div className="pt-3 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 space-y-2 text-[11px] text-[#6E5F5A] dark:text-[#B6A69E]">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-              <span>مصادقة Firebase Auth مشفّرة بدون حفظ كلمات مرور داخل الكود.</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-              <span>قواعد أمان Default Deny وعزل صلاحيات حسب الدور (1–10 مستخدمين).</span>
-            </div>
-            <div className="pt-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  window.location.hash = '#/Law2';
-                }}
-                className="w-full py-2 px-3 rounded-xl clay-recessed hover:brightness-95 text-xs font-semibold text-[#9E4735] dark:text-[#E5937F] transition-all cursor-pointer"
-              >
-                فتح أدوات وزارة العدل السريعة (دون مزامنة المكتب)
-              </button>
-            </div>
+          <div className="pt-2 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
+            <button
+              type="button"
+              onClick={() => {
+                window.location.hash = '#/Law2';
+              }}
+              className="w-full py-2 px-3 rounded-xl clay-recessed hover:brightness-95 text-xs font-semibold text-[#9E4735] dark:text-[#E5937F] transition-all cursor-pointer"
+            >
+              فتح أدوات وزارة العدل السريعة (دون مزامنة المكتب)
+            </button>
           </div>
         </div>
 
