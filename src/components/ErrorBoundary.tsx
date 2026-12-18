@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { captureClientException } from '../lib/errorMonitoring';
 
 interface State {
   hasError: boolean;
@@ -17,6 +18,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   }
 
   componentDidCatch(error: Error) {
+    captureClientException(error, { boundary: 'app_root' });
     console.error('Application ErrorBoundary:', error);
   }
 

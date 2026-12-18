@@ -1,8 +1,10 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express, { type Express, type Request, type Response, type NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import * as Sentry from '@sentry/node';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
   assessAttachmentFilenameSafety,
@@ -19,6 +21,144 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+const SERVER_START_MS = Date.now();
+const SENTRY_ENABLED = Boolean(process.env.SENTRY_DSN?.trim());
+
+if (SENTRY_ENABLED) {
+  Sentry.init({
+    dsn: process.env.SENTRY_DSN,
+    environment: process.env.NODE_ENV || 'development',
+    beforeSend(event) {
+      // Strictly strip request headers, cookies, bodies, and user PII before sending telemetry
+      if (event.request) {
+        delete event.request.headers;
+        delete event.request.cookies;
+        delete event.request.data;
+        delete event.request.query_string;
+      }
+      if (event.user) {
+        delete event.user.email;
+        delete event.user.ip_address;
+        delete event.user.username;
+      }
+      return event;
+    },
+  });
+}
+
+/**
+ * Bounded LRU-like TTL cache for low-churn config, auth lookups, known parties, and AI responses.
+ */
+export class TtlCache<V> {
+  private readonly store = new Map<string, { value: V; expiresAt: number }>();
+  private hits = 0;
+  private misses = 0;
+
+  constructor(
+    private readonly maxEntries: number,
+    private readonly defaultTtlMs: number
+  ) {}
+
+  get(key: string): V | undefined {
+    const entry = this.store.get(key);
+    if (!entry) {
+      this.misses += 1;
+      return undefined;
+    }
+    if (Date.now() > entry.expiresAt) {
+      this.store.delete(key);
+      this.misses += 1;
+      return undefined;
+    }
+    // Refresh insertion order for LRU eviction
+    this.store.delete(key);
+    this.store.set(key, entry);
+    this.hits += 1;
+    return entry.value;
+  }
+
+  set(key: string, value: V, ttlMs = this.defaultTtlMs): void {
+    const now = Date.now();
+    if (this.store.size >= this.maxEntries && !this.store.has(key)) {
+      // Prune expired first, then evict oldest
+      for (const [k, v] of this.store.entries()) {
+        if (now > v.expiresAt) this.store.delete(k);
+        if (this.store.size < this.maxEntries) break;
+      }
+      if (this.store.size >= this.maxEntries) {
+        const oldestKey = this.store.keys().next().value;
+        if (oldestKey !== undefined) this.store.delete(oldestKey);
+      }
+    }
+    this.store.set(key, { value, expiresAt: now + ttlMs });
+  }
+
+  pruneExpired(): number {
+    const now = Date.now();
+    let removed = 0;
+    for (const [k, v] of this.store.entries()) {
+      if (now > v.expiresAt) {
+        this.store.delete(k);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  clear(): void {
+    this.store.clear();
+  }
+
+  stats() {
+    return {
+      size: this.store.size,
+      maxEntries: this.maxEntries,
+      hits: this.hits,
+      misses: this.misses,
+    };
+  }
+}
+
+/**
+ * Circuit Breaker for external upstream services (e.g., Gemini API).
+ * Prevents cascading latency/failures when an external dependency degrades.
+ */
+export class UpstreamCircuitBreaker {
+  private consecutiveFailures = 0;
+  private openUntilMs = 0;
+
+  constructor(
+    private readonly failureThreshold = 5,
+    private readonly cooldownMs = 30_000
+  ) {}
+
+  get state(): 'closed' | 'open' | 'half_open' {
+    if (this.openUntilMs === 0) return 'closed';
+    if (Date.now() < this.openUntilMs) return 'open';
+    return 'half_open';
+  }
+
+  canExecute(): boolean {
+    return this.state !== 'open';
+  }
+
+  recordSuccess(): void {
+    this.consecutiveFailures = 0;
+    this.openUntilMs = 0;
+  }
+
+  recordFailure(): void {
+    this.consecutiveFailures += 1;
+    if (this.consecutiveFailures >= this.failureThreshold) {
+      this.openUntilMs = Date.now() + this.cooldownMs;
+    }
+  }
+
+  reset(): void {
+    this.consecutiveFailures = 0;
+    this.openUntilMs = 0;
+  }
+}
 
 interface FirebaseAppletConfig {
   projectId: string;
@@ -26,12 +166,20 @@ interface FirebaseAppletConfig {
   firestoreDatabaseId: string;
 }
 
+let cachedFirebaseConfig: FirebaseAppletConfig | null | undefined = undefined;
+
 function loadFirebaseConfig(): FirebaseAppletConfig | null {
+  if (cachedFirebaseConfig !== undefined) return cachedFirebaseConfig;
   const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
-  if (!fs.existsSync(configPath)) return null;
+  if (!fs.existsSync(configPath)) {
+    cachedFirebaseConfig = null;
+    return null;
+  }
   try {
-    return JSON.parse(fs.readFileSync(configPath, 'utf-8')) as FirebaseAppletConfig;
+    cachedFirebaseConfig = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as FirebaseAppletConfig;
+    return cachedFirebaseConfig;
   } catch {
+    cachedFirebaseConfig = null;
     return null;
   }
 }
@@ -75,6 +223,84 @@ interface FirestoreRunQueryRow {
 export const FIRESTORE_QUERY_PAGE_SIZE = 300;
 export const FIRESTORE_MAX_PAGINATION_PAGES = 100;
 
+const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+
+/**
+ * Outbound HTTP wrapper enforcing per-request timeout and exponential backoff retries
+ * for transient upstream failures (5xx/429/network).
+ */
+export async function fetchWithRetryAndTimeout(
+  url: string,
+  init: RequestInit,
+  options: {
+    timeoutMs?: number;
+    maxRetries?: number;
+    baseDelayMs?: number;
+    fetchImpl?: typeof fetch;
+  } = {}
+): Promise<globalThis.Response> {
+  const fetchFn = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? 12_000;
+  const maxRetries = options.maxRetries ?? (options.fetchImpl ? 0 : 2);
+  const baseDelayMs = options.baseDelayMs ?? 300;
+
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    try {
+      const res = await fetchFn(url, {
+        ...init,
+        ...(options.fetchImpl ? {} : { signal: AbortSignal.timeout(timeoutMs) }),
+      });
+      if (!RETRYABLE_HTTP_STATUSES.has(res.status) || attempt === maxRetries) {
+        return res;
+      }
+      // Drain body before retrying to release socket cleanly
+      await res.text().catch(() => {});
+    } catch (err) {
+      lastErr = err;
+      if (attempt === maxRetries) {
+        throw err;
+      }
+    }
+    const jitter = Math.floor(Math.random() * 100);
+    await new Promise((r) => setTimeout(r, baseDelayMs * 2 ** attempt + jitter));
+  }
+  throw lastErr ?? new Error('OUTBOUND_REQUEST_FAILED');
+}
+
+function withPromiseTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const err = new Error(`${label}_TIMEOUT`) as Error & { status?: number };
+      err.status = 504;
+      reject(err);
+    }, timeoutMs);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+// Shared low-churn server caches
+const authSessionCache = new TtlCache<VerifiedUser>(500, 30_000);
+const officeSettingsDocCache = new TtlCache<FirestoreDocResponse | null>(10, 60_000);
+const knownPartiesCache = new TtlCache<ServerKnownParties>(200, 60_000);
+
+// Periodic automatic pruning of expired cache entries (non-blocking unref timer)
+const cachePruneTimer = setInterval(() => {
+  authSessionCache.pruneExpired();
+  officeSettingsDocCache.pruneExpired();
+  knownPartiesCache.pruneExpired();
+}, 5 * 60 * 1000);
+cachePruneTimer.unref?.();
+
 async function fetchFirestoreDocWithToken(
   fbConfig: FirebaseAppletConfig,
   idToken: string,
@@ -82,12 +308,15 @@ async function fetchFirestoreDocWithToken(
 ): Promise<FirestoreDocResponse | null> {
   const dbId = fbConfig.firestoreDatabaseId || '(default)';
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents/${docPath}`;
-  const res = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${idToken}`,
+  const res = await fetchWithRetryAndTimeout(
+    url,
+    {
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
     },
-    signal: AbortSignal.timeout(15_000),
-  });
+    { timeoutMs: 12_000, maxRetries: 2 }
+  );
   if (!res.ok) return null;
   return (await res.json()) as FirestoreDocResponse;
 }
@@ -152,15 +381,22 @@ export async function runPaginatedFirestoreQueryWithToken(
 
     let res: globalThis.Response;
     try {
-      res = await fetchFn(url, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${idToken}`,
-          'Content-Type': 'application/json',
+      res = await fetchWithRetryAndTimeout(
+        url,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ structuredQuery: pagedQuery }),
         },
-        body: JSON.stringify({ structuredQuery: pagedQuery }),
-        ...(options.fetchImpl ? {} : { signal: AbortSignal.timeout(15_000) }),
-      });
+        {
+          timeoutMs: 15_000,
+          maxRetries: options.fetchImpl ? 0 : 2,
+          fetchImpl: options.fetchImpl ? fetchFn : undefined,
+        }
+      );
     } catch {
       throw new PartyLookupError(503, 'PAGINATION_NETWORK_ERROR');
     }
@@ -295,8 +531,41 @@ export async function fetchAuthorizedPartiesFromFirestore(
     role === 'associate_lawyer' ||
     (!isOwner && !hasOfficeWideScope && (role === 'senior_lawyer' || role === 'second_lawyer' || role === 'secretary'));
 
-  const makeAssignedFilterQuery = (collectionId: string): Record<string, unknown> => ({
+  // Field projections (select only identity columns needed for PII redaction — avoids transferring large notes/factsSummary)
+  const CLIENT_SELECT = {
+    fields: [
+      { fieldPath: 'fullName' },
+      { fieldPath: 'representativeName' },
+      { fieldPath: 'nationalOrCommercialId' },
+      { fieldPath: 'phone' },
+      { fieldPath: 'secondaryPhone' },
+      { fieldPath: 'email' },
+      { fieldPath: 'address' },
+    ],
+  };
+  const OPPONENT_SELECT = {
+    fields: [
+      { fieldPath: 'fullName' },
+      { fieldPath: 'nationalOrCommercialId' },
+      { fieldPath: 'phone' },
+      { fieldPath: 'address' },
+      { fieldPath: 'opposingLawyerName' },
+      { fieldPath: 'opposingLawyerPhone' },
+    ],
+  };
+  const POA_SELECT = {
+    fields: [{ fieldPath: 'clientNameSnapshot' }],
+  };
+  const CASE_SELECT = {
+    fields: [{ fieldPath: 'clientNameSnapshot' }, { fieldPath: 'opponentNamesSnapshot' }],
+  };
+
+  const makeAssignedFilterQuery = (
+    collectionId: string,
+    select: { fields: Array<{ fieldPath: string }> }
+  ): Record<string, unknown> => ({
     from: [{ collectionId }],
+    select,
     where: {
       fieldFilter: {
         field: { fieldPath: 'assignedLawyerIds' },
@@ -306,8 +575,12 @@ export async function fetchAuthorizedPartiesFromFirestore(
     },
   });
 
-  const makeCreatedByFilterQuery = (collectionId: string): Record<string, unknown> => ({
+  const makeCreatedByFilterQuery = (
+    collectionId: string,
+    select: { fields: Array<{ fieldPath: string }> }
+  ): Record<string, unknown> => ({
     from: [{ collectionId }],
+    select,
     where: {
       fieldFilter: {
         field: { fieldPath: 'createdBy' },
@@ -318,23 +591,29 @@ export async function fetchAuthorizedPartiesFromFirestore(
   });
 
   const clientQueries: Array<Record<string, unknown>> = canReadAllClients
-    ? [{ from: [{ collectionId: 'clients' }] }]
+    ? [{ from: [{ collectionId: 'clients' }], select: CLIENT_SELECT }]
     : isScopedClientReader
-      ? [makeAssignedFilterQuery('clients'), makeCreatedByFilterQuery('clients')]
+      ? [
+          makeAssignedFilterQuery('clients', CLIENT_SELECT),
+          makeCreatedByFilterQuery('clients', CLIENT_SELECT),
+        ]
       : [];
 
   const opponentQueries: Array<Record<string, unknown>> = canReadAllOpponentsOrPoas
-    ? [{ from: [{ collectionId: 'opponents' }] }]
+    ? [{ from: [{ collectionId: 'opponents' }], select: OPPONENT_SELECT }]
     : isScopedLegalReader
-      ? [makeAssignedFilterQuery('opponents'), makeCreatedByFilterQuery('opponents')]
+      ? [
+          makeAssignedFilterQuery('opponents', OPPONENT_SELECT),
+          makeCreatedByFilterQuery('opponents', OPPONENT_SELECT),
+        ]
       : [];
 
   const poaQueries: Array<Record<string, unknown>> = canReadAllOpponentsOrPoas
-    ? [{ from: [{ collectionId: 'power_of_attorneys' }] }]
+    ? [{ from: [{ collectionId: 'power_of_attorneys' }], select: POA_SELECT }]
     : isScopedLegalReader
       ? [
-          makeAssignedFilterQuery('power_of_attorneys'),
-          makeCreatedByFilterQuery('power_of_attorneys'),
+          makeAssignedFilterQuery('power_of_attorneys', POA_SELECT),
+          makeCreatedByFilterQuery('power_of_attorneys', POA_SELECT),
         ]
       : [];
 
@@ -364,6 +643,7 @@ export async function fetchAuthorizedPartiesFromFirestore(
 
   const caseQuery: Record<string, unknown> = {
     from: [{ collectionId: 'cases' }],
+    select: CASE_SELECT,
     ...(caseFilters.length === 1
       ? { where: caseFilters[0] }
       : caseFilters.length > 1
@@ -490,15 +770,23 @@ async function defaultVerifyFirebaseAuth(req: AuthenticatedRequest, res: Respons
     return;
   }
 
+  const tokenHash = crypto.createHash('sha256').update(idToken).digest('hex');
+  const cachedVerified = authSessionCache.get(tokenHash);
+  if (cachedVerified) {
+    req.verifiedUser = cachedVerified;
+    next();
+    return;
+  }
+
   try {
-    const verifyRes = await fetch(
+    const verifyRes = await fetchWithRetryAndTimeout(
       `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(fbConfig.apiKey)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ idToken }),
-        signal: AbortSignal.timeout(15_000),
-      }
+      },
+      { timeoutMs: 12_000, maxRetries: 2 }
     );
     if (!verifyRes.ok) {
       res.status(401).json({ error: 'رمز الجلسة غير صالح أو منتهي الصلاحية.' });
@@ -525,11 +813,18 @@ async function defaultVerifyFirebaseAuth(req: AuthenticatedRequest, res: Respons
       return;
     }
 
-    // Fetch authoritative role, scope & office AI privacy settings directly from Firestore
-    const [userDoc, settingsDoc] = await Promise.all([
+    // Fetch authoritative role & office AI privacy settings (settings cached 60s)
+    let settingsDoc = officeSettingsDocCache.get('primary');
+    const [userDoc, fetchedSettingsDoc] = await Promise.all([
       fetchFirestoreDocWithToken(fbConfig, idToken, `users/${encodeURIComponent(user.localId)}`),
-      fetchFirestoreDocWithToken(fbConfig, idToken, 'office_settings/primary'),
+      settingsDoc !== undefined
+        ? Promise.resolve(settingsDoc)
+        : fetchFirestoreDocWithToken(fbConfig, idToken, 'office_settings/primary'),
     ]);
+    if (settingsDoc === undefined) {
+      settingsDoc = fetchedSettingsDoc;
+      officeSettingsDocCache.set('primary', settingsDoc);
+    }
 
     const isBootstrapped = normalizedEmail === BOOTSTRAP_OWNER_EMAIL;
     const role = isBootstrapped
@@ -565,7 +860,7 @@ async function defaultVerifyFirebaseAuth(req: AuthenticatedRequest, res: Respons
       return;
     }
 
-    req.verifiedUser = {
+    const verifiedObj: VerifiedUser = {
       uid: user.localId,
       email: normalizedEmail,
       emailVerified: Boolean(user.emailVerified),
@@ -577,8 +872,13 @@ async function defaultVerifyFirebaseAuth(req: AuthenticatedRequest, res: Respons
       officeAiEnabled,
       officeRequirePiiRedaction,
     };
+    authSessionCache.set(tokenHash, verifiedObj);
+    req.verifiedUser = verifiedObj;
     next();
-  } catch {
+  } catch (err) {
+    if (SENTRY_ENABLED) {
+      Sentry.captureException(err, { tags: { area: 'auth_middleware' } });
+    }
     res.status(500).json({ error: 'تعذّر التحقق من هوية المستخدم عبر الخادم.' });
   }
 }
@@ -685,14 +985,51 @@ export function createApiApp(deps: ApiAppDependencies = {}): Express {
     defaultJsonParser(req, res, next);
   });
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'maktabi-alqanuni-api' });
-  });
+  type CachedAiPayload = {
+    text: string;
+    sources: Array<{ title: string; uri: string }>;
+    model: string;
+  };
+  const geminiCircuitBreaker = new UpstreamCircuitBreaker(5, 30_000);
+  const aiResponseCache = new TtlCache<CachedAiPayload>(250, 30 * 60 * 1000);
+  const inFlightAiRequests = new Map<string, Promise<CachedAiPayload>>();
 
   const SAFE_HTTP_URL_PATTERN = /^https?:\/\/[^\s]+$/i;
   const AI_RATE_WINDOW_MS = 10 * 60 * 1000;
   const AI_RATE_MAX_REQUESTS = 20;
   const userAiRequestTimestamps = new Map<string, number[]>();
+
+  app.get('/api/health', (_req, res) => {
+    const mem = process.memoryUsage();
+    const fbCfg = loadFirebaseConfig();
+    const cbState = geminiCircuitBreaker.state;
+    const isHealthy = Boolean(fbCfg?.projectId) && cbState !== 'open';
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.status(200).json({
+      ok: true,
+      status: isHealthy ? 'healthy' : 'degraded',
+      service: 'maktabi-alqanuni-api',
+      uptimeSeconds: Math.floor((Date.now() - SERVER_START_MS) / 1000),
+      timestamp: new Date().toISOString(),
+      memoryMb: {
+        rss: Math.round((mem.rss / (1024 * 1024)) * 10) / 10,
+        heapUsed: Math.round((mem.heapUsed / (1024 * 1024)) * 10) / 10,
+        heapTotal: Math.round((mem.heapTotal / (1024 * 1024)) * 10) / 10,
+      },
+      checks: {
+        firebaseConfigLoaded: Boolean(fbCfg?.projectId),
+        geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+        sentryEnabled: SENTRY_ENABLED,
+        geminiCircuitBreaker: cbState,
+      },
+      caches: {
+        aiResponse: aiResponseCache.stats(),
+        authSession: authSessionCache.stats(),
+        knownParties: knownPartiesCache.stats(),
+      },
+      rateLimiterActiveUsers: userAiRequestTimestamps.size,
+    });
+  });
 
   function checkAiRateLimit(uid: string): boolean {
     const now = Date.now();
@@ -736,12 +1073,19 @@ export function createApiApp(deps: ApiAppDependencies = {}): Express {
   const loadKnownParties =
     deps.loadKnownParties ??
     (async (verifiedUser: VerifiedUser): Promise<ServerKnownParties> => {
+      const cacheKey = `${verifiedUser.uid}:${verifiedUser.role}:${verifiedUser.scope}`;
+      const cached = knownPartiesCache.get(cacheKey);
+      if (cached) return cached;
       const fbConfig = loadFirebaseConfig();
       if (!fbConfig) {
         throw new PartyLookupError(503);
       }
-      return fetchAuthorizedPartiesFromFirestore(fbConfig, verifiedUser);
+      const parties = await fetchAuthorizedPartiesFromFirestore(fbConfig, verifiedUser);
+      knownPartiesCache.set(cacheKey, parties);
+      return parties;
     });
+
+  const GEMINI_TIMEOUT_MS = 45_000;
 
   const runGeminiGeneration =
     deps.generateContent ??
@@ -771,21 +1115,25 @@ export function createApiApp(deps: ApiAppDependencies = {}): Express {
         },
       });
       const isLite = model === 'gemini-3.5-flash-lite';
-      const resp = await ai.models.generateContent({
-        model,
-        contents: [{ role: 'user', parts }],
-        config: {
-          systemInstruction,
-          ...(isLite
-            ? {}
-            : {
-                thinkingConfig: {
-                  thinkingLevel: ThinkingLevel.LOW,
-                },
-              }),
-          ...(useSearch ? { tools: [{ googleSearch: {} }] } : {}),
-        },
-      });
+      const resp = await withPromiseTimeout(
+        ai.models.generateContent({
+          model,
+          contents: [{ role: 'user', parts }],
+          config: {
+            systemInstruction,
+            ...(isLite
+              ? {}
+              : {
+                  thinkingConfig: {
+                    thinkingLevel: ThinkingLevel.LOW,
+                  },
+                }),
+            ...(useSearch ? { tools: [{ googleSearch: {} }] } : {}),
+          },
+        }),
+        GEMINI_TIMEOUT_MS,
+        'GEMINI_API'
+      );
       return resp as unknown as GeminiGenerateResult;
     });
 
@@ -1003,73 +1351,182 @@ export function createApiApp(deps: ApiAppDependencies = {}): Express {
 
       const useSearchGrounding = taskType === 'jordan_legislation' && Boolean(allowWebSearch);
 
-      let response: GeminiGenerateResult;
-      let usedModel = 'gemini-4-hydrogen';
-      let fallbackNote = '';
+      // AI Response Cache (strictly AFTER Auth, RBAC, consent, rate limit, and server-side PII checks)
+      // General redacted questions with no case context/attachments can safely share cache;
+      // case-specific or attachment queries are strictly scoped to verifiedUser.uid.
+      const isPureGeneralQuestion =
+        serverVerifiedPiiRedacted && rawContext.length === 0 && attachmentGuard.attachments.length === 0;
+      const cacheScope = isPureGeneralQuestion ? 'general_shared' : verifiedUser.uid;
+      const attachmentHash =
+        attachmentGuard.attachments.length > 0
+          ? crypto
+              .createHash('sha256')
+              .update(
+                attachmentGuard.attachments
+                  .map((a) => `${a.safeName}:${a.kind === 'text' ? a.text : a.dataBase64}`)
+                  .join('|')
+              )
+              .digest('hex')
+          : 'none';
+      const aiCacheKey = crypto
+        .createHash('sha256')
+        .update(
+          JSON.stringify({
+            cacheScope,
+            role: verifiedUser.role,
+            taskType,
+            useSearchGrounding,
+            serverVerifiedPiiRedacted,
+            combinedPrompt,
+            attachmentHash,
+          })
+        )
+        .digest('hex');
 
-      try {
-        response = await runGeminiGeneration({
-          model: 'gemini-4-hydrogen',
-          parts,
-          systemInstruction: LEGAL_SYSTEM_INSTRUCTION,
-          useSearch: useSearchGrounding,
+      const cachedAi = aiResponseCache.get(aiCacheKey);
+      if (cachedAi) {
+        res.json({
+          text: cachedAi.text,
+          sources: cachedAi.sources,
+          model: cachedAi.model,
+          cached: true,
+          isUnverifiedDraft: true,
+          piiRedacted: serverVerifiedPiiRedacted,
+          serverRedactionCount: totalServerRedactions,
         });
-      } catch (primaryErr) {
-        if (!isQuotaOrRateLimitError(primaryErr)) {
-          throw primaryErr;
-        }
-        await new Promise((r) => setTimeout(r, 1500));
+        return;
+      }
+
+      // Deduplicate concurrent identical cold requests (prevents Cache Stampede / Thundering Herd)
+      const existingInFlight = inFlightAiRequests.get(aiCacheKey);
+      if (existingInFlight) {
+        const sharedResult = await existingInFlight;
+        res.json({
+          text: sharedResult.text,
+          sources: sharedResult.sources,
+          model: sharedResult.model,
+          cached: true,
+          isUnverifiedDraft: true,
+          piiRedacted: serverVerifiedPiiRedacted,
+          serverRedactionCount: totalServerRedactions,
+        });
+        return;
+      }
+
+      if (!geminiCircuitBreaker.canExecute()) {
+        res.status(503).json({
+          error:
+            'خدمة الذكاء الاصطناعي متوقفة مؤقتاً بسبب ضغط أو عطل خارجي؛ بقية أقسام مكتبك تعمل بشكل طبيعي تماماً. يُرجى إعادة المحاولة بعد 30 ثانية.',
+          reasonCode: 'AI_CIRCUIT_OPEN',
+        });
+        return;
+      }
+
+      const executeAiRequest = async (): Promise<CachedAiPayload> => {
+        // Default to the lightest, fastest model (gemini-3.5-flash-lite) to maximize free-tier quota
+        // and speed; only use gemini-4-hydrogen first when live Google Search Grounding is requested.
+        const primaryModel = useSearchGrounding ? 'gemini-4-hydrogen' : 'gemini-3.5-flash-lite';
+        const fallbackModel = useSearchGrounding ? 'gemini-3.5-flash-lite' : 'gemini-4-hydrogen';
+
+        let response: GeminiGenerateResult;
+        let usedModel = primaryModel;
+        let fallbackNote = '';
+
         try {
-          usedModel = 'gemini-3.5-flash-lite';
           response = await runGeminiGeneration({
-            model: 'gemini-3.5-flash-lite',
+            model: primaryModel,
             parts,
             systemInstruction: LEGAL_SYSTEM_INSTRUCTION,
-            useSearch: false,
+            useSearch: useSearchGrounding,
           });
-          if (useSearchGrounding) {
-            fallbackNote =
-              '\n\n---\nتنبيه تقني: تم استنفاد حصة البحث الشبكي المباشر المجانية (Google Search Grounding) مؤقتاً، لذا تم توليد هذه المسودة عبر النموذج الخفيف دون بحث حيّ. يُرجى التحقق المباشر من أرقام المواد في ديوان التشريع والرأي (lob.gov.jo).';
+          geminiCircuitBreaker.recordSuccess();
+        } catch (primaryErr) {
+          if (!isQuotaOrRateLimitError(primaryErr)) {
+            geminiCircuitBreaker.recordFailure();
+            throw primaryErr;
           }
-        } catch (fallbackErr) {
-          if (isQuotaOrRateLimitError(fallbackErr)) {
-            res.status(429).json({
-              error:
-                'تم الوصول مؤقتاً إلى حد الاستخدام المجاني (Rate Limit / Quota 429) لمفتاح Gemini API. انتظر دقيقة واحدة ثم أعد المحاولة، أو فعّل الفوترة على مفتاح API في لوحة Settings > Secrets لرفع حدود الطلبات اليومية.',
+          await new Promise((r) => setTimeout(r, 1500));
+          try {
+            usedModel = fallbackModel;
+            response = await runGeminiGeneration({
+              model: fallbackModel,
+              parts,
+              systemInstruction: LEGAL_SYSTEM_INSTRUCTION,
+              useSearch: false,
             });
-            return;
+            geminiCircuitBreaker.recordSuccess();
+            if (useSearchGrounding) {
+              fallbackNote =
+                '\n\n---\nتنبيه تقني: تم استنفاد حصة البحث الشبكي المباشر المجانية (Google Search Grounding) مؤقتاً، لذا تم توليد هذه المسودة عبر النموذج الخفيف دون بحث حيّ. يُرجى التحقق المباشر من أرقام المواد في ديوان التشريع والرأي (lob.gov.jo).';
+            }
+          } catch (fallbackErr) {
+            if (!isQuotaOrRateLimitError(fallbackErr)) {
+              geminiCircuitBreaker.recordFailure();
+            }
+            throw fallbackErr;
           }
-          throw fallbackErr;
+        }
+
+        const groundingChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+        const webSources = groundingChunks
+          .map((chunk) => chunk.web)
+          .filter(
+            (w): w is { uri: string; title?: string } =>
+              Boolean(w?.uri && SAFE_HTTP_URL_PATTERN.test(w.uri.trim()))
+          )
+          .map((w) => ({
+            title: (w.title || 'مصدر قانوني رسمي').slice(0, 200),
+            uri: w.uri.trim(),
+          }));
+
+        const finalResponseText = `${response.text ?? 'لم يتم توليد مخرجات نصية.'}${fallbackNote}`;
+        const resultPayload: CachedAiPayload = {
+          text: finalResponseText,
+          sources: webSources,
+          model: usedModel,
+        };
+        aiResponseCache.set(aiCacheKey, resultPayload);
+        return resultPayload;
+      };
+
+      const inFlightPromise = executeAiRequest();
+      inFlightAiRequests.set(aiCacheKey, inFlightPromise);
+      let finalPayload: CachedAiPayload;
+      try {
+        finalPayload = await inFlightPromise;
+      } finally {
+        if (inFlightAiRequests.get(aiCacheKey) === inFlightPromise) {
+          inFlightAiRequests.delete(aiCacheKey);
         }
       }
 
-      const groundingChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
-      const webSources = groundingChunks
-        .map((chunk) => chunk.web)
-        .filter(
-          (w): w is { uri: string; title?: string } =>
-            Boolean(w?.uri && SAFE_HTTP_URL_PATTERN.test(w.uri.trim()))
-        )
-        .map((w) => ({
-          title: (w.title || 'مصدر قانوني رسمي').slice(0, 200),
-          uri: w.uri.trim(),
-        }));
-
       res.json({
-        text: `${response.text ?? 'لم يتم توليد مخرجات نصية.'}${fallbackNote}`,
-        sources: webSources,
-        model: usedModel,
+        text: finalPayload.text,
+        sources: finalPayload.sources,
+        model: finalPayload.model,
+        cached: false,
         isUnverifiedDraft: true,
         piiRedacted: serverVerifiedPiiRedacted,
         serverRedactionCount: totalServerRedactions,
       });
     } catch (error: unknown) {
       // SEC-03: Never log prompt content, document bytes, or PII from error messages
-      safeLogger('AI Proxy Error', buildSafeErrorLogMeta(error));
+      const safeMeta = buildSafeErrorLogMeta(error);
+      safeLogger('AI Proxy Error', safeMeta);
+      if (SENTRY_ENABLED) {
+        Sentry.captureMessage(`AI Proxy Error (${safeMeta.name}:${safeMeta.status})`, 'error');
+      }
       if (isQuotaOrRateLimitError(error)) {
         res.status(429).json({
           error:
             'تم الوصول مؤقتاً إلى حد الاستخدام (Rate Limit 429) في خدمة Gemini API. يُرجى الانتظار دقيقة ثم المحاولة مجدداً، أو مراجعة خطة مفتاح API في Settings > Secrets.',
+        });
+        return;
+      }
+      const errStatus = (error as { status?: number })?.status;
+      if (errStatus === 504) {
+        res.status(504).json({
+          error: 'انتهت مهلة انتظار استجابة خدمة الذكاء الاصطناعي. يُرجى المحاولة مجدداً بعد لحظات.',
         });
         return;
       }
@@ -1120,7 +1577,24 @@ async function startServer() {
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     const indexHtmlPath = path.join(distPath, 'index.html');
-    app.use(express.static(distPath));
+    // Long-term immutable caching for content-hashed static bundles (CDN / browser ready)
+    app.use(
+      '/assets',
+      express.static(path.join(distPath, 'assets'), {
+        maxAge: '1y',
+        immutable: true,
+      })
+    );
+    app.use(
+      express.static(distPath, {
+        maxAge: '1h',
+        setHeaders(res, filePath) {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api/')) {
         res.status(404).json({ error: 'نقطة النهاية المطلوبة غير موجودة.' });
@@ -1130,6 +1604,7 @@ async function startServer() {
         res.status(503).send('Application bundle is not built yet.');
         return;
       }
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(indexHtmlPath, (err) => {
         if (err) next(err);
       });

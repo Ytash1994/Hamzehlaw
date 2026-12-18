@@ -33,7 +33,9 @@ import {
   inputClass,
   labelClass,
   Modal,
+  PaginationBar,
   StatusLabel,
+  usePagination,
 } from '../components/UiPrimitives';
 import { ClientStatementModal } from '../components/ClientStatementModal';
 
@@ -100,6 +102,8 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
       })
       .sort((a, b) => b.entryDate.localeCompare(a.entryDate));
   }, [data.financialEntries, search, typeFilter, clientFilter]);
+
+  const entriesPagination = usePagination(entries, 20);
 
   const summary = useMemo(
     () =>
@@ -415,7 +419,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
-                {entries.map((entry) => (
+                {entriesPagination.pageItems.map((entry) => (
                   <tr key={entry.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
                     <td className="py-3 px-4 text-xs tabular-nums text-slate-600 dark:text-slate-300">
                       {entry.entryDate}
@@ -519,6 +523,13 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            page={entriesPagination.page}
+            totalPages={entriesPagination.totalPages}
+            totalItems={entriesPagination.totalItems}
+            pageSize={entriesPagination.pageSize}
+            onPageChange={entriesPagination.setPage}
+          />
         </div>
       )}
 

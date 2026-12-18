@@ -58,7 +58,9 @@ import {
   inputClass,
   labelClass,
   Modal,
+  PaginationBar,
   StatusLabel,
+  usePagination,
 } from '../components/UiPrimitives';
 
 interface DocumentsViewProps {
@@ -160,6 +162,8 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
         return haystack.includes(q);
       });
   }, [data.documents, search, categoryFilter, confFilter, caseFilter]);
+
+  const docsPagination = usePagination(filteredDocs, 20);
 
   const allowedConfidentialityOptions: ConfidentialityLevel[] = useMemo(() => {
     if (user.role === 'owner') return ['normal', 'restricted', 'owner_only'];
@@ -373,10 +377,20 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
     setFormError(null);
     const uploadedNowIds: string[] = [];
     try {
-      // Save newly added local files in IndexedDB
+      // Save newly added local files in IndexedDB (auto-compressing raster images to WebP)
+      const optimizedAttachments = attachments.map((a) => ({ ...a }));
       for (const up of pendingUploads) {
-        await saveLocalAttachment(up.id, up.file);
+        const savedMeta = await saveLocalAttachment(up.id, up.file);
         uploadedNowIds.push(up.id);
+        const idx = optimizedAttachments.findIndex((a) => a.id === up.id);
+        if (idx >= 0) {
+          optimizedAttachments[idx] = {
+            ...optimizedAttachments[idx],
+            name: cleanText(savedMeta.name, 140),
+            mimeType: savedMeta.mimeType,
+            sizeBytes: savedMeta.sizeBytes,
+          };
+        }
       }
 
       const isEdit = Boolean(editing);
@@ -387,9 +401,9 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
         ? confidentialityLevel
         : 'normal';
 
-      const attachmentsJson = serializeAttachmentsMeta(attachments);
+      const attachmentsJson = serializeAttachmentsMeta(optimizedAttachments);
       const effectiveClientId = clientId || linkedCase?.clientId || '';
-      const firstFileName = attachments[0]?.name || (!isEdit ? fileName.trim() : '');
+      const firstFileName = optimizedAttachments[0]?.name || (!isEdit ? fileName.trim() : '');
       const clearOrOmit = () => (isEdit ? deleteField() : undefined);
 
       const payload: Record<string, unknown> = {
@@ -616,7 +630,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
-                {filteredDocs.map((docItem) => {
+                {docsPagination.pageItems.map((docItem) => {
                   const docAtts = parseAttachmentsJson(docItem.attachmentsJson);
                   return (
                     <tr key={docItem.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
@@ -752,6 +766,13 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            page={docsPagination.page}
+            totalPages={docsPagination.totalPages}
+            totalItems={docsPagination.totalItems}
+            pageSize={docsPagination.pageSize}
+            onPageChange={docsPagination.setPage}
+          />
         </div>
       )}
 

@@ -100,7 +100,9 @@ import {
   inputClass,
   labelClass,
   Modal,
+  PaginationBar,
   StatusLabel,
+  usePagination,
 } from '../components/UiPrimitives';
 
 interface CasesViewProps {
@@ -250,6 +252,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
         }),
     [data.cases, search, statusFilter, typeFilter]
   );
+
+  const casesPagination = usePagination(filteredCases, 20);
 
   const currentCase = useMemo(
     () => data.cases.find((c) => c.id === selectedCaseId && !c.isDeleted) ?? null,
@@ -718,7 +722,10 @@ export const CasesView: React.FC<CasesViewProps> = ({
     try {
       const id = makeSafeId('doc');
       for (const item of preparedMetas) {
-        await saveLocalAttachment(item.meta.id, item.file);
+        const savedMeta = await saveLocalAttachment(item.meta.id, item.file);
+        item.meta.name = cleanText(savedMeta.name, 140);
+        item.meta.mimeType = savedMeta.mimeType;
+        item.meta.sizeBytes = savedMeta.sizeBytes;
         uploadedIds.push(item.meta.id);
       }
       const hasExternalUrl = isSafeHttpUrl(dStorageRef);
@@ -2098,7 +2105,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10 text-sm">
-                {filteredCases.map((c) => (
+                {casesPagination.pageItems.map((c) => (
                   <tr
                     key={c.id}
                     onClick={() => {
@@ -2144,6 +2151,13 @@ export const CasesView: React.FC<CasesViewProps> = ({
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            page={casesPagination.page}
+            totalPages={casesPagination.totalPages}
+            totalItems={casesPagination.totalItems}
+            pageSize={casesPagination.pageSize}
+            onPageChange={casesPagination.setPage}
+          />
         </div>
       )}
 

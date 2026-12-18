@@ -83,6 +83,7 @@ cp .env.example .env
 - `GEMINI_API_KEY`: مفتاح Google Gemini API للاستخدام الخادمي.
 - `APP_URL`: رابط استضافة التطبيق.
 - `HAMZEHLAW_BACKUP_DIR` و `HAMZEHLAW_BACKUP_PASSPHRASE` و `HAMZEHLAW_BACKUP_RETENTION`: إعدادات النسخ الاحتياطي اليومي المشفّر (اختياري للتشغيل عبر سطر الأوامر).
+- `SENTRY_DSN` و `VITE_SENTRY_DSN`: رصد الأخطاء عبر Sentry مع تنقيح تلقائي للبيانات الشخصية (اختياري).
 
 ### 4. تشغيل خادم التطوير
 ```bash
@@ -100,10 +101,13 @@ npm run dev
 | `npm run build` | بناء الواجهة الأمامية والخادم للإنتاج |
 | `npm start` | تشغيل نسخة الإنتاج المبنية |
 | `npm run lint` | فحص الأنواع باستخدام TypeScript (`tsc --noEmit`) |
-| `npm test` | تشغيل كافة اختبارات الوحدة والتكامل |
+| `npm test` | تشغيل كافة اختبارات الوحدة والتكامل (127 اختباراً) |
+| `npm run test:load` | تشغيل اختبار ضغط بـ 1,000 مستخدم وهمي على خادم الـ API |
 | `npm run test:emulator` | تشغيل اختبارات قواعد Firestore عبر Firebase Emulator |
 | `npm run backup:daily` | أخذ نسخة احتياطية يومية مشفرة محلياً |
 | `npm run backup:verify` | التحقق من النسخة الاحتياطية واستعادتها |
+
+- **مراقبة صحة الخادم:** يمكنك فتح المسار `#/health` (أو `/api/health`) لمراقبة جاهزية الخادم، الذاكرة، كفاءة الكاش، وحالة قاطع الدائرة.
 
 ---
 

@@ -236,16 +236,24 @@ export async function bootstrapOrLoadUserProfile(
           data.canManageBackups = true;
         }
 
-        // Auto-cleanup legacy trial admin from Firestore if present
-        try {
-          const trialQ = query(collection(db, 'users'), where('email', '==', 'admin@hamza-law.jo'));
-          const trialSnap = await getDocs(trialQ);
-          for (const trialDoc of trialSnap.docs) {
-            await deleteDoc(trialDoc.ref);
+        // Auto-cleanup legacy trial admin from Firestore once (guarded by localStorage sentinel)
+        const cleanupSentinelKey = 'maktabi_trial_admin_cleaned_v1';
+        const alreadyCleaned =
+          typeof window !== 'undefined' && window.localStorage.getItem(cleanupSentinelKey) === '1';
+        if (!alreadyCleaned) {
+          try {
+            const trialQ = query(collection(db, 'users'), where('email', '==', 'admin@hamza-law.jo'));
+            const trialSnap = await getDocs(trialQ);
+            await Promise.all([
+              ...trialSnap.docs.map((trialDoc) => deleteDoc(trialDoc.ref)),
+              deleteDoc(doc(db, 'user_invites', 'admin@hamza-law.jo')).catch(() => {}),
+            ]);
+            if (typeof window !== 'undefined') {
+              window.localStorage.setItem(cleanupSentinelKey, '1');
+            }
+          } catch {
+            // Non-blocking cleanup
           }
-          await deleteDoc(doc(db, 'user_invites', 'admin@hamza-law.jo')).catch(() => {});
-        } catch {
-          // Non-blocking cleanup
         }
 
         return { profile: data };
@@ -434,6 +442,46 @@ async function fetchCollectionFromDb<T>(
   }
 
   throw new Error(`Pagination incomplete for collection ${collectionName}`);
+}
+
+export const DEFAULT_UI_PAGE_SIZE = 20;
+
+export interface FirestorePageResult<T> {
+  items: T[];
+  lastDoc: QueryDocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+}
+
+/**
+ * Cursor-paginated single-page fetch (defaults to 20 results per page)
+ * for scalable server-side pagination using `startAfter` + `limit(pageSize + 1)`.
+ */
+export async function fetchCollectionPage<T>(
+  collectionName: string,
+  constraints: QueryConstraint[],
+  options: {
+    pageSize?: number;
+    cursor?: QueryDocumentSnapshot<DocumentData> | null;
+    firestoreInstance?: Firestore;
+  } = {}
+): Promise<FirestorePageResult<T>> {
+  const firestoreInstance = options.firestoreInstance ?? db;
+  const pageSize = Math.max(1, Math.min(options.pageSize ?? DEFAULT_UI_PAGE_SIZE, 100));
+  const pageConstraints: QueryConstraint[] = [
+    ...constraints,
+    orderBy(documentId()),
+    ...(options.cursor ? [startAfter(options.cursor)] : []),
+    limit(pageSize + 1),
+  ];
+  const q = query(collection(firestoreInstance, collectionName), ...pageConstraints);
+  const snap = await getDocs(q);
+  const hasMore = snap.docs.length > pageSize;
+  const pageDocs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+  return {
+    items: pageDocs.map((d) => ({ id: d.id, ...d.data() }) as T),
+    lastDoc: pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null,
+    hasMore,
+  };
 }
 
 /**
@@ -2248,41 +2296,55 @@ export async function previewRestoreImpact(
     const colConflictingIds: string[] = [];
     const colDifferingFieldSet = new Set<string>();
 
-    for (const row of docs) {
-      if (!row || typeof row !== 'object' || !isValidFirestoreDocId(row.id)) continue;
+    const eligibleRows = docs.filter((row) => {
+      if (!row || typeof row !== 'object' || !isValidFirestoreDocId(row.id)) return false;
       if (
         !isOwnerActor &&
         (row.confidentialityLevel === 'owner_only' || row.visibility === 'owner_only')
       ) {
-        continue;
+        return false;
       }
-      const snap = await getDoc(doc(firestoreInstance, colName, row.id));
-      if (snap.exists()) {
-        existingCount += 1;
-        const diffFields = computeDifferingFieldNames(
-          snap.data() as Record<string, unknown>,
-          row,
-          DIFF_IGNORED_SYSTEM_KEYS
-        );
-        if (diffFields.length === 0) {
-          colIdenticalCount += 1;
-        } else {
-          colDivergentCount += 1;
-          const qualifiedId = `${colName}/${row.id}`;
-          colConflictingIds.push(row.id);
-          allConflictingIds.push(qualifiedId);
-          for (const field of diffFields) {
-            colDifferingFieldSet.add(field);
-            allDifferingFieldSet.add(field);
+      return true;
+    });
+
+    // Batched parallel reads (chunks of 25) to eliminate N+1 sequential getDoc round-trips
+    const READ_CHUNK_SIZE = 25;
+    for (let i = 0; i < eligibleRows.length; i += READ_CHUNK_SIZE) {
+      const chunk = eligibleRows.slice(i, i + READ_CHUNK_SIZE);
+      const snaps = await Promise.all(
+        chunk.map((row) => getDoc(doc(firestoreInstance, colName, row.id as string)))
+      );
+      for (let j = 0; j < chunk.length; j += 1) {
+        const row = chunk[j];
+        const rowId = row.id as string;
+        const snap = snaps[j];
+        if (snap.exists()) {
+          existingCount += 1;
+          const diffFields = computeDifferingFieldNames(
+            snap.data() as Record<string, unknown>,
+            row,
+            DIFF_IGNORED_SYSTEM_KEYS
+          );
+          if (diffFields.length === 0) {
+            colIdenticalCount += 1;
+          } else {
+            colDivergentCount += 1;
+            const qualifiedId = `${colName}/${rowId}`;
+            colConflictingIds.push(rowId);
+            allConflictingIds.push(qualifiedId);
+            for (const field of diffFields) {
+              colDifferingFieldSet.add(field);
+              allDifferingFieldSet.add(field);
+            }
+            allConflicts.push({
+              collection: colName,
+              docId: rowId,
+              differingFieldNames: diffFields,
+            });
           }
-          allConflicts.push({
-            collection: colName,
-            docId: row.id,
-            differingFieldNames: diffFields,
-          });
+        } else {
+          newCount += 1;
         }
-      } else {
-        newCount += 1;
       }
     }
 
@@ -3461,6 +3523,7 @@ export async function previewCompleteRestoreImpact(
   const countExisting = async (col: string, rows: Array<Record<string, unknown>>, idKey: 'id' | 'uid' | 'email') => {
     let existing = 0;
     let fresh = 0;
+    const validIds: string[] = [];
     for (const row of rows) {
       const rawId =
         typeof row.id === 'string' && row.id.trim()
@@ -3468,10 +3531,17 @@ export async function previewCompleteRestoreImpact(
           : typeof row[idKey] === 'string'
             ? String(row[idKey]).trim()
             : '';
-      if (!rawId) continue;
-      const snap = await getDoc(doc(firestoreInstance, col, rawId));
-      if (snap.exists()) existing += 1;
-      else fresh += 1;
+      if (rawId) validIds.push(rawId);
+    }
+    // Chunked parallel existence lookups instead of sequential N+1 round-trips
+    const READ_CHUNK_SIZE = 25;
+    for (let i = 0; i < validIds.length; i += READ_CHUNK_SIZE) {
+      const chunk = validIds.slice(i, i + READ_CHUNK_SIZE);
+      const snaps = await Promise.all(chunk.map((rawId) => getDoc(doc(firestoreInstance, col, rawId))));
+      for (const snap of snaps) {
+        if (snap.exists()) existing += 1;
+        else fresh += 1;
+      }
     }
     return { existing, fresh };
   };
@@ -4401,6 +4471,131 @@ export async function executeUserOffboarding(params: {
     preservedSharedRecords,
   };
 }
+
+export interface RetentionCleanupSummary {
+  ran: boolean;
+  purgedTrashDocs: number;
+  purgedOldAiLogs: number;
+}
+
+const RETENTION_CLEANUP_LAST_RUN_KEY = 'maktabi_retention_cleanup_last_ms';
+const RETENTION_CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const AI_INTERACTION_RETENTION_DAYS = 90;
+
+/**
+ * Non-blocking automatic retention job (Owner-only, throttled to once every 24h):
+ * - Permanently purges soft-deleted items older than `settings.trashRetentionDays` (default 30d)
+ *   from non-coordinated collections (`documents`, `hearings`, `procedures`, `judgments`, `case_notes`, `tasks`, `financial_entries`).
+ * - Prunes old AI interaction logs older than 90 days to control Firestore storage & quota.
+ * - Preserves `audit_logs` strictly immutable per Jordanian legal compliance & firestore.rules.
+ */
+export async function runAutomaticRetentionCleanup(
+  actor: UserProfile,
+  settings: OfficeSettings | null,
+  options: { force?: boolean; firestoreInstance?: Firestore } = {}
+): Promise<RetentionCleanupSummary> {
+  if (!actor.isActive || actor.role !== 'owner') {
+    return { ran: false, purgedTrashDocs: 0, purgedOldAiLogs: 0 };
+  }
+
+  const nowMs = Date.now();
+  if (!options.force && typeof window !== 'undefined') {
+    const lastMs = Number(window.localStorage.getItem(RETENTION_CLEANUP_LAST_RUN_KEY) ?? '0');
+    if (Number.isFinite(lastMs) && nowMs - lastMs < RETENTION_CLEANUP_INTERVAL_MS) {
+      return { ran: false, purgedTrashDocs: 0, purgedOldAiLogs: 0 };
+    }
+  }
+
+  const firestoreInstance = options.firestoreInstance ?? db;
+  const retentionDays = Math.max(7, Math.min(settings?.trashRetentionDays ?? 30, 365));
+  const trashCutoffMs = nowMs - retentionDays * 24 * 60 * 60 * 1000;
+  const aiCutoffMs = nowMs - AI_INTERACTION_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
+  const trashCollections = [
+    'documents',
+    'hearings',
+    'procedures',
+    'judgments',
+    'case_notes',
+    'tasks',
+    'financial_entries',
+  ] as const;
+
+  const deleteOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  const localAttachmentIdsToRemove: string[] = [];
+  let purgedTrashDocs = 0;
+  let purgedOldAiLogs = 0;
+
+  await Promise.all(
+    trashCollections.map(async (colName) => {
+      try {
+        const snap = await getDocs(
+          query(collection(firestoreInstance, colName), where('isDeleted', '==', true), limit(50))
+        );
+        for (const d of snap.docs) {
+          const data = d.data() as {
+            deletedAt?: string;
+            updatedAt?: unknown;
+            attachmentsJson?: string;
+          };
+          const deletedAtMs = data.deletedAt
+            ? Date.parse(data.deletedAt)
+            : timestampToMillis(data.updatedAt);
+          if (Number.isFinite(deletedAtMs) && deletedAtMs > 0 && deletedAtMs < trashCutoffMs) {
+            deleteOps.push((batch) => batch.delete(doc(firestoreInstance, colName, d.id)));
+            purgedTrashDocs += 1;
+            if (colName === 'documents' && data.attachmentsJson) {
+              for (const att of parseAttachmentsJson(data.attachmentsJson)) {
+                if (att.storageKind === 'local_device') {
+                  localAttachmentIdsToRemove.push(att.id);
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        // Non-blocking background maintenance
+      }
+    })
+  );
+
+  // Prune old AI interaction logs (> 90 days)
+  try {
+    const aiSnap = await getDocs(
+      query(collection(firestoreInstance, 'ai_interactions'), orderBy('createdAt', 'asc'), limit(50))
+    );
+    for (const d of aiSnap.docs) {
+      const createdMs = timestampToMillis(d.data()?.createdAt);
+      if (createdMs > 0 && createdMs < aiCutoffMs) {
+        deleteOps.push((batch) => batch.delete(doc(firestoreInstance, 'ai_interactions', d.id)));
+        purgedOldAiLogs += 1;
+      }
+    }
+  } catch {
+    // Non-blocking
+  }
+
+  if (deleteOps.length > 0) {
+    await commitBatchedOperations(firestoreInstance, deleteOps);
+    await Promise.all(
+      localAttachmentIdsToRemove.map((attId) => deleteLocalAttachment(attId).catch(() => {}))
+    );
+    await logAudit(
+      actor,
+      'permanent_purge',
+      'maintenance',
+      'auto_retention_cleanup',
+      `تنظيف تلقائي للسجلات المنتهية: حذف ${purgedTrashDocs} سجل محذوف تجاوز ${retentionDays} يوماً و${purgedOldAiLogs} سجل مساعد ذكي قديم`
+    );
+  }
+
+  if (typeof window !== 'undefined') {
+    window.localStorage.setItem(RETENTION_CLEANUP_LAST_RUN_KEY, String(nowMs));
+  }
+
+  return { ran: true, purgedTrashDocs, purgedOldAiLogs };
+}
+
 
 
 

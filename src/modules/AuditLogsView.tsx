@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ShieldCheck, Search } from 'lucide-react';
 import type { AuditAction, OfficeDataBundle } from '../types/legal';
 import { AUDIT_ACTION_LABELS, formatTimestamp, normalizeArabic, USER_ROLE_LABELS } from '../lib/jordanCatalog';
-import { EmptyState, inputClass, StatusLabel } from '../components/UiPrimitives';
+import { EmptyState, inputClass, PaginationBar, StatusLabel, usePagination } from '../components/UiPrimitives';
 
 interface AuditLogsViewProps {
   data: OfficeDataBundle;
@@ -50,6 +50,8 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
         ).includes(q);
       });
   }, [data.auditLogs, search, actionFilter, resourceFilter]);
+
+  const logsPagination = usePagination(filteredLogs, 20);
 
   return (
     <div className="space-y-5">
@@ -110,7 +112,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
-                {filteredLogs.map((log) => (
+                {logsPagination.pageItems.map((log) => (
                   <tr key={log.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
                     <td className="py-3 px-4 whitespace-nowrap tabular-nums text-slate-500">
                       {formatTimestamp(log.timestamp)}
@@ -148,6 +150,13 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            page={logsPagination.page}
+            totalPages={logsPagination.totalPages}
+            totalItems={logsPagination.totalItems}
+            pageSize={logsPagination.pageSize}
+            onPageChange={logsPagination.setPage}
+          />
           {onLoadMore && data.auditLogs.length >= currentLimit && (
             <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 flex items-center justify-between gap-3 text-xs">
               <span className="text-slate-500">

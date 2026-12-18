@@ -36,7 +36,9 @@ import {
   inputClass,
   labelClass,
   Modal,
+  PaginationBar,
   StatusLabel,
+  usePagination,
 } from '../components/UiPrimitives';
 
 interface ClientsViewProps {
@@ -134,6 +136,9 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         }),
     [data.opponents, search]
   );
+
+  const clientsPagination = usePagination(activeClients, 20);
+  const opponentsPagination = usePagination(activeOpponents, 20);
 
   const openNewClientModal = () => {
     setEditingClient(null);
@@ -513,7 +518,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10 text-sm">
-                  {activeClients.map((c) => (
+                  {clientsPagination.pageItems.map((c) => (
                     <tr key={c.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
                       <td className="py-3 px-4 font-mono text-xs text-slate-500">{c.clientCode}</td>
                       <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">{c.fullName}</td>
@@ -569,6 +574,13 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 </tbody>
               </table>
             </div>
+            <PaginationBar
+              page={clientsPagination.page}
+              totalPages={clientsPagination.totalPages}
+              totalItems={clientsPagination.totalItems}
+              pageSize={clientsPagination.pageSize}
+              onPageChange={clientsPagination.setPage}
+            />
           </div>
         )
       )}
@@ -597,7 +609,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10 text-sm">
-                  {activeOpponents.map((o) => (
+                  {opponentsPagination.pageItems.map((o) => (
                     <tr key={o.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
                       <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">{o.fullName}</td>
                       <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{CLIENT_TYPE_LABELS[o.opponentType]}</td>
@@ -633,6 +645,13 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 </tbody>
               </table>
             </div>
+            <PaginationBar
+              page={opponentsPagination.page}
+              totalPages={opponentsPagination.totalPages}
+              totalItems={opponentsPagination.totalItems}
+              pageSize={opponentsPagination.pageSize}
+              onPageChange={opponentsPagination.setPage}
+            />
           </div>
         )
       )}

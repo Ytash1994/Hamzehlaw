@@ -158,3 +158,69 @@ export const inputClass =
   'w-full px-3.5 py-2 text-sm rounded-xl clay-recessed text-[#2C2422] dark:text-[#F5EDE4] placeholder:text-[#96837B] dark:placeholder:text-[#7E6E68] focus:outline-none focus:ring-2 focus:ring-[#9E4735]/35 focus:border-[#9E4735] transition-shadow';
 
 export const labelClass = 'block text-xs font-semibold text-[#4E3F3B] dark:text-[#DFD1C8] mb-1.5';
+
+export const DEFAULT_TABLE_PAGE_SIZE = 20;
+
+export function usePagination<T>(items: readonly T[], pageSize = DEFAULT_TABLE_PAGE_SIZE) {
+  const [page, setPage] = React.useState(1);
+  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+
+  useEffect(() => {
+    if (page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [page, totalPages]);
+
+  const pageItems = React.useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return items.slice(start, start + pageSize);
+  }, [items, safePage, pageSize]);
+
+  return {
+    page: safePage,
+    setPage,
+    totalPages,
+    totalItems: items.length,
+    pageSize,
+    pageItems,
+  };
+}
+
+export const PaginationBar: React.FC<{
+  page: number;
+  totalPages: number;
+  totalItems: number;
+  pageSize?: number;
+  onPageChange: (nextPage: number) => void;
+}> = ({ page, totalPages, totalItems, pageSize = DEFAULT_TABLE_PAGE_SIZE, onPageChange }) => {
+  if (totalItems <= pageSize) return null;
+  const start = (page - 1) * pageSize + 1;
+  const end = Math.min(page * pageSize, totalItems);
+  return (
+    <div className="px-4 py-3 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/45 dark:bg-[#1A161C]/65 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <span className="text-[#6E5F5A] dark:text-[#B6A69E] tabular-nums">
+        عرض {start}–{end} من أصل {totalItems} (صفحة {page} من {totalPages})
+      </span>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={page <= 1}
+          onClick={() => onPageChange(Math.max(1, page - 1))}
+          className="px-3 py-1.5 rounded-lg clay-btn-secondary font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          السابق
+        </button>
+        <button
+          type="button"
+          disabled={page >= totalPages}
+          onClick={() => onPageChange(Math.min(totalPages, page + 1))}
+          className="px-3 py-1.5 rounded-lg clay-btn-secondary font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          التالي
+        </button>
+      </div>
+    </div>
+  );
+};
+

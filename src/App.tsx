@@ -15,6 +15,7 @@ import {
   loadOfficeData,
   loadOfficeDataSlices,
   MODULE_REFRESH_SLICES,
+  runAutomaticRetentionCleanup,
   type OfficeDataSlice,
 } from './lib/firestoreService';
 import { canAccessModule, canManageBackups } from './lib/permissions';
@@ -367,6 +368,16 @@ function AppContent() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [userProfile, executeBackgroundDailyBackup]);
+
+  // Background retention cleanup: purge expired soft-deleted trash and old AI logs (>90 days)
+  // once every 24h for Admin/Owner accounts without blocking UI rendering.
+  useEffect(() => {
+    if (!userProfile || userProfile.role !== 'owner' || !data.settings) return;
+    const timer = window.setTimeout(() => {
+      void runAutomaticRetentionCleanup(userProfile, data.settings).catch(() => {});
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [userProfile, data.settings]);
 
   const handleAuthenticatedUser = useCallback(
     async (fbUser: User | null) => {

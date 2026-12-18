@@ -1,12 +1,15 @@
 node_modules/
 build/
 dist/
+dev-dist/
 server.js
 coverage/
 .DS_Store
 *.log
 .env*
 !.env.example
+.aistudio/
+public/assets/aistudio/
 backups/
 *.enc.json
 .backup.lock

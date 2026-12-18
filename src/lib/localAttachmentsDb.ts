@@ -26,15 +26,115 @@ function openAttachmentsDb(): Promise<IDBDatabase> {
   });
 }
 
-export async function saveLocalAttachment(id: string, file: File): Promise<void> {
-  await saveLocalAttachmentRecord({
-    id,
+export interface SavedLocalAttachmentResult {
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  wasCompressed: boolean;
+}
+
+const COMPRESSIBLE_IMAGE_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/bmp']);
+const MAX_IMAGE_DIMENSION_PX = 1920;
+const WEBP_QUALITY = 0.82;
+
+export function toWebpFileName(originalName: string): string {
+  const trimmed = originalName.trim();
+  if (!trimmed) return 'image.webp';
+  return trimmed.replace(/\.(?:jpe?g|png|bmp)$/i, '.webp');
+}
+
+/**
+ * Compresses raster images (JPEG/PNG/BMP) to WebP via HTML5 Canvas before storing.
+ * Falls back safely to the original file if Canvas/WebP isn't supported or if WebP isn't smaller.
+ */
+export async function compressImageToWebP(
+  file: File,
+  options: { maxDimension?: number; quality?: number } = {}
+): Promise<{ blob: Blob; name: string; mimeType: string; sizeBytes: number; wasCompressed: boolean }> {
+  const mime = (file.type || '').toLowerCase();
+  if (
+    !COMPRESSIBLE_IMAGE_TYPES.has(mime) ||
+    typeof window === 'undefined' ||
+    typeof document === 'undefined'
+  ) {
+    return {
+      blob: file,
+      name: file.name,
+      mimeType: file.type || 'application/octet-stream',
+      sizeBytes: file.size,
+      wasCompressed: false,
+    };
+  }
+
+  const maxDimension = options.maxDimension ?? MAX_IMAGE_DIMENSION_PX;
+  const quality = options.quality ?? WEBP_QUALITY;
+
+  try {
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Image decode failed'));
+        el.src = objectUrl;
+      });
+
+      const scale = Math.min(1, maxDimension / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const targetW = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+      const targetH = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas 2D unavailable');
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+
+      const webpBlob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((b) => resolve(b), 'image/webp', quality)
+      );
+
+      if (webpBlob && webpBlob.type === 'image/webp' && webpBlob.size > 0 && webpBlob.size < file.size) {
+        return {
+          blob: webpBlob,
+          name: toWebpFileName(file.name),
+          mimeType: 'image/webp',
+          sizeBytes: webpBlob.size,
+          wasCompressed: true,
+        };
+      }
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  } catch {
+    // Graceful fallback to original file
+  }
+
+  return {
+    blob: file,
     name: file.name,
     mimeType: file.type || 'application/octet-stream',
     sizeBytes: file.size,
-    blob: file,
+    wasCompressed: false,
+  };
+}
+
+export async function saveLocalAttachment(id: string, file: File): Promise<SavedLocalAttachmentResult> {
+  const prepared = await compressImageToWebP(file);
+  await saveLocalAttachmentRecord({
+    id,
+    name: prepared.name,
+    mimeType: prepared.mimeType,
+    sizeBytes: prepared.sizeBytes,
+    blob: prepared.blob,
     savedAt: new Date().toISOString(),
   });
+  return {
+    name: prepared.name,
+    mimeType: prepared.mimeType,
+    sizeBytes: prepared.sizeBytes,
+    wasCompressed: prepared.wasCompressed,
+  };
 }
 
 export async function saveLocalAttachmentRecord(record: StoredLocalFile): Promise<void> {
