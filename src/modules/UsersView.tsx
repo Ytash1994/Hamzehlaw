@@ -1407,8 +1407,8 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
             : ''
         }
         confirmLabel="نعم، إلغاء الدعوة"
-        tone="danger"
-        loading={busy}
+        danger
+        busy={busy}
       />
     </div>
   );

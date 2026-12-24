@@ -20,6 +20,7 @@ import type { MojServiceTrack } from './types';
 import { DocStudioView } from './components/DocStudioView';
 import { SmsParserView } from './components/SmsParserView';
 import { ManualsAndFeesView } from './components/ManualsAndFeesView';
+import { useThemeMode } from '../hooks/useThemeMode';
 
 type Law2Tab = 'studio' | 'parser' | 'manuals';
 
@@ -37,24 +38,7 @@ export function Law2App() {
   const [officeUser, setOfficeUser] = useState<UserProfile | null>(null);
   const [officeData, setOfficeData] = useState<OfficeDataBundle | null>(null);
 
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('maktabi_theme') === 'dark';
-    } catch {
-      return false;
-    }
-  });
-
-  useEffect(() => {
-    const root = document.documentElement;
-    if (darkMode) {
-      root.classList.add('dark');
-      localStorage.setItem('maktabi_theme', 'dark');
-    } else {
-      root.classList.remove('dark');
-      localStorage.setItem('maktabi_theme', 'light');
-    }
-  }, [darkMode]);
+  const [darkMode, setDarkMode] = useThemeMode();
 
   useEffect(() => {
     document.title = 'بوابة العدل واللوائح — مكتبي القانوني';

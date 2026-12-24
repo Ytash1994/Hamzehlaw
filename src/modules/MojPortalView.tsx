@@ -6,6 +6,7 @@ import {
   Calculator,
   ExternalLink,
   FilePenLine,
+  FileSignature,
   LayoutGrid,
   MessageSquareText,
   Scale,
@@ -15,11 +16,12 @@ import type { Law2DraftInput } from '../law2/docGenerator';
 import { MOJ_SERVICE_TRACK_META } from '../law2/mojCatalog';
 import type { MojServiceTrack } from '../law2/types';
 import { DocStudioView } from '../law2/components/DocStudioView';
+import { ContractTemplatesView } from '../law2/components/ContractTemplatesView';
 import { SmsParserView } from '../law2/components/SmsParserView';
 import { ManualsAndFeesView } from '../law2/components/ManualsAndFeesView';
 import { inputClass } from '../components/UiPrimitives';
 
-type MojPortalTab = 'overview' | 'studio' | 'parser' | 'manuals';
+type MojPortalTab = 'overview' | 'studio' | 'contracts' | 'parser' | 'manuals';
 
 interface MojPortalViewProps {
   user: UserProfile;
@@ -110,6 +112,7 @@ export const MojPortalView: React.FC<MojPortalViewProps> = ({
   const tabs: Array<{ id: MojPortalTab; label: string; icon: typeof LayoutGrid }> = [
     { id: 'overview', label: 'النظرة العامة', icon: LayoutGrid },
     { id: 'studio', label: 'مولّد اللوائح والمدقق', icon: FilePenLine },
+    { id: 'contracts', label: 'قوالب العقود والإنذارات', icon: FileSignature },
     { id: 'parser', label: 'محوّل رسائل المحاكم', icon: MessageSquareText },
     { id: 'manuals', label: 'حاسبة الرسوم والأدلة (10)', icon: BookOpen },
   ];
@@ -349,6 +352,10 @@ export const MojPortalView: React.FC<MojPortalViewProps> = ({
           preloadedCaseId={preloadedCaseId}
           onClearPreloadedCaseId={() => setPreloadedCaseId(null)}
         />
+      )}
+
+      {activeTab === 'contracts' && (
+        <ContractTemplatesView user={user} data={data} />
       )}
 
       {activeTab === 'parser' && (

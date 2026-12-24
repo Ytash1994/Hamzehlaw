@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, ChevronRight, ChevronLeft, CheckCircle2, Trash2, MessageSquareText } from 'lucide-react';
+import { Plus, ChevronRight, ChevronLeft, CheckCircle2, Trash2, MessageSquareText, CalendarPlus, MessageCircle } from 'lucide-react';
 import type {
   Hearing,
   HearingStatus,
@@ -8,6 +8,11 @@ import type {
   UserProfile,
 } from '../types/legal';
 import { HEARING_STATUS_LABELS, todayIso } from '../lib/jordanCatalog';
+import {
+  buildHearingReminderMessage,
+  buildWhatsappReminderUrl,
+  downloadEventIcs,
+} from '../lib/calendarAndWhatsapp';
 import {
   addTimelineEvent,
   cleanText,
@@ -381,7 +386,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
                         />
                       </td>
                       <td className="py-3 px-4">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => openEdit(h)}
@@ -390,6 +395,51 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             المحضر / التحديث
                           </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              downloadEventIcs({
+                                title: `جلسة: ${h.caseNumberSnapshot || ''} ${h.caseTitleSnapshot || ''}`.trim(),
+                                description: `${h.purpose || ''}${h.hallOrJudge ? `\nالقاعة/القاضي: ${h.hallOrJudge}` : ''}`.trim(),
+                                location: h.courtNameSnapshot || '',
+                                dateIso: h.hearingDate,
+                                timeHm: h.hearingTime,
+                                filenamePrefix: `جلسة-${h.caseNumberSnapshot || 'قضية'}`.replace(/[^\u0600-\u06FFa-zA-Z0-9_-]+/g, '-'),
+                              })
+                            }
+                            className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-[#EFE4D8] dark:hover:bg-slate-800 cursor-pointer"
+                            title="إضافة للتقويم (.ics)"
+                            aria-label="إضافة الجلسة للتقويم"
+                          >
+                            <CalendarPlus className="w-3.5 h-3.5" />
+                          </button>
+                          <a
+                            href={(() => {
+                              const linkedCase = data.cases.find((c) => c.id === h.caseId);
+                              const client = linkedCase
+                                ? data.clients.find((cl) => cl.id === linkedCase.clientId)
+                                : undefined;
+                              return buildWhatsappReminderUrl({
+                                phone: client?.phone,
+                                message: buildHearingReminderMessage({
+                                  officeName: data.settings?.officeName,
+                                  clientName: client?.fullName || h.clientNameSnapshot,
+                                  caseNumber: h.caseNumberSnapshot,
+                                  courtName: h.courtNameSnapshot,
+                                  dateIso: h.hearingDate,
+                                  time: h.hearingTime,
+                                  purpose: h.purpose,
+                                }),
+                              });
+                            })()}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="p-1.5 rounded-md text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 cursor-pointer"
+                            title="إرسال تذكير واتساب جاهز (مجاني)"
+                            aria-label="إرسال تذكير الجلسة عبر واتساب"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                          </a>
                           {canSoftDelete(user) && (
                             <button
                               type="button"

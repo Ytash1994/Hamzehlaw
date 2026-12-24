@@ -36,6 +36,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppShell } from './components/AppShell';
 import { LoginView } from './components/LoginView';
 import { DashboardView } from './modules/DashboardView';
+import { useThemeMode } from './hooks/useThemeMode';
 
 const ClientsView = lazy(() => import('./modules/ClientsView').then((m) => ({ default: m.ClientsView })));
 const CasesView = lazy(() => import('./modules/CasesView').then((m) => ({ default: m.CasesView })));
@@ -115,24 +116,7 @@ function AppContent() {
   auditLogsLimitRef.current = auditLogsLimit;
   const [loadingDeferred, setLoadingDeferred] = useState(false);
 
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('maktabi_theme') === 'dark';
-    } catch {
-      return false;
-    }
-  });
-
-  useEffect(() => {
-    const root = document.documentElement;
-    if (darkMode) {
-      root.classList.add('dark');
-      localStorage.setItem('maktabi_theme', 'dark');
-    } else {
-      root.classList.remove('dark');
-      localStorage.setItem('maktabi_theme', 'light');
-    }
-  }, [darkMode]);
+  const [darkMode, setDarkMode] = useThemeMode();
 
   useEffect(() => {
     void verifyFirestoreConnection();

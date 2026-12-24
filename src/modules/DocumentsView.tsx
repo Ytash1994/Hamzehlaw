@@ -16,6 +16,7 @@ import {
   Paperclip,
   X,
   Link2,
+  ScanText,
 } from 'lucide-react';
 import type {
   ConfidentialityLevel,
@@ -52,6 +53,12 @@ import {
 } from '../lib/localAttachmentsDb';
 import { canSoftDelete } from '../lib/permissions';
 import { isSafeHttpUrl, isSafeInlinePreviewMime } from '../lib/exportUtils';
+import {
+  isSupportedOcrFile,
+  MAX_LOCAL_OCR_PDF_PAGES,
+  runLocalArabicOcr,
+  type LocalOcrProgress,
+} from '../lib/localOcr';
 import {
   ConfirmActionModal,
   EmptyState,
@@ -134,9 +141,64 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
   const [newLinkUrl, setNewLinkUrl] = useState('');
   const [uploadError, setUploadError] = useState<string | null>(null);
 
+  // Local browser-only Arabic OCR state (no data leaves the device)
+  const [ocrRunning, setOcrRunning] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState<LocalOcrProgress | null>(null);
+  const [ocrNotice, setOcrNotice] = useState<string | null>(null);
+  const [ocrError, setOcrError] = useState<string | null>(null);
+
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const handleRunLocalOcr = async (file: File) => {
+    setOcrError(null);
+    setOcrNotice(null);
+    if (!isSupportedOcrFile(file)) {
+      setOcrError(
+        'يدعم الاستخراج المحلي ملفات PDF والصور (PNG، JPG، WEBP، BMP، TIFF).'
+      );
+      return;
+    }
+    setOcrRunning(true);
+    setOcrProgress({ status: 'loading', statusAr: 'جارٍ تجهيز القراءة المحلية...', progress: 5 });
+    try {
+      const result = await runLocalArabicOcr(file, {
+        language: 'ara+eng',
+        maxPdfPages: MAX_LOCAL_OCR_PDF_PAGES,
+        onProgress: (info) => setOcrProgress(info),
+      });
+      if (!result.text) {
+        setOcrError('لم يتم العثور على نص واضح في الملف. جرّب نسخة أوضح أو بإضاءة أفضل.');
+        return;
+      }
+      setExtractedTextSummary((prev) => {
+        const merged = prev.trim()
+          ? `${prev.trim()}\n\n--- نص مستخرج (${file.name}) ---\n${result.text}`
+          : result.text;
+        return merged.slice(0, 12000);
+      });
+      const methodNote =
+        result.method === 'pdf_text'
+          ? 'استخراج نص PDF مباشر'
+          : result.method === 'hybrid'
+          ? `استخراج هجين (نص + OCR بدقة تقديرية ${result.confidence}%)`
+          : `OCR محلي (دقة تقديرية ${result.confidence}%)`;
+      const pageNote =
+        result.totalPages > 1
+          ? ` — ${result.pagesProcessed} من ${result.totalPages} صفحة`
+          : '';
+      const truncNote = result.truncatedPages
+        ? ` (تم الاقتصار على أول ${MAX_LOCAL_OCR_PDF_PAGES} صفحات حفاظاً على سرعة المتصفح)`
+        : '';
+      setOcrNotice(`تم الاستخراج محلياً بنجاح: ${methodNote}${pageNote}${truncNote}. يُنصح بمراجعة النص قبل الحفظ.`);
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : 'تعذّر استخراج النص من الملف.');
+    } finally {
+      setOcrRunning(false);
+      setOcrProgress(null);
+    }
+  };
 
   const canCreate = user.role !== 'accountant';
   const canUseAi = user.role !== 'accountant' && user.role !== 'secretary' && user.canUseAi !== false;
@@ -1002,14 +1064,78 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
               </select>
             </div>
 
-            <div className="sm:col-span-2">
-              <label className={labelClass}>ملخص نصي / مقتطفات مفهرسة (تُستخدم في البحث الداخلي)</label>
+            <div className="sm:col-span-2 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className={`${labelClass} mb-0`}>
+                  ملخص نصي / مقتطفات مفهرسة (تُستخدم في البحث الداخلي)
+                </label>
+                <label
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
+                    ocrRunning
+                      ? 'opacity-60 cursor-wait bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-500'
+                      : 'cursor-pointer bg-[#EFE4D8]/80 dark:bg-[#2A2026] border-[#9E4735]/30 dark:border-[#D2A35A]/30 text-[#9E4735] dark:text-[#E2B976] hover:brightness-95'
+                  }`}
+                >
+                  <ScanText className="w-3.5 h-3.5" />
+                  <span>
+                    {ocrRunning
+                      ? 'جارٍ قراءة الملف محلياً...'
+                      : 'استخراج نص عربي من PDF أو صورة (OCR محلي)'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf,image/png,image/jpeg,image/webp,image/bmp,image/tiff"
+                    disabled={ocrRunning}
+                    className="sr-only"
+                    onChange={(e) => {
+                      const picked = e.target.files?.[0];
+                      if (picked) void handleRunLocalOcr(picked);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+
+              <div className="text-[11px] text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+                <Shield className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  معالجة PDF (حتى {MAX_LOCAL_OCR_PDF_PAGES} صفحات) والصور محلياً داخل المتصفح — لا يتم رفع الملف لأي خادم خارجي.
+                </span>
+              </div>
+
+              {ocrProgress && (
+                <div className="space-y-1 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
+                    <span>{ocrProgress.statusAr}</span>
+                    <span className="tabular-nums font-semibold">{ocrProgress.progress}%</span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                    <div
+                      className="h-full bg-[#9E4735] dark:bg-[#D2A35A] transition-all duration-200"
+                      style={{ width: `${ocrProgress.progress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {ocrNotice && (
+                <div className="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-[11px] text-emerald-800 dark:text-emerald-300">
+                  {ocrNotice}
+                </div>
+              )}
+
+              {ocrError && (
+                <div className="p-2 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-[11px] text-red-700 dark:text-red-300">
+                  {ocrError}
+                </div>
+              )}
+
               <textarea
-                rows={3}
+                rows={4}
                 maxLength={12000}
                 value={extractedTextSummary}
                 onChange={(e) => setExtractedTextSummary(e.target.value)}
-                placeholder="ملخص أبرز بنود المستند أو النقاط القانونية الأساسية..."
+                placeholder="ملخص أبرز بنود المستند أو النص المستخرج عبر OCR..."
                 className={inputClass}
               />
             </div>
