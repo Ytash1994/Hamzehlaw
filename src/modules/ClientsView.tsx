@@ -168,7 +168,11 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     if (!navIntentNonce || !navIntent || navIntentNonce === lastHandledNonceRef.current) return;
     lastHandledNonceRef.current = navIntentNonce;
     if (navIntent.clientsTab) {
-      setTab(navIntent.clientsTab);
+      if (user.role === 'accountant' && navIntent.clientsTab !== 'clients') {
+        setTab('clients');
+      } else {
+        setTab(navIntent.clientsTab);
+      }
     }
     if (navIntent.openCreate && canCreateClient(user)) {
       openNewClientRef.current();
@@ -386,7 +390,9 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
 
   const clientDetailsStats = useMemo(() => {
     if (!selectedClient) return null;
-    const cases = data.cases.filter((c) => !c.isDeleted && c.clientId === selectedClient.id);
+    const cases = data.cases.filter(
+      (c) => !c.isDeleted && (c.clientId === selectedClient.id || (c.additionalClientIds ?? []).includes(selectedClient.id))
+    );
     const poas = data.poas.filter((p) => !p.isDeleted && p.clientId === selectedClient.id);
     const totals = computeUnifiedFinancialTotals(data.financialEntries, data.cases, selectedClient.id);
     return {
@@ -601,8 +607,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
           <EmptyState
             title="سجل الخصوم فارغ"
             description="يُستخدم سجل الخصوم لربط القضايا بالطرف المقابل وإجراء فحص تضارب المصالح التلقائي قبل قبول أي موكل جديد."
-            actionLabel="تسجيل أول خصم"
-            onAction={openNewOpponentModal}
+            actionLabel={user.role !== 'accountant' ? 'تسجيل أول خصم' : undefined}
+            onAction={user.role !== 'accountant' ? openNewOpponentModal : undefined}
           />
         ) : (
           <div className="clay-card overflow-hidden">
@@ -628,15 +634,17 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                       <td className="py-3 px-4 font-mono text-xs">{o.opposingLawyerPhone || '—'}</td>
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openEditOpponentModal(o)}
-                            className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                            title="تعديل بيانات الخصم"
-                            aria-label="تعديل بيانات الخصم"
-                          >
-                            <Edit2 className="w-4 h-4" />
-                          </button>
+                          {canEditClient(user) && (
+                            <button
+                              type="button"
+                              onClick={() => openEditOpponentModal(o)}
+                              className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                              title="تعديل بيانات الخصم"
+                              aria-label="تعديل بيانات الخصم"
+                            >
+                              <Edit2 className="w-4 h-4" />
+                            </button>
+                          )}
                           {canSoftDelete(user) && (
                             <button
                               type="button"

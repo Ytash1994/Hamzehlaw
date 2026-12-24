@@ -91,11 +91,17 @@ const NAV_GROUPS: NavGroup[] = [
         icon: Users,
         submenus: [
           { key: 'clients:list', label: 'سجل الموكلين', options: { clientsTab: 'clients', submenuKey: 'clients:list' } },
-          { key: 'clients:opponents', label: 'الخصوم', options: { clientsTab: 'opponents', submenuKey: 'clients:opponents' } },
+          {
+            key: 'clients:opponents',
+            label: 'الخصوم',
+            options: { clientsTab: 'opponents', submenuKey: 'clients:opponents' },
+            isVisible: (u) => u.role !== 'accountant',
+          },
           {
             key: 'clients:conflict',
             label: 'فحص تضارب المصالح',
             options: { clientsTab: 'conflict', submenuKey: 'clients:conflict' },
+            isVisible: (u) => u.role !== 'accountant',
           },
           {
             key: 'clients:new',
@@ -210,6 +216,7 @@ const NAV_GROUPS: NavGroup[] = [
             key: 'finances:fee_payment',
             label: 'الدفعات المقبوضة',
             options: { financesType: 'fee_payment', submenuKey: 'finances:fee_payment' },
+            isVisible: (u) => u.role !== 'secretary',
           },
           {
             key: 'finances:court_expense',

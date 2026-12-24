@@ -128,6 +128,7 @@ interface CasesViewProps {
   onRefresh: (slices?: readonly OfficeDataSlice[]) => Promise<void>;
   onOpenAiForCase: (caseId: string) => void;
   onOpenMojForCase?: (caseId: string) => void;
+  onUnsavedDraftChange?: (dirty: boolean) => void;
   navIntent?: ModuleNavigationOptions | null;
   navIntentNonce?: number;
 }
@@ -150,6 +151,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
   onRefresh,
   onOpenAiForCase,
   onOpenMojForCase,
+  onUnsavedDraftChange,
   navIntent,
   navIntentNonce = 0,
 }) => {
@@ -160,6 +162,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
 
   // Case Create / Edit Modal
   const [caseModalOpen, setCaseModalOpen] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [editingCase, setEditingCase] = useState<LegalCase | null>(null);
   const [caseNumber, setCaseNumber] = useState('');
   const [title, setTitle] = useState('');
@@ -268,18 +271,81 @@ export const CasesView: React.FC<CasesViewProps> = ({
     [data.users]
   );
 
+  // Detect unsaved changes in Case create/edit form to prevent accidental loss
+  const isCaseFormDirty = useMemo(() => {
+    if (!caseModalOpen) return false;
+    if (editingCase) {
+      return (
+        caseNumber.trim() !== (editingCase.caseNumber ?? '') ||
+        title.trim() !== (editingCase.title ?? '') ||
+        chamberName.trim() !== (editingCase.chamberName ?? '') ||
+        clientId !== editingCase.clientId ||
+        factsSummary.trim() !== (editingCase.factsSummary ?? '') ||
+        claimAmountJod !== (editingCase.claimAmountJod != null ? String(editingCase.claimAmountJod) : '') ||
+        agreedFeesJod !== (editingCase.agreedFeesJod != null ? String(editingCase.agreedFeesJod) : '')
+      );
+    }
+    return Boolean(
+      caseNumber.trim() ||
+        title.trim() ||
+        chamberName.trim() ||
+        factsSummary.trim() ||
+        claimAmountJod.trim() ||
+        agreedFeesJod.trim() ||
+        selectedOpponentIds.length > 0 ||
+        selectedAdditionalClientIds.length > 0 ||
+        poaId
+    );
+  }, [
+    caseModalOpen,
+    editingCase,
+    caseNumber,
+    title,
+    chamberName,
+    clientId,
+    factsSummary,
+    claimAmountJod,
+    agreedFeesJod,
+    selectedOpponentIds.length,
+    selectedAdditionalClientIds.length,
+    poaId,
+  ]);
+
+  React.useEffect(() => {
+    onUnsavedDraftChange?.(isCaseFormDirty);
+    return () => {
+      onUnsavedDraftChange?.(false);
+    };
+  }, [isCaseFormDirty, onUnsavedDraftChange]);
+
+  React.useEffect(() => {
+    if (!isCaseFormDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isCaseFormDirty]);
+
   const filteredCases = useMemo(
     () =>
       data.cases
         .filter((c) => !c.isDeleted)
-        .filter((c) => (statusFilter === 'all' ? true : c.status === statusFilter))
+        .filter((c) => {
+          if (statusFilter === 'all') return true;
+          if (statusFilter === 'closed') return c.status === 'closed' || c.status === 'archived';
+          return c.status === statusFilter;
+        })
         .filter((c) => (typeFilter === 'all' ? true : c.caseType === typeFilter))
         .filter((c) => {
           if (!search.trim()) return true;
           const q = normalizeArabic(search);
+          const extraClients = (c.additionalClientNamesSnapshot ?? []).join(' ');
           return (
             normalizeArabic(c.title).includes(q) ||
             normalizeArabic(c.clientNameSnapshot).includes(q) ||
+            normalizeArabic(extraClients).includes(q) ||
             normalizeArabic(c.courtName).includes(q) ||
             c.caseNumber.toLowerCase().includes(search.trim().toLowerCase()) ||
             c.internalFileNumber.toLowerCase().includes(search.trim().toLowerCase())
@@ -1119,7 +1185,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
     }
   };
 
-  const closeCaseModal = () => {
+  const forceCloseCaseModal = () => {
+    setConfirmDiscardOpen(false);
     setCaseModalOpen(false);
     setCaseSyncError(null);
     setSyncBaseCase(undefined);
@@ -1128,12 +1195,23 @@ export const CasesView: React.FC<CasesViewProps> = ({
     setOpponentSearch('');
   };
 
+  const closeCaseModal = () => {
+    if (isCaseFormDirty && !saving) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    forceCloseCaseModal();
+  };
+
   const handleClientSelectChange = (nextVal: string) => {
     if (nextVal === '__quick_add_client__') {
       setQuickModal('client');
       return;
     }
     setClientId(nextVal);
+    if (nextVal) {
+      setSelectedAdditionalClientIds((prev) => prev.filter((id) => id !== nextVal));
+    }
     if (poaId) {
       const currentPoa = data.poas.find((p) => p.id === poaId);
       if (currentPoa && nextVal && currentPoa.clientId !== nextVal) {
@@ -1524,6 +1602,17 @@ export const CasesView: React.FC<CasesViewProps> = ({
           await onRefresh(['opponents', 'cases']);
         }}
       />
+
+      <ConfirmActionModal
+        open={confirmDiscardOpen}
+        onClose={() => setConfirmDiscardOpen(false)}
+        onConfirm={forceCloseCaseModal}
+        title="تنبيه: بيانات غير محفوظة"
+        description="لديك بيانات قمت بتعبئتها في نموذج القضية ولم تُحفظ بعد. هل أنت متأكد من إغلاق النموذج وتجاهل هذه البيانات؟"
+        confirmLabel="نعم، إغلاق بدون حفظ"
+        cancelLabel="البقاء وإكمال التعبئة"
+        danger
+      />
     </>
   );
 
@@ -1538,7 +1627,9 @@ export const CasesView: React.FC<CasesViewProps> = ({
       { id: 'documents', label: 'المستندات', icon: FileText, count: caseRelated.documents.length },
       { id: 'judgments', label: 'الأحكام', icon: Gavel, count: caseRelated.judgments.length },
       { id: 'notes', label: 'الملاحظات', icon: MessageSquare, count: caseRelated.notes.length },
-      ...(user.role === 'owner' || user.role === 'secretary' || canViewFinancials(user)
+      ...(user.role === 'owner' ||
+      (user.role === 'secretary' && user.scope === 'all_office') ||
+      canViewFinancials(user)
         ? [{ id: 'finances' as CaseTab, label: 'الأتعاب والمصاريف', icon: Banknote, count: caseRelated.finances.length }]
         : []),
       { id: 'timeline', label: 'السجل الزمني', icon: Clock, count: caseRelated.timeline.length },
@@ -1593,16 +1684,18 @@ export const CasesView: React.FC<CasesViewProps> = ({
                   توليد لائحة عدلية
                 </button>
               )}
-              {user.role !== 'accountant' && user.canUseAi !== false && (
-                <button
-                  type="button"
-                  onClick={() => onOpenAiForCase(currentCase.id)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  تحليل بالمساعد الذكي
-                </button>
-              )}
+              {user.role !== 'accountant' &&
+                user.canUseAi !== false &&
+                currentCase.confidentialityLevel !== 'owner_only' && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenAiForCase(currentCase.id)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    تحليل بالمساعد الذكي
+                  </button>
+                )}
               {(user.role === 'owner' ||
                 (['senior_lawyer', 'second_lawyer'].includes(user.role) && user.scope === 'all_office')) && (
                 <button
@@ -2006,7 +2099,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
                       <span className="text-sm font-semibold">قرار رقم {j.judgmentNumber} — {RULING_TYPE_LABELS[j.rulingType]}</span>
                       <div className="flex items-center gap-2">
                         <StatusLabel tone={j.outcome === 'favorable' ? 'success' : j.outcome === 'unfavorable' ? 'danger' : 'warning'} text={RULING_OUTCOME_LABELS[j.outcome]} />
-                        {['owner', 'senior_lawyer', 'second_lawyer', 'associate_lawyer'].includes(user.role) && (
+                        {(user.role === 'owner' ||
+                          (['senior_lawyer', 'second_lawyer'].includes(user.role) && user.scope === 'all_office')) && (
                           <button
                             type="button"
                             onClick={() => openEditJudgment(j)}
@@ -2109,7 +2203,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                             <Edit2 className="w-3.5 h-3.5" />
                           </button>
                         )}
-                        {canSoftDelete(user) && (
+                        {user.role === 'owner' && (
                           <button
                             type="button"
                             onClick={() => setSubDeleteTarget({ collection: 'case_notes', id: n.id, label: 'ملاحظة على القضية' })}
@@ -2524,7 +2618,17 @@ export const CasesView: React.FC<CasesViewProps> = ({
                       <div className="font-semibold text-slate-900 dark:text-white">{c.title}</div>
                       <div className="text-xs text-slate-500">{CASE_TYPE_LABELS[c.caseType]}</div>
                     </td>
-                    <td className="py-3 px-4 text-xs font-medium">{c.clientNameSnapshot}</td>
+                    <td className="py-3 px-4 text-xs font-medium">
+                      <span>{data.clients.find((cl) => cl.id === c.clientId)?.fullName || c.clientNameSnapshot}</span>
+                      {(c.additionalClientIds?.length ?? 0) > 0 && (
+                        <span
+                          className="mr-1.5 inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#F4EAE0] dark:bg-[#2F2731] text-[#9E4735] dark:text-[#E5937F]"
+                          title={(c.additionalClientNamesSnapshot ?? []).join('، ')}
+                        >
+                          +{c.additionalClientIds?.length}
+                        </span>
+                      )}
+                    </td>
                     <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{c.courtName}</td>
                     <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{c.assignedLawyerName}</td>
                     <td className="py-3 px-4">

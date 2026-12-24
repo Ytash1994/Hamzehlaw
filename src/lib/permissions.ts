@@ -245,7 +245,9 @@ export function canViewFinancials(user: UserProfile | null): boolean {
 
 export function canManageFinances(user: UserProfile | null): boolean {
   return Boolean(
-    user?.isActive && (user.role === 'owner' || (user.role === 'accountant' && user.scope === 'all_office'))
+    user?.isActive &&
+      (user.role === 'owner' ||
+        (user.role === 'accountant' && user.scope === 'all_office' && user.canViewFinancials !== false))
   );
 }
 

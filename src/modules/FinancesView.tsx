@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { deleteField } from 'firebase/firestore';
-import { Plus, Printer, Trash2, Edit2, Banknote, Search, FileSpreadsheet } from 'lucide-react';
+import { Plus, Printer, Trash2, Edit2, Banknote, Search, FileSpreadsheet, MessageCircle } from 'lucide-react';
 import type {
   Client,
   FinancialEntry,
@@ -26,6 +26,7 @@ import {
   softDeleteEntity,
 } from '../lib/firestoreService';
 import { computeUnifiedFinancialTotals, triggerIsolatedPrint } from '../lib/exportUtils';
+import { buildWhatsappReminderUrl } from '../lib/calendarAndWhatsapp';
 import { canAddCourtExpense, canManageFinances } from '../lib/permissions';
 import {
   ConfirmActionModal,
@@ -735,11 +736,11 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
         </form>
       </Modal>
 
-      {/* Printable Receipt Preview Modal */}
+      {/* Generic Printable Receipt Preview Modal (Not tied to a specific lawyer name) */}
       <Modal
         open={Boolean(receiptEntry)}
         onClose={() => setReceiptEntry(null)}
-        title="سند مالي — معاينة الطباعة"
+        title="سند قبض / قيد مالي — معاينة الطباعة"
         maxWidthClass="max-w-lg"
       >
         {receiptEntry && (
@@ -748,15 +749,15 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
               <div className="flex items-center justify-between border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 pb-3">
                 <div>
                   <div className="text-base font-bold text-slate-900 dark:text-white">
-                    {data.settings?.officeName || 'مكتب المحامي حمزه الشرعة'}
+                    سند قبض / قيد مالي رسمي
                   </div>
                   <div className="text-xs text-slate-500">
-                    {data.settings?.address || 'عمّان — المملكة الأردنية الهاشمية'}
+                    {data.settings?.address || 'المملكة الأردنية الهاشمية'}
                   </div>
                 </div>
                 <div className="text-left text-xs tabular-nums text-slate-600 dark:text-slate-300">
                   <div>التاريخ: {receiptEntry.entryDate}</div>
-                  {receiptEntry.receiptNumber && <div>رقم السند: {receiptEntry.receiptNumber}</div>}
+                  <div>رقم السند: {receiptEntry.receiptNumber || receiptEntry.id.slice(-6).toUpperCase()}</div>
                 </div>
               </div>
 
@@ -772,7 +773,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
               <div className="space-y-2 text-xs text-slate-700 dark:text-slate-300 border-t border-slate-100 dark:border-slate-800 pt-3">
                 <div className="flex justify-between">
                   <span className="text-slate-500">الموكل / الجهة:</span>
-                  <span className="font-semibold">{receiptEntry.clientNameSnapshot || 'مكتب المحامي'}</span>
+                  <span className="font-semibold">{receiptEntry.clientNameSnapshot || '—'}</span>
                 </div>
                 {receiptEntry.caseNumberSnapshot && (
                   <div className="flex justify-between">
@@ -788,10 +789,14 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
                   <span className="text-slate-500 block mb-1">البيان:</span>
                   <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900">{receiptEntry.description}</div>
                 </div>
+                <div className="pt-5 mt-3 border-t border-dashed border-slate-300 dark:border-slate-700 flex items-center justify-between text-[11px] text-slate-500">
+                  <span>توقيع المستلم: ___________________</span>
+                  <span>الختم الرسمي</span>
+                </div>
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 no-print">
+            <div className="flex flex-wrap items-center justify-end gap-2 no-print">
               <button
                 type="button"
                 onClick={() => setReceiptEntry(null)}
@@ -799,6 +804,33 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
               >
                 إغلاق
               </button>
+              <a
+                href={(() => {
+                  const clientObj = receiptEntry.clientId
+                    ? data.clients.find((c) => c.id === receiptEntry.clientId)
+                    : undefined;
+                  const receiptNo = receiptEntry.receiptNumber || receiptEntry.id.slice(-6).toUpperCase();
+                  const msg = [
+                    `🧾 *سند مالي رسمي (${FINANCIAL_TYPE_LABELS[receiptEntry.entryType]})*`,
+                    `رقم السند: ${receiptNo}`,
+                    `التاريخ: ${receiptEntry.entryDate}`,
+                    receiptEntry.clientNameSnapshot ? `الجهة / الموكل: ${receiptEntry.clientNameSnapshot}` : '',
+                    receiptEntry.caseNumberSnapshot ? `رقم القضية: ${receiptEntry.caseNumberSnapshot}` : '',
+                    `المبلغ: ${formatJod(receiptEntry.amountJod)}`,
+                    `طريقة الدفع: ${PAYMENT_METHOD_LABELS[receiptEntry.paymentMethod]}`,
+                    `البيان: ${receiptEntry.description}`,
+                  ]
+                    .filter(Boolean)
+                    .join('\n');
+                  return buildWhatsappReminderUrl({ phone: clientObj?.phone, message: msg });
+                })()}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                إرسال عبر واتساب
+              </a>
               <button
                 type="button"
                 onClick={() => triggerIsolatedPrint()}

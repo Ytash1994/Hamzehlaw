@@ -6,7 +6,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { AlertTriangle, CheckCircle2, RefreshCw, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Lock, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { auth, googleProvider, verifyFirestoreConnection } from './lib/firebase';
 import {
   bootstrapOrLoadUserProfile,
@@ -35,6 +35,7 @@ import type {
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppShell } from './components/AppShell';
 import { LoginView } from './components/LoginView';
+import { ConfirmActionModal } from './components/UiPrimitives';
 import { DashboardView } from './modules/DashboardView';
 import { useThemeMode } from './hooks/useThemeMode';
 
@@ -99,6 +100,9 @@ function AppContent() {
   const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
   const [aiPreloadCaseId, setAiPreloadCaseId] = useState<string | null>(null);
   const [aiPreloadDoc, setAiPreloadDoc] = useState<LegalDocument | null>(null);
+  const [hasUnsavedDraft, setHasUnsavedDraft] = useState(false);
+  const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
+  const [isScreenLocked, setIsScreenLocked] = useState(false);
 
   // Activity-triggered automatic daily backup banner (Owner-only, strictly non-blocking)
   const [autoBackupBanner, setAutoBackupBanner] = useState<AutoBackupBannerState | null>(null);
@@ -117,6 +121,27 @@ function AppContent() {
   const [loadingDeferred, setLoadingDeferred] = useState(false);
 
   const [darkMode, setDarkMode] = useThemeMode();
+
+  // Privacy Auto-Lock after 15 minutes of inactivity to protect client & case confidentiality
+  useEffect(() => {
+    if (!userProfile || isScreenLocked) return;
+    const IDLE_LOCK_MS = 15 * 60 * 1000;
+    let timerId = window.setTimeout(() => setIsScreenLocked(true), IDLE_LOCK_MS);
+    const resetTimer = () => {
+      window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => setIsScreenLocked(true), IDLE_LOCK_MS);
+    };
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart', 'scroll'];
+    for (const ev of events) {
+      window.addEventListener(ev, resetTimer, { passive: true });
+    }
+    return () => {
+      window.clearTimeout(timerId);
+      for (const ev of events) {
+        window.removeEventListener(ev, resetTimer);
+      }
+    };
+  }, [userProfile, isScreenLocked]);
 
   useEffect(() => {
     void verifyFirestoreConnection();
@@ -453,8 +478,13 @@ function AppContent() {
         setAuthError(
           'بيانات الدخول غير صحيحة. يُرجى التحقق من اسم المستخدم وكلمة المرور أو الدخول بحساب Google المصرّح به.'
         );
+      } else if (
+        err instanceof Error &&
+        (err.message.includes('auth/network-request-failed') || err.message.toLowerCase().includes('network'))
+      ) {
+        setAuthError('تعذّر الاتصال بخادم المصادقة حالياً. يُرجى التحقق من اتصال الإنترنت ثم المحاولة مجدداً.');
       } else {
-        setAuthError(err instanceof Error ? err.message : 'تعذّر تسجيل الدخول.');
+        setAuthError('تعذّر تسجيل الدخول. يُرجى التحقق من البيانات والمحاولة مجدداً.');
       }
     } finally {
       setSigningIn(false);
@@ -471,37 +501,53 @@ function AppContent() {
     autoBackupCheckedUidRef.current = null;
   };
 
+  const runWithUnsavedGuard = (action: () => void) => {
+    if (hasUnsavedDraft) {
+      setPendingNavAction(() => action);
+      return;
+    }
+    action();
+  };
+
   const handleSelectModule = (mod: ModuleId, options?: ModuleNavigationOptions) => {
     if (!canAccessModule(userProfile, mod)) return;
-    if (mod === 'settings') {
-      const nextTab = userProfile?.role === 'owner' ? (options?.settingsTab ?? 'general') : 'backup';
-      setSettingsInitialTab(nextTab);
-      setSettingsTabNonce((n) => n + 1);
-    }
-    setActiveSubmenuKey(options?.submenuKey ?? null);
-    if (options) {
-      setNavIntent(options);
-      setNavIntentNonce((n) => n + 1);
-    } else if (mod === 'moj_studio') {
-      setNavIntent({ mojTab: 'overview' });
-      setNavIntentNonce((n) => n + 1);
-    }
-    setActiveModule(mod);
-    if (mod !== 'cases' || options?.casesStatus !== undefined || options?.openCreate) {
-      setSelectedCaseId(null);
-    }
+    runWithUnsavedGuard(() => {
+      if (mod === 'settings') {
+        const nextTab = userProfile?.role === 'owner' ? (options?.settingsTab ?? 'general') : 'backup';
+        setSettingsInitialTab(nextTab);
+        setSettingsTabNonce((n) => n + 1);
+      }
+      setActiveSubmenuKey(options?.submenuKey ?? null);
+      if (options) {
+        setNavIntent(options);
+        setNavIntentNonce((n) => n + 1);
+      } else if (mod === 'moj_studio') {
+        setNavIntent({ mojTab: 'overview' });
+        setNavIntentNonce((n) => n + 1);
+      } else {
+        setNavIntent(null);
+      }
+      setActiveModule(mod);
+      if (mod !== 'cases' || options?.casesStatus !== undefined || options?.openCreate) {
+        setSelectedCaseId(null);
+      }
+    });
   };
 
   const handleOpenBackupSettings = () => {
     if (!canAccessModule(userProfile, 'settings')) return;
-    setSettingsInitialTab('backup');
-    setSettingsTabNonce((n) => n + 1);
-    setActiveModule('settings');
+    runWithUnsavedGuard(() => {
+      setSettingsInitialTab('backup');
+      setSettingsTabNonce((n) => n + 1);
+      setActiveModule('settings');
+    });
   };
 
   const handleOpenCase = (caseId: string) => {
-    setSelectedCaseId(caseId);
-    setActiveModule('cases');
+    runWithUnsavedGuard(() => {
+      setSelectedCaseId(caseId);
+      setActiveModule('cases');
+    });
   };
 
   const handleOpenAiForCase = (caseId: string) => {
@@ -693,6 +739,7 @@ function AppContent() {
             onRefresh={(slices) => handleModuleRefresh('cases', slices)}
             onOpenAiForCase={handleOpenAiForCase}
             onOpenMojForCase={handleOpenMojForCase}
+            onUnsavedDraftChange={setHasUnsavedDraft}
             navIntent={navIntent}
             navIntentNonce={navIntentNonce}
           />
@@ -805,6 +852,68 @@ function AppContent() {
           />
         )}
       </Suspense>
+
+      <ConfirmActionModal
+        open={Boolean(pendingNavAction)}
+        onClose={() => setPendingNavAction(null)}
+        onConfirm={() => {
+          const action = pendingNavAction;
+          setPendingNavAction(null);
+          setHasUnsavedDraft(false);
+          action?.();
+        }}
+        title="تنبيه: بيانات غير محفوظة"
+        description="لديك بيانات قمت بتعبئتها في نموذج القضية ولم تُحفظ بعد. هل أنت متأكد من الانتقال إلى قسم آخر وتجاهل هذه البيانات؟"
+        confirmLabel="نعم، الانتقال بدون حفظ"
+        cancelLabel="البقاء وإكمال التعبئة"
+        danger
+      />
+
+      {isScreenLocked && (
+        <div
+          className="fixed inset-0 z-[100] bg-[#1E1918]/90 backdrop-blur-md flex items-center justify-center p-4"
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          aria-label="قفل الشاشة التلقائي لحماية الخصوصية"
+        >
+          <div className="clay-card max-w-md w-full p-6 text-center space-y-4">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-[#9E4735]/15 text-[#9E4735] dark:text-[#DF8671] flex items-center justify-center">
+              <Lock className="w-7 h-7" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-lg font-bold text-[#2C2422] dark:text-[#F5EDE4]">
+                تم قفل الشاشة تلقائياً لحماية سرية الملفات
+              </h2>
+              <p className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] leading-relaxed">
+                لم يُسجّل أي نشاط لمدة 15 دقيقة. حفاظاً على خصوصية الموكلين والقضايا، تم إخفاء محتوى الشاشة مؤقتاً.
+              </p>
+              <p className="text-xs font-semibold text-[#9E4735] dark:text-[#DF8671]">
+                المستخدم الحالي: {userProfile.fullName}
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsScreenLocked(false)}
+                className="w-full sm:w-auto px-5 py-2.5 text-xs font-semibold clay-btn-primary rounded-xl cursor-pointer"
+              >
+                متابعة العمل (إلغاء القفل)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsScreenLocked(false);
+                  void handleLogout();
+                }}
+                className="w-full sm:w-auto px-4 py-2.5 text-xs font-semibold clay-btn-secondary rounded-xl cursor-pointer"
+              >
+                تسجيل الخروج
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }
