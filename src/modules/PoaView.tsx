@@ -15,16 +15,18 @@ import {
   makeSafeId,
   saveEntity,
   softDeleteEntity,
+  type OfficeDataSlice,
 } from '../lib/firestoreService';
-import { canManagePoas, canSoftDelete } from '../lib/permissions';
+import { canCreateClient, canManagePoas, canSoftDelete } from '../lib/permissions';
 import { ConfirmActionModal, EmptyState, inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
 import { FileAutofillPanel } from '../components/FileAutofillPanel';
+import { QuickAddClientModal } from '../components/QuickAddPartyModals';
 import { parsePoaAutofill } from '../lib/localDocParser';
 
 interface PoaViewProps {
   user: UserProfile;
   data: OfficeDataBundle;
-  onRefresh: () => Promise<void>;
+  onRefresh: (slices?: readonly OfficeDataSlice[]) => Promise<void>;
   navIntent?: ModuleNavigationOptions | null;
   navIntentNonce?: number;
 }
@@ -38,6 +40,7 @@ export const PoaView: React.FC<PoaViewProps> = ({
 }) => {
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [modalOpen, setModalOpen] = useState(false);
+  const [quickClientOpen, setQuickClientOpen] = useState(false);
   const [editing, setEditing] = useState<PowerOfAttorney | null>(null);
   const [poaNumber, setPoaNumber] = useState('');
   const [poaType, setPoaType] = useState<PoaType>('special_case');
@@ -267,7 +270,15 @@ export const PoaView: React.FC<PoaViewProps> = ({
         </div>
       )}
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} closeDisabled={saving} title={editing ? 'تعديل الوكالة' : 'تسجيل وكالة قانونية جديدة'}>
+      <Modal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          setQuickClientOpen(false);
+        }}
+        closeDisabled={saving || quickClientOpen}
+        title={editing ? 'تعديل الوكالة' : 'تسجيل وكالة قانونية جديدة'}
+      >
         <form onSubmit={handleSave} className="space-y-4">
           {formError && (
             <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
@@ -295,12 +306,38 @@ export const PoaView: React.FC<PoaViewProps> = ({
               <input type="text" required maxLength={60} value={poaNumber} onChange={(e) => setPoaNumber(e.target.value)} className={`${inputClass} font-mono`} />
             </div>
             <div>
-              <label className={labelClass}>الموكل *</label>
-              <select required value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputClass}>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="block text-xs font-semibold text-[#4E3F3B] dark:text-[#DFD1C8]">الموكل *</label>
+                {canCreateClient(user) && (
+                  <button
+                    type="button"
+                    onClick={() => setQuickClientOpen(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#9E4735] dark:text-[#E5937F] hover:underline cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    موكل جديد
+                  </button>
+                )}
+              </div>
+              <select
+                required
+                value={clientId}
+                onChange={(e) => {
+                  if (e.target.value === '__quick_add_client__') {
+                    setQuickClientOpen(true);
+                    return;
+                  }
+                  setClientId(e.target.value);
+                }}
+                className={inputClass}
+              >
                 <option value="">اختر الموكل...</option>
                 {activeClients.map((c) => (
                   <option key={c.id} value={c.id}>{c.fullName}</option>
                 ))}
+                {canCreateClient(user) && (
+                  <option value="__quick_add_client__">+ إضافة موكل جديد...</option>
+                )}
               </select>
             </div>
             <div>
@@ -346,6 +383,18 @@ export const PoaView: React.FC<PoaViewProps> = ({
           </div>
         </form>
       </Modal>
+
+      <QuickAddClientModal
+        open={modalOpen && quickClientOpen}
+        onClose={() => setQuickClientOpen(false)}
+        user={user}
+        clients={data.clients}
+        opponents={data.opponents}
+        onCreated={async (newClientId) => {
+          await onRefresh(['clients']);
+          setClientId(newClientId);
+        }}
+      />
 
       <ConfirmActionModal
         open={Boolean(deleteTarget)}

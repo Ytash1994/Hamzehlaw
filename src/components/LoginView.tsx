@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Scale, Lock, AlertCircle, User, KeyRound, Eye, EyeOff } from 'lucide-react';
-import ammanClayScalesImg from '../assets/images/amman_clay_scales_1797460463039.jpg';
+import { Lock, AlertCircle, User, KeyRound, Eye, EyeOff } from 'lucide-react';
+import officeLogoImg from '../assets/images/office-logo.png';
 import { inputClass, labelClass } from './UiPrimitives';
 
 interface LoginViewProps {
@@ -21,7 +21,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [artLoadedError, setArtLoadedError] = useState(false);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -38,8 +37,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
         {/* Right Column (RTL First): Sculpted Marble Clay Login Panel */}
         <div className="lg:col-span-6 p-6 sm:p-8 lg:p-10 flex flex-col justify-center space-y-5">
           <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl clay-seal-badge flex items-center justify-center shrink-0">
-              <Scale className="w-6 h-6" />
+            <div className="w-14 h-14 rounded-2xl bg-[#F7EFE6] dark:bg-[#2A2226] border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 shadow-sm flex items-center justify-center p-1 shrink-0 overflow-hidden">
+              <img
+                src={officeLogoImg}
+                alt="شعار مكتب المحامي حمزة الشرعة"
+                className="w-full h-full object-contain"
+              />
             </div>
             <div className="min-w-0">
               <h1 className="text-xl sm:text-2xl font-bold text-[#2C2422] dark:text-[#F5EDE4] tracking-tight">
@@ -172,28 +175,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </div>
         </div>
 
-        {/* Left Column (RTL Second): Sculpted Marble Clay & Rose Sandstone Court Scales Showcase */}
+        {/* Left Column (RTL Second): Official Sculpted Office Emblem Showcase */}
         <div className="lg:col-span-6 p-3 sm:p-4 lg:p-5 bg-[#EFE4D8]/75 dark:bg-[#1B171D] flex flex-col">
-          <div className="relative flex-1 min-h-[220px] lg:min-h-[520px] rounded-2xl overflow-hidden border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 shadow-inner bg-gradient-to-br from-[#F4EAE0] via-[#EBDAC9] to-[#DFC8B4] dark:from-[#272129] dark:to-[#18141A]">
-            {!artLoadedError ? (
-              <img
-                src={ammanClayScalesImg}
-                alt="ميزان العدالة من الطين الرخامي والحجر الوردي فوق قوس معماري عمّاني"
-                referrerPolicy="no-referrer"
-                onError={() => setArtLoadedError(true)}
-                className="w-full h-full object-cover object-center"
-              />
-            ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center space-y-3">
-                <div className="w-20 h-20 rounded-3xl clay-seal-badge flex items-center justify-center">
-                  <Scale className="w-10 h-10" />
-                </div>
-                <div className="text-sm font-bold text-[#2C2422] dark:text-[#F5EDE4]">
-                  منظومة العدالة والإدارة القانونية
-                </div>
-              </div>
-            )}
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#2C2422]/85 via-[#2C2422]/40 to-transparent p-5 text-white">
+          <div className="relative flex-1 min-h-[280px] lg:min-h-[520px] rounded-2xl overflow-hidden border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 shadow-inner bg-gradient-to-br from-[#FBF6F0] via-[#F2E5D7] to-[#E6D1BE] dark:from-[#2A2228] dark:via-[#211A20] dark:to-[#171318] flex flex-col items-center justify-center p-6 pb-24">
+            <img
+              src={officeLogoImg}
+              alt="شعار مكتب المحامي حمزة الشرعة للمحاماة والاستشارات القانونية"
+              className="w-full max-w-[300px] lg:max-w-[330px] max-h-[370px] object-contain drop-shadow-[0_14px_24px_rgba(44,36,34,0.22)]"
+            />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#2C2422]/88 via-[#2C2422]/55 to-transparent p-5 text-white">
               <div className="text-xs font-semibold text-[#F2D9C2]">عمّان — المملكة الأردنية الهاشمية</div>
               <div className="text-sm font-bold mt-0.5 leading-snug">
                 إدارة رقمية متكاملة للقضايا، الجلسات، الوكالات، والأتعاب

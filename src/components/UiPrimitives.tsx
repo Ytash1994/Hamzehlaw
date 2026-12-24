@@ -7,9 +7,19 @@ export const Modal: React.FC<{
   title: string;
   subtitle?: string;
   maxWidthClass?: string;
+  zIndexClass?: string;
   closeDisabled?: boolean;
   children: React.ReactNode;
-}> = ({ open, onClose, title, subtitle, maxWidthClass = 'max-w-2xl', closeDisabled = false, children }) => {
+}> = ({
+  open,
+  onClose,
+  title,
+  subtitle,
+  maxWidthClass = 'max-w-2xl',
+  zIndexClass = 'z-50',
+  closeDisabled = false,
+  children,
+}) => {
   const titleId = useId();
 
   useEffect(() => {
@@ -27,7 +37,7 @@ export const Modal: React.FC<{
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1715]/55 backdrop-blur-[2px] p-4 overflow-y-auto"
+      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center bg-[#1F1715]/55 backdrop-blur-[2px] p-4 overflow-y-auto`}
       onClick={() => {
         if (!closeDisabled) onClose();
       }}

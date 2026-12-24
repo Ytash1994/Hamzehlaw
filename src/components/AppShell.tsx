@@ -38,6 +38,7 @@ import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 import { GlobalSearchModal } from './GlobalSearchModal';
 import { NotificationsPopover } from './NotificationsPopover';
 import { WeatherPopover } from './WeatherPopover';
+import officeLogoImg from '../assets/images/office-logo.png';
 
 interface SidebarSubmenuItem {
   key: string;
@@ -348,8 +349,12 @@ export const AppShell: React.FC<AppShellProps> = ({
     <div className="flex flex-col h-full clay-sidebar-shell text-[#F5EDE4]">
       <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-2">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-2xl clay-seal-badge flex items-center justify-center shrink-0">
-            <Scale className="w-5 h-5" />
+          <div className="w-11 h-11 rounded-2xl bg-[#F7EFE6] border border-[#EBD0C0]/25 shadow-sm flex items-center justify-center p-1 shrink-0 overflow-hidden">
+            <img
+              src={officeLogoImg}
+              alt="شعار مكتب المحامي حمزة الشرعة"
+              className="w-full h-full object-contain"
+            />
           </div>
           <div className="min-w-0">
             <div className="text-sm font-bold text-[#FFF9F2] truncate">مكتبي القانوني</div>

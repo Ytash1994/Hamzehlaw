@@ -2299,7 +2299,7 @@ function validateRecordAgainstRules(
       reqEnum('clientType', ALLOWED_CLIENT_TYPES);
       reqStr('fullName', 160);
       optStr('nationalOrCommercialId', 60);
-      reqStr('phone', 40);
+      optStr('phone', 40);
       optStr('secondaryPhone', 40);
       optStr('email', 160);
       optStr('address', 300);

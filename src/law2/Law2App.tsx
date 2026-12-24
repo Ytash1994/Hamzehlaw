@@ -8,7 +8,6 @@ import {
   Menu,
   MessageSquareText,
   Moon,
-  Scale,
   Sun,
   X,
 } from 'lucide-react';
@@ -21,6 +20,7 @@ import { DocStudioView } from './components/DocStudioView';
 import { SmsParserView } from './components/SmsParserView';
 import { ManualsAndFeesView } from './components/ManualsAndFeesView';
 import { useThemeMode } from '../hooks/useThemeMode';
+import officeLogoImg from '../assets/images/office-logo.png';
 
 type Law2Tab = 'studio' | 'parser' | 'manuals';
 
@@ -141,8 +141,12 @@ export function Law2App() {
       >
         <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-2xl clay-seal-badge flex items-center justify-center shrink-0">
-              <Scale className="w-4 h-4" />
+            <div className="w-10 h-10 rounded-2xl bg-[#F7EFE6] border border-[#EBD0C0]/25 shadow-sm flex items-center justify-center p-1 shrink-0 overflow-hidden">
+              <img
+                src={officeLogoImg}
+                alt="شعار مكتب المحامي حمزة الشرعة"
+                className="w-full h-full object-contain"
+              />
             </div>
             <div className="min-w-0">
               <div className="text-sm font-bold text-[#FFF9F2] truncate">بوابة العدل واللوائح</div>

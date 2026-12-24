@@ -308,7 +308,7 @@ export interface Client {
   clientType: ClientType;
   fullName: string;
   nationalOrCommercialId?: string;
-  phone: string;
+  phone?: string;
   secondaryPhone?: string;
   email?: string;
   address?: string;

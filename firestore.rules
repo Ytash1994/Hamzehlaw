@@ -734,7 +734,7 @@ service cloud.firestore {
     }
 
     function isValidClient(data) {
-      return data.keys().hasAll(['clientCode', 'clientType', 'fullName', 'phone', 'status', 'isDeleted', 'createdBy']) &&
+      return data.keys().hasAll(['clientCode', 'clientType', 'fullName', 'status', 'isDeleted', 'createdBy']) &&
         data.keys().hasOnly([
           'clientCode', 'clientType', 'fullName', 'nationalOrCommercialId', 'phone',
           'secondaryPhone', 'email', 'address', 'city', 'representativeName',
@@ -745,7 +745,7 @@ service cloud.firestore {
         data.clientType in ['individual', 'company', 'government'] &&
         isRequiredString(data, 'fullName', 160) &&
         isOptionalString(data, 'nationalOrCommercialId', 60) &&
-        isRequiredString(data, 'phone', 40) &&
+        isOptionalString(data, 'phone', 40) &&
         isOptionalString(data, 'secondaryPhone', 40) &&
         isOptionalString(data, 'email', 160) &&
         isOptionalString(data, 'address', 300) &&
