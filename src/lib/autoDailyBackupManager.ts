@@ -868,10 +868,16 @@ export async function runActivityTriggeredDailyBackup(params: {
 
     // Step 7: Promote & prune local archive ONLY if promoted; otherwise discard unapproved superseded artifact
     if (promotion.promoted) {
-      await archiveStore.promoteApproved(
-        artifact.backupId,
-        params.retainApprovedCount ?? DEFAULT_RETAIN_LOCAL_APPROVED_BACKUPS
-      );
+      // Once Firestore promotion succeeded, NEVER jump to the outer catch (which would delete the local copy and mark the run failed)
+      pendingSaved = false;
+      try {
+        await archiveStore.promoteApproved(
+          artifact.backupId,
+          params.retainApprovedCount ?? DEFAULT_RETAIN_LOCAL_APPROVED_BACKUPS
+        );
+      } catch {
+        // Pending artifact remains safely stored in IndexedDB and Firestore already tracks the approved backup
+      }
 
       // Keep ONLY non-sensitive `lastBackupAt` on `office_settings/primary`
       try {

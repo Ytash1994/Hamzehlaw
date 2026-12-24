@@ -1,8 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import {
-  doc,
-  getDocFromServer,
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
@@ -69,38 +67,20 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
-  const current = auth.currentUser;
-  const details: FirestoreErrorInfo = {
+  const safeDetails = {
     error: err instanceof Error ? err.message : String(err),
     operationType,
     path,
-    authInfo: {
-      userId: current?.uid ?? null,
-      email: current?.email ?? null,
-      emailVerified: current?.emailVerified ?? null,
-      isAnonymous: current?.isAnonymous ?? null,
-      tenantId: current?.tenantId ?? null,
-      providerInfo:
-        current?.providerData?.map((p) => ({
-          providerId: p.providerId,
-          email: p.email,
-        })) ?? [],
-    },
+    authenticated: Boolean(auth.currentUser),
   };
-  console.error('Firestore Error: ', JSON.stringify(details));
-  throw new Error(JSON.stringify(details));
+  console.error('Firestore Error:', JSON.stringify(safeDetails));
+  throw err instanceof Error ? err : new Error(safeDetails.error);
 }
 
 export async function verifyFirestoreConnection(): Promise<boolean> {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-    return true;
-  } catch (err) {
-    if (err instanceof Error && err.message.includes('the client is offline')) {
-      console.error('تعذر الاتصال بقاعدة بيانات Firestore — يرجى التحقق من الإعدادات والاتصال.');
-      return false;
-    }
-    // Permission denied means we reached Firestore online
-    return true;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    console.error('تعذر الاتصال بقاعدة بيانات Firestore — الجهاز غير متصل بالإنترنت.');
+    return false;
   }
+  return true;
 }

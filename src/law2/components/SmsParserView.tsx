@@ -54,10 +54,24 @@ export function SmsParserView({
       return activeCases.find((c) => c.id === selectedCaseId) ?? null;
     }
     if (!parsed.caseNumber) return null;
+    const targetNum = parsed.caseNumber.trim();
+    const targetYear = parsed.caseYear?.trim();
     return (
-      activeCases.find((c) => c.caseNumber.includes(parsed.caseNumber ?? '')) ?? null
+      activeCases.find((c) => {
+        const normalized = c.caseNumber.trim();
+        if (targetYear && (normalized === `${targetNum}/${targetYear}` || normalized === `${targetYear}/${targetNum}`)) {
+          return true;
+        }
+        const parts = normalized.split(/[/\\-]/).map((p) => p.trim());
+        if (parts.length >= 2) {
+          const matchesNum = parts[0] === targetNum || parts[1] === targetNum;
+          const matchesYear = !targetYear || parts.includes(targetYear);
+          return matchesNum && matchesYear;
+        }
+        return normalized === targetNum;
+      }) ?? null
     );
-  }, [activeCases, parsed.caseNumber, selectedCaseId]);
+  }, [activeCases, parsed.caseNumber, parsed.caseYear, selectedCaseId]);
 
   const effectiveTargetDate =
     parsed.eventKind === 'hearing'

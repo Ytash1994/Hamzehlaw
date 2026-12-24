@@ -383,6 +383,15 @@ function isArabicNameStopWord(rawWord: string): boolean {
   return false;
 }
 
+const STRICT_REDACTION_PLACEHOLDER_SOURCE =
+  '\\[(?:موكل|ممثل-موكل|هوية-موكل|خصم|وكيل-خصم|هوية-خصم|هاتف|بريد-إلكتروني|عنوان|حساب-بنكي|بطاقة-بنكية|رقم-تعريفي|رقم-وطني|رقم-تجاري|تاريخ-ميلاد|طرف)-\\d+\\]';
+const STRICT_REDACTION_PLACEHOLDER_REGEX = new RegExp(STRICT_REDACTION_PLACEHOLDER_SOURCE, 'g');
+const STRICT_REDACTION_PLACEHOLDER_EXACT = new RegExp(`^${STRICT_REDACTION_PLACEHOLDER_SOURCE}$`);
+
+function isStrictRedactionPlaceholder(value: string): boolean {
+  return STRICT_REDACTION_PLACEHOLDER_EXACT.test(value.trim());
+}
+
 /**
  * Redacts natural Arabic party-name phrases WITHOUT requiring ":" or "-" after the role,
  * such as:
@@ -516,7 +525,7 @@ export function redactPiiServerSide(
 
   const replaceDirect = (regex: RegExp, prefix: string, category: string) => {
     text = text.replace(regex, (match) => {
-      if (!match.trim() || /^\[[^\]]+\]$/.test(match.trim())) return match;
+      if (!match.trim() || isStrictRedactionPlaceholder(match)) return match;
       return allocatePlaceholder(prefix, category);
     });
   };
@@ -524,7 +533,7 @@ export function redactPiiServerSide(
   const replaceLabeledValue = (regex: RegExp, prefix: string, category: string) => {
     text = text.replace(regex, (fullMatch, labelPart: string, valuePart: string) => {
       const trimmedVal = (valuePart ?? '').trim();
-      if (!trimmedVal || trimmedVal.startsWith('[')) return fullMatch;
+      if (!trimmedVal || isStrictRedactionPlaceholder(trimmedVal)) return fullMatch;
       return `${labelPart}${allocatePlaceholder(prefix, category)}`;
     });
   };
@@ -655,7 +664,7 @@ export function redactPiiServerSide(
 
   replaceDirect(
     new RegExp(
-      `(?:\\+|00|٠٠)${DIGIT_CLASS}{1,3}[\\s.-]?\\(?${DIGIT_CLASS}{1,4}\\)?[\\s.-]?${DIGIT_CLASS}{3,4}[\\s.-]?${DIGIT_CLASS}{3,4}${NON_DIGIT_LOOKAHEAD}`,
+      `${NON_DIGIT_LOOKBEHIND}(?:\\+|00|٠٠)${DIGIT_CLASS}{1,3}[\\s.-]?\\(?${DIGIT_CLASS}{1,4}\\)?[\\s.-]?${DIGIT_CLASS}{3,4}[\\s.-]?${DIGIT_CLASS}{3,4}${NON_DIGIT_LOOKAHEAD}`,
       'g'
     ),
     'هاتف',
@@ -774,8 +783,11 @@ export function assessRedactionSafety(
   if (!text || !text.trim()) return { safe: true, reasons: [] };
   const reasons: string[] = [];
 
-  // Strip already-redacted placeholders `[...]` before scanning residual text
-  const withoutPlaceholders = text.replace(/\[[^\]]{2,40}\]/g, ' ');
+  // Strip ONLY exact server/client-generated redaction placeholders before scanning residual text,
+  // and unwrap any arbitrary user-supplied `[...]` brackets so bracketed PII cannot bypass the gate.
+  const withoutPlaceholders = text
+    .replace(STRICT_REDACTION_PLACEHOLDER_REGEX, ' ')
+    .replace(/[\[\]]/g, ' ');
 
   // 1. Emails
   if (/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(withoutPlaceholders)) {
@@ -804,7 +816,7 @@ export function assessRedactionSafety(
       `${NON_DIGIT_LOOKBEHIND}(?:(?:\\+|00|٠٠)[\\s.-]?(?:962|٩٦٢)[\\s.-]?|(?:0|٠))[\\s.-]?[2356٢٣٥٦][\\s.-]?${DIGIT_CLASS}{3}[\\s.-]?${DIGIT_CLASS}{4}${NON_DIGIT_LOOKAHEAD}`
     ).test(withoutPlaceholders) ||
     new RegExp(
-      `(?:\\+|00|٠٠)${DIGIT_CLASS}{1,3}[\\s.-]?\\(?${DIGIT_CLASS}{1,4}\\)?[\\s.-]?${DIGIT_CLASS}{3,4}[\\s.-]?${DIGIT_CLASS}{3,4}${NON_DIGIT_LOOKAHEAD}`
+      `${NON_DIGIT_LOOKBEHIND}(?:\\+|00|٠٠)${DIGIT_CLASS}{1,3}[\\s.-]?\\(?${DIGIT_CLASS}{1,4}\\)?[\\s.-]?${DIGIT_CLASS}{3,4}[\\s.-]?${DIGIT_CLASS}{3,4}${NON_DIGIT_LOOKAHEAD}`
     ).test(withoutPlaceholders)
   ) {
     reasons.push('residual_phone');
@@ -842,6 +854,18 @@ export function assessRedactionSafety(
       const rx = buildFlexibleIdOrPhoneRegex(cl.nationalOrCommercialId, 5);
       if (rx && rx.test(withoutPlaceholders)) reasons.push('residual_registered_client_id');
     }
+    for (const phone of [cl.phone, cl.secondaryPhone]) {
+      if (phone) {
+        if (buildJordanPhoneVariants(phone).some((rx) => rx.test(withoutPlaceholders))) {
+          reasons.push('residual_registered_client_phone');
+          break;
+        }
+      }
+    }
+    if (cl.email && cl.email.includes('@')) {
+      const rx = new RegExp(escapeRegex(cl.email.trim()), 'gi');
+      if (rx.test(withoutPlaceholders)) reasons.push('residual_registered_client_email');
+    }
   }
   for (const opp of knownParties.opponents ?? []) {
     for (const field of [opp.fullName, opp.opposingLawyerName, opp.address]) {
@@ -857,12 +881,20 @@ export function assessRedactionSafety(
       const rx = buildFlexibleIdOrPhoneRegex(opp.nationalOrCommercialId, 5);
       if (rx && rx.test(withoutPlaceholders)) reasons.push('residual_registered_opponent_id');
     }
+    for (const phone of [opp.phone, opp.opposingLawyerPhone]) {
+      if (phone) {
+        if (buildJordanPhoneVariants(phone).some((rx) => rx.test(withoutPlaceholders))) {
+          reasons.push('residual_registered_opponent_phone');
+          break;
+        }
+      }
+    }
   }
 
   // 7. Residual physical addresses (labeled, residency verb, or city + neighborhood/street)
   if (
-    /(?:العنوان(?:\s+الكامل)?|عنوان\s+السكن|مكان\s+الإقامة|موطنه\s+المختار|Address|Residence)\s*[:：\-]\s*[^\s\[]/i.test(text) ||
-    /(?:المقيم\s+في|المقيمة\s+في|الكائن\s+في|يسكن\s+في|تسكن\s+في|تقطن\s+في|يقطن\s+في)\s+[^\s\[]/.test(text) ||
+    /(?:العنوان(?:\s+الكامل)?|عنوان\s+السكن|مكان\s+الإقامة|موطنه\s+المختار|Address|Residence)\s*[:：\-]\s*[^\s\[]/i.test(withoutPlaceholders) ||
+    /(?:المقيم\s+في|المقيمة\s+في|الكائن\s+في|يسكن\s+في|تسكن\s+في|تقطن\s+في|يقطن\s+في)\s+[^\s\[]/.test(withoutPlaceholders) ||
     new RegExp(`${JORDAN_CITIES_PATTERN}\\s*(?:[-—،,]\\s*|\\s+)(?:${JORDAN_NEIGHBORHOODS_PATTERN}|شارع\\s+)`).test(withoutPlaceholders) ||
     /(?:شارع|حي|منطقة)\s+[\u0600-\u06FF0-9\u0660-\u0669\s\-]{2,45}?(?:[،,\-—]\s*|\s+)(?:بناية|عمارة|مجمع|طابق|شقة|مكتب)/.test(withoutPlaceholders)
   ) {
@@ -870,8 +902,8 @@ export function assessRedactionSafety(
   }
 
   // 8. Residual natural or punctuated Arabic party-role + name phrase
-  const probeNatural = redactNaturalArabicPartyNames(text, () => '[PROBE]');
-  if (probeNatural !== text) {
+  const probeNatural = redactNaturalArabicPartyNames(withoutPlaceholders, () => '[PROBE]');
+  if (probeNatural !== withoutPlaceholders) {
     reasons.push('residual_natural_party_name');
   }
 
@@ -972,8 +1004,10 @@ export function assessAttachmentFilenameSafety(
   const baseAssessment = assessRedactionSafety(normalizedStem, knownParties);
   const reasons = [...baseAssessment.reasons];
 
-  // Strip already-redacted placeholders `[...]` before inspecting remaining filename tokens
-  const withoutPlaceholders = normalizedStem.replace(/\[[^\]]{2,40}\]/g, ' | ');
+  // Strip ONLY exact redaction placeholders `[...]` before inspecting remaining filename tokens
+  const withoutPlaceholders = normalizedStem
+    .replace(STRICT_REDACTION_PLACEHOLDER_REGEX, ' | ')
+    .replace(/[\[\]]/g, ' ');
 
   // Check for 2+ consecutive Arabic words that are NOT safe legal-document terms or stop words
   // (e.g. "فادي ناصر الزعبي" or "خالد السالم" in a filename without a role prefix)

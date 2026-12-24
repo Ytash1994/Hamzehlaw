@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ShieldCheck, Search } from 'lucide-react';
 import type { AuditAction, OfficeDataBundle } from '../types/legal';
-import { AUDIT_ACTION_LABELS, formatTimestamp, normalizeArabic, USER_ROLE_LABELS } from '../lib/jordanCatalog';
+import { AUDIT_ACTION_LABELS, formatTimestamp, normalizeArabic, timestampToMillis, USER_ROLE_LABELS } from '../lib/jordanCatalog';
 import { EmptyState, inputClass, PaginationBar, StatusLabel, usePagination } from '../components/UiPrimitives';
 
 interface AuditLogsViewProps {
@@ -30,17 +30,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
   const filteredLogs = useMemo(() => {
     const q = normalizeArabic(search);
     return [...data.auditLogs]
-      .sort((a, b) => {
-        const ta =
-          typeof a.timestamp === 'object' && a.timestamp && 'seconds' in a.timestamp
-            ? Number((a.timestamp as { seconds: number }).seconds)
-            : 0;
-        const tb =
-          typeof b.timestamp === 'object' && b.timestamp && 'seconds' in b.timestamp
-            ? Number((b.timestamp as { seconds: number }).seconds)
-            : 0;
-        return tb - ta;
-      })
+      .sort((a, b) => timestampToMillis(b.timestamp) - timestampToMillis(a.timestamp))
       .filter((l) => (actionFilter === 'all' ? true : l.action === actionFilter))
       .filter((l) => (resourceFilter === 'all' ? true : l.resourceType === resourceFilter))
       .filter((l) => {
@@ -51,7 +41,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
       });
   }, [data.auditLogs, search, actionFilter, resourceFilter]);
 
-  const logsPagination = usePagination(filteredLogs, 20);
+  const logsPagination = usePagination(filteredLogs, 20, `${search}|${actionFilter}|${resourceFilter}`);
 
   return (
     <div className="space-y-5">

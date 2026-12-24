@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { deleteDoc, deleteField, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import {
   Plus,
@@ -44,7 +44,7 @@ import {
   getAssignableRolesForActor,
   getDefaultPermissionsForRole,
 } from '../lib/permissions';
-import { inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
+import { ConfirmActionModal, inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
 
 interface UsersViewProps {
   user: UserProfile;
@@ -159,6 +159,8 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
   const [editCanManageBackups, setEditCanManageBackups] = useState(false);
 
   const [deletingUser, setDeletingUser] = useState<UserProfile | null>(null);
+  const [revokeInviteTarget, setRevokeInviteTarget] = useState<UserInvite | null>(null);
+  const deleteRequestSeqRef = useRef(0);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [offboardingLoading, setOffboardingLoading] = useState(false);
   const [offboardingInventory, setOffboardingInventory] = useState<UserOffboardingInventory | null>(null);
@@ -276,6 +278,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
     try {
       await deleteDoc(doc(db, 'user_invites', invite.id));
       await logAudit(user, 'permission_change', 'user_invites', invite.id, `إلغاء دعوة البريد ${invite.email}`);
+      setRevokeInviteTarget(null);
       await onRefresh();
     } catch (err) {
       setPageError(formatUserFriendlyError(err, 'تعذّر إلغاء الدعوة حالياً.'));
@@ -377,6 +380,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
 
   const openDeleteUser = async (u: UserProfile) => {
     if (!canDeleteTeamMember(user, u)) return;
+    const reqSeq = ++deleteRequestSeqRef.current;
     setDeleteError(null);
     setPageSuccess(null);
     setDeletingUser(u);
@@ -396,13 +400,17 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
 
     try {
       const inv = await loadUserOffboardingInventory(user, u.uid);
+      if (deleteRequestSeqRef.current !== reqSeq) return;
       setOffboardingInventory(inv);
     } catch (err) {
+      if (deleteRequestSeqRef.current !== reqSeq) return;
       setDeleteError(
         formatUserFriendlyError(err, 'تعذّر فحص سجلات العضو من قاعدة البيانات. يُرجى المحاولة مجدداً.')
       );
     } finally {
-      setOffboardingLoading(false);
+      if (deleteRequestSeqRef.current === reqSeq) {
+        setOffboardingLoading(false);
+      }
     }
   };
 
@@ -696,7 +704,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                 {canManagePendingInvite(user, inv.role) && (
                   <button
                     type="button"
-                    onClick={() => void handleRevokeInvite(inv)}
+                    onClick={() => setRevokeInviteTarget(inv)}
                     disabled={busy}
                     className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg cursor-pointer"
                   >
@@ -1383,6 +1391,25 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
           </div>
         )}
       </Modal>
+
+      <ConfirmActionModal
+        open={Boolean(revokeInviteTarget)}
+        onClose={() => !busy && setRevokeInviteTarget(null)}
+        onConfirm={() => {
+          if (revokeInviteTarget) {
+            void handleRevokeInvite(revokeInviteTarget);
+          }
+        }}
+        title="تأكيد إلغاء الدعوة المعلّقة"
+        description={
+          revokeInviteTarget
+            ? `هل أنت متأكد من إلغاء دعوة «${revokeInviteTarget.fullName}» (${revokeInviteTarget.email})؟ لن يتمكن من تسجيل الدخول إلا بعد إرسال دعوة جديدة.`
+            : ''
+        }
+        confirmLabel="نعم، إلغاء الدعوة"
+        tone="danger"
+        loading={busy}
+      />
     </div>
   );
 };

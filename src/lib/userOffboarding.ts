@@ -148,14 +148,14 @@ export function collectUserOffboardingInventory(
     (c) => c.createdBy === targetUid && c.assignedLawyerId !== targetUid
   );
 
-  // Active cases NOT owned by target — used to ensure shared clients/opponents/POAs are never purged
+  // All cases NOT owned by target (including restorable trashed cases) — ensures shared clients/opponents/POAs are never purged
   const ownedCaseIds = new Set(casesOwnedByTarget.map((c) => c.id));
-  const remainingActiveCases = source.cases.filter((c) => !c.isDeleted && !ownedCaseIds.has(c.id));
+  const remainingOfficeCases = source.cases.filter((c) => !ownedCaseIds.has(c.id));
 
   const sharedClientIds = new Set<string>();
   const sharedOpponentIds = new Set<string>();
   const sharedPoaIds = new Set<string>();
-  for (const c of remainingActiveCases) {
+  for (const c of remainingOfficeCases) {
     if (c.clientId) sharedClientIds.add(c.clientId);
     for (const oppId of c.opponentIds ?? []) {
       if (oppId) sharedOpponentIds.add(oppId);

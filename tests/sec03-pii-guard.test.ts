@@ -338,6 +338,16 @@ describe('SEC-03: Attachment Inspection & Blocking Guard', () => {
     }
   });
 
+  it('blocks arbitrary square-bracketed PII bypass attempts in text and filenames', () => {
+    const emptyParties: ServerKnownParties = { clients: [], opponents: [] };
+    assert.equal(hasResidualPii('الموكل: [فادي ناصر الزعبي]', emptyParties), true);
+    assert.equal(hasResidualPii('رقم الهاتف: [0791234567]', emptyParties), true);
+    assert.equal(hasResidualPii('الاسم: [أحمد محمود الشرعة]', SAMPLE_PARTIES), true);
+    assert.equal(assessAttachmentFilenameSafety('[فادي_ناصر].txt', emptyParties).safe, false);
+    // Exact server-generated placeholders must still remain safe
+    assert.equal(hasResidualPii('يتقدم [موكل-1] ضد [خصم-2] أمام المحكمة.', SAMPLE_PARTIES), false);
+  });
+
   it('when redaction policy is explicitly disabled, binary PDF is allowed ONLY with redactedAndVerified=false', () => {
     const res = inspectAndSanitizeAttachments(
       [{ name: 'scan.pdf', mimeType: 'application/pdf', dataBase64: samplePdfBase64 }],

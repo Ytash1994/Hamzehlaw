@@ -175,8 +175,9 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
     // 5. Owner governance reminders (backup > 7 days & overdue trash)
     if (user.role === 'owner') {
       const lastBackup = data.backupStatus?.lastBackupAt || data.settings?.lastBackupAt;
+      const lastBackupMs = lastBackup ? new Date(lastBackup).getTime() : Number.NaN;
       const backupOld =
-        !lastBackup || (Date.now() - new Date(lastBackup).getTime()) / (1000 * 60 * 60 * 24) > 7;
+        !lastBackup || Number.isNaN(lastBackupMs) || (Date.now() - lastBackupMs) / (1000 * 60 * 60 * 24) > 7;
       if (backupOld) {
         list.push({
           id: 'gov-backup',

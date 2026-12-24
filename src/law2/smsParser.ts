@@ -39,18 +39,28 @@ function normalizeDigits(text: string): string {
     .replace(/[۰-۹]/g, (d) => String(easternArabic.indexOf(d)));
 }
 
+function isValidCalendarDate(y: number, m: number, d: number): boolean {
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 function parseDateFromText(text: string): string | undefined {
   // Match YYYY-MM-DD or YYYY/MM/DD
   const isoMatch = text.match(/\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b/);
   if (isoMatch) {
     const [, y, m, d] = isoMatch;
-    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+    if (isValidCalendarDate(Number(y), Number(m), Number(d))) {
+      return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+    }
   }
   // Match DD/MM/YYYY or DD-MM-YYYY
   const dmyMatch = text.match(/\b(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})\b/);
   if (dmyMatch) {
     const [, d, m, y] = dmyMatch;
-    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+    if (isValidCalendarDate(Number(y), Number(m), Number(d))) {
+      return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+    }
   }
   return undefined;
 }
@@ -200,11 +210,26 @@ export function downloadCalendarIcs(params: {
   location?: string;
   description: string;
 }): void {
-  const cleanDate = params.dateIso.replace(/-/g, '');
-  const [hh, mm] = (params.timeHm || '09:30').split(':');
-  const startStamp = `${cleanDate}T${hh.padStart(2, '0')}${mm.padStart(2, '0')}00`;
-  const endHour = String((Number(hh) + 1) % 24).padStart(2, '0');
-  const endStamp = `${cleanDate}T${endHour}${mm.padStart(2, '0')}00`;
+  const [yearNum, monthNum, dayNum] = params.dateIso.split('-').map(Number);
+  const timeMatch = (params.timeHm || '09:30').trim().match(/^(\d{1,2}):(\d{1,2})$/);
+  const hhNum = timeMatch ? Math.min(23, Math.max(0, Number(timeMatch[1]))) : 9;
+  const mmNum = timeMatch ? Math.min(59, Math.max(0, Number(timeMatch[2]))) : 30;
+
+  const startDt = new Date(
+    Date.UTC(
+      Number.isFinite(yearNum) ? yearNum : new Date().getUTCFullYear(),
+      Number.isFinite(monthNum) ? monthNum - 1 : 0,
+      Number.isFinite(dayNum) ? dayNum : 1,
+      hhNum,
+      mmNum,
+      0
+    )
+  );
+  const endDt = new Date(startDt.getTime() + 60 * 60 * 1000);
+  const formatIcsLocal = (dt: Date) =>
+    `${dt.getUTCFullYear()}${String(dt.getUTCMonth() + 1).padStart(2, '0')}${String(dt.getUTCDate()).padStart(2, '0')}T${String(dt.getUTCHours()).padStart(2, '0')}${String(dt.getUTCMinutes()).padStart(2, '0')}00`;
+  const startStamp = formatIcsLocal(startDt);
+  const endStamp = formatIcsLocal(endDt);
   const nowStamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
 
   const esc = (s: string) =>

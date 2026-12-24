@@ -9,9 +9,12 @@ coverage/
 .env*
 !.env.example
 .aistudio/
+.antigravity/
 public/assets/aistudio/
 backups/
 *.enc.json
 .backup.lock
+.backup.reclaim.lock
+*.dpapi.xml
 backup-status.json
 

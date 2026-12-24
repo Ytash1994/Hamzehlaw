@@ -221,10 +221,20 @@ describe('Scalability & Resilience Hardening', () => {
       assert.equal(geminiCalls, beforeCalls + 2);
     });
 
-    it('returns detailed operational metrics on GET /api/health', async () => {
-      const res = await fetch(`${baseUrl}/api/health`);
-      assert.equal(res.status, 200);
-      const body = (await res.json()) as Record<string, any>;
+    it('returns minimal liveness publicly and detailed operational metrics when authenticated on GET /api/health', async () => {
+      const pubRes = await fetch(`${baseUrl}/api/health`);
+      assert.equal(pubRes.status, 200);
+      const pubBody = (await pubRes.json()) as Record<string, any>;
+      assert.equal(pubBody.ok, true);
+      assert.ok(['healthy', 'degraded'].includes(pubBody.status));
+      assert.equal(pubBody.memoryMb, undefined);
+      assert.equal(pubBody.caches, undefined);
+
+      const authRes = await fetch(`${baseUrl}/api/health`, {
+        headers: { Authorization: 'Bearer tok' },
+      });
+      assert.equal(authRes.status, 200);
+      const body = (await authRes.json()) as Record<string, any>;
       assert.equal(body.ok, true);
       assert.ok(['healthy', 'degraded'].includes(body.status));
       assert.equal(typeof body.uptimeSeconds, 'number');

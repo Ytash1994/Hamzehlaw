@@ -161,10 +161,20 @@ export const labelClass = 'block text-xs font-semibold text-[#4E3F3B] dark:text-
 
 export const DEFAULT_TABLE_PAGE_SIZE = 20;
 
-export function usePagination<T>(items: readonly T[], pageSize = DEFAULT_TABLE_PAGE_SIZE) {
+export function usePagination<T>(
+  items: readonly T[],
+  pageSize = DEFAULT_TABLE_PAGE_SIZE,
+  resetKey?: unknown
+) {
   const [page, setPage] = React.useState(1);
   const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
   const safePage = Math.min(page, totalPages);
+
+  useEffect(() => {
+    if (resetKey !== undefined) {
+      setPage(1);
+    }
+  }, [resetKey]);
 
   useEffect(() => {
     if (page > totalPages) {

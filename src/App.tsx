@@ -18,7 +18,7 @@ import {
   runAutomaticRetentionCleanup,
   type OfficeDataSlice,
 } from './lib/firestoreService';
-import { canAccessModule, canManageBackups } from './lib/permissions';
+import { canAccessModule, canInviteTeamMembers, canManageBackups } from './lib/permissions';
 import {
   runActivityTriggeredDailyBackup,
   shouldTriggerAutoDailyBackupForToday,
@@ -199,7 +199,7 @@ function AppContent() {
     }
     if (
       activeModule === 'users' &&
-      userProfile.role === 'owner' &&
+      canInviteTeamMembers(userProfile) &&
       !loadedDeferredRef.current.has('invites')
     ) {
       needed.push('invites');
@@ -450,7 +450,7 @@ function AppContent() {
     const normalizedUser = username.trim().toLowerCase();
     if (normalizedUser === 'admin' || normalizedUser === 'admin@hamza-law.jo') {
       setAuthError(
-        'تم إلغاء حساب التجربة (admin@hamza-law.jo) نهائياً. يُرجى الدخول بحساب Google المصرّح به (xtashtoush@gmail.com).'
+        'تم إلغاء حساب التجربة نهائياً. يُرجى الدخول بحساب Google المصرّح به لمكتب المحاماة.'
       );
       setSigningIn(false);
       return;
@@ -497,6 +497,9 @@ function AppContent() {
     setActiveSubmenuKey(options?.submenuKey ?? null);
     if (options) {
       setNavIntent(options);
+      setNavIntentNonce((n) => n + 1);
+    } else if (mod === 'moj_studio') {
+      setNavIntent({ mojTab: 'overview' });
       setNavIntentNonce((n) => n + 1);
     }
     setActiveModule(mod);

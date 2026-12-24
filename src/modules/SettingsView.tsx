@@ -1226,14 +1226,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span className="text-[11px] text-slate-500">مراجعة أمنية وتشغيلية سريعة</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div className="p-3 rounded-lg bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/60 flex items-start justify-between gap-2">
+              <div className="p-3 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/60 flex items-start justify-between gap-2">
                 <div>
-                  <div className="font-semibold text-amber-900 dark:text-amber-200">حساب التجربة المؤقت (Admin)</div>
-                  <div className="text-[11px] text-amber-800/90 dark:text-amber-300 mt-0.5">
-                    يُنصح بإلغاء تفعيله أو حذفه بعد انتهاء التجربة والاعتماد على حسابك الرسمي عبر Google.
+                  <div className="font-semibold text-emerald-900 dark:text-emerald-200">حساب التجربة المؤقت (Admin)</div>
+                  <div className="text-[11px] text-emerald-800/90 dark:text-emerald-300 mt-0.5">
+                    تم إلغاء حساب التجربة نهائياً والاعتماد على تسجيل الدخول الموثّق عبر Google.
                   </div>
                 </div>
-                <StatusLabel tone="warning" text="مرحلة تجربة" />
+                <StatusLabel tone="success" text="ملغى ومؤمّن" />
               </div>
 
               <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-start justify-between gap-2">

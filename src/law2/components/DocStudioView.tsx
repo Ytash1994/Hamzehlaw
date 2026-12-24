@@ -143,18 +143,16 @@ export function DocStudioView({
     if (!preloadedInput) return;
     setInput((prev) => {
       const nextTrack = preloadedInput.track ?? prev.track;
-      const merged: Law2DraftInput = {
+      return {
         ...prev,
         ...preloadedInput,
         track: nextTrack,
         primaryPartyRole:
           preloadedInput.primaryPartyRole ?? MOJ_SERVICE_TRACK_META[nextTrack].defaultPartyRole,
       };
-      setDraftText(generateOfficialJordanianDraft(merged));
-      setManualEdited(false);
-      setAiAssisted(false);
-      return merged;
     });
+    setManualEdited(false);
+    setAiAssisted(false);
     onClearPreload?.();
   }, [preloadedInput, onClearPreload]);
 

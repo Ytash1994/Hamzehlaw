@@ -1004,7 +1004,19 @@ export async function createVerifiedEncryptedBackup(params: {
   };
 
   // Pre-encryption security audit: guarantee zero secrets leaked into the payload
-  const secretFindings = findForbiddenSecretsInPayload(payload);
+  // Skip base64 binary attachment payloads (V3) to avoid false-positive JWT/key matches and UI freezes
+  const payloadRecord = payload as unknown as Record<string, unknown>;
+  const payloadForSecretScan =
+    payloadRecord.binaryAttachments && typeof payloadRecord.binaryAttachments === 'object'
+      ? {
+          ...payloadRecord,
+          binaryAttachments: {
+            ...(payloadRecord.binaryAttachments as Record<string, unknown>),
+            files: [],
+          },
+        }
+      : payload;
+  const secretFindings = findForbiddenSecretsInPayload(payloadForSecretScan);
   if (secretFindings.length > 0) {
     throw new BackupSecurityError(
       'SECRET_LEAK_BLOCKED',
@@ -2579,7 +2591,19 @@ export function validatePayloadForRestore(payload: BackupPayload): {
     errors.push(`إصدار النسخة غير مدعوم: ${String(payload.schemaVersion)}`);
   }
 
-  const secretFindings = findForbiddenSecretsInPayload(payload);
+  // Skip base64 binary attachment payloads (V3) to avoid false-positive JWT/key matches and UI freezes
+  const payloadRecord = payload as unknown as Record<string, unknown>;
+  const payloadForSecretScan =
+    payloadRecord.binaryAttachments && typeof payloadRecord.binaryAttachments === 'object'
+      ? {
+          ...payloadRecord,
+          binaryAttachments: {
+            ...(payloadRecord.binaryAttachments as Record<string, unknown>),
+            files: [],
+          },
+        }
+      : payload;
+  const secretFindings = findForbiddenSecretsInPayload(payloadForSecretScan);
   if (secretFindings.length > 0) {
     errors.push(`تحتوي النسخة على حقول سرية غير مصرح باستعادتها (${secretFindings.length}).`);
   }

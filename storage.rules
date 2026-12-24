@@ -9,15 +9,42 @@ service firebase.storage {
       allow read, write: if false;
     }
 
-    function isActiveOfficeMember() {
+    function isBootstrappedOwner() {
       return request.auth != null &&
         request.auth.token.email_verified == true &&
-        firestore.exists(/databases/ai-studio-4453a344-1938-46d7-8f53-e622b67392a9/documents/users/$(request.auth.uid)) &&
-        firestore.get(/databases/ai-studio-4453a344-1938-46d7-8f53-e622b67392a9/documents/users/$(request.auth.uid)).data.isActive == true;
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'xtashtoush@gmail.com';
+    }
+
+    function activeUserDoc() {
+      let path = /databases/ai-studio-4453a344-1938-46d7-8f53-e622b67392a9/documents/users/$(request.auth.uid);
+      let d = request.auth != null && request.auth.token.email_verified == true && firestore.exists(path)
+        ? firestore.get(path).data
+        : {};
+      return 'isActive' in d && d.isActive == true ? d : {};
+    }
+
+    function isOwner() {
+      let u = activeUserDoc();
+      return isBootstrappedOwner() || (u.size() > 0 && u.role == 'owner');
+    }
+
+    function canAccessCaseDocuments(caseId) {
+      let u = activeUserDoc();
+      let casePath = /databases/ai-studio-4453a344-1938-46d7-8f53-e622b67392a9/documents/cases/$(caseId);
+      let c = firestore.exists(casePath) ? firestore.get(casePath).data : {};
+      return isOwner() || (
+        u.size() > 0 && c.size() > 0 && c.confidentialityLevel != 'owner_only' && (
+          (u.scope == 'all_office' && u.role in ['senior_lawyer', 'second_lawyer', 'secretary']) ||
+          ((u.role == 'associate_lawyer' || (u.scope == 'assigned_only' && u.role in ['senior_lawyer', 'second_lawyer', 'secretary'])) &&
+            c.assignedLawyerId == request.auth.uid)
+        )
+      );
     }
 
     function isAllowedLegalFile() {
-      return request.resource.size <= 15 * 1024 * 1024 && (
+      return request.resource != null && request.resource.size <= 15 * 1024 * 1024 && (
         request.resource.contentType == 'application/pdf' ||
         request.resource.contentType == 'image/jpeg' ||
         request.resource.contentType == 'image/png' ||
@@ -27,8 +54,9 @@ service firebase.storage {
     }
 
     match /offices/primary/cases/{caseId}/documents/{docFile} {
-      allow read: if isActiveOfficeMember();
-      allow write: if isActiveOfficeMember() && isAllowedLegalFile();
+      allow read: if canAccessCaseDocuments(caseId);
+      allow create, update: if canAccessCaseDocuments(caseId) && isAllowedLegalFile();
+      allow delete: if isOwner();
     }
   }
 }

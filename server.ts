@@ -288,10 +288,10 @@ function withPromiseTimeout<T>(promise: Promise<T>, timeoutMs: number, label: st
   });
 }
 
-// Shared low-churn server caches
-const authSessionCache = new TtlCache<VerifiedUser>(500, 30_000);
-const officeSettingsDocCache = new TtlCache<FirestoreDocResponse | null>(10, 60_000);
-const knownPartiesCache = new TtlCache<ServerKnownParties>(200, 60_000);
+// Shared low-churn server caches (short TTLs minimize revocation & newly-added-client staleness)
+const authSessionCache = new TtlCache<VerifiedUser>(500, 15_000);
+const officeSettingsDocCache = new TtlCache<FirestoreDocResponse | null>(10, 30_000);
+const knownPartiesCache = new TtlCache<ServerKnownParties>(200, 15_000);
 
 // Periodic automatic pruning of expired cache entries (non-blocking unref timer)
 const cachePruneTimer = setInterval(() => {
@@ -301,11 +301,17 @@ const cachePruneTimer = setInterval(() => {
 }, 5 * 60 * 1000);
 cachePruneTimer.unref?.();
 
+interface FirestoreDocFetchResult {
+  ok: boolean;
+  notFound: boolean;
+  doc: FirestoreDocResponse | null;
+}
+
 async function fetchFirestoreDocWithToken(
   fbConfig: FirebaseAppletConfig,
   idToken: string,
   docPath: string
-): Promise<FirestoreDocResponse | null> {
+): Promise<FirestoreDocFetchResult> {
   const dbId = fbConfig.firestoreDatabaseId || '(default)';
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents/${docPath}`;
   const res = await fetchWithRetryAndTimeout(
@@ -317,8 +323,13 @@ async function fetchFirestoreDocWithToken(
     },
     { timeoutMs: 12_000, maxRetries: 2 }
   );
-  if (!res.ok) return null;
-  return (await res.json()) as FirestoreDocResponse;
+  if (res.status === 404) {
+    return { ok: true, notFound: true, doc: null };
+  }
+  if (!res.ok) {
+    return { ok: false, notFound: false, doc: null };
+  }
+  return { ok: true, notFound: false, doc: (await res.json()) as FirestoreDocResponse };
 }
 
 export class PartyLookupError extends Error {
@@ -813,18 +824,27 @@ async function defaultVerifyFirebaseAuth(req: AuthenticatedRequest, res: Respons
       return;
     }
 
-    // Fetch authoritative role & office AI privacy settings (settings cached 60s)
-    let settingsDoc = officeSettingsDocCache.get('primary');
-    const [userDoc, fetchedSettingsDoc] = await Promise.all([
+    // Fetch authoritative role & office AI privacy settings (settings cached 30s; fail-closed on transient errors)
+    const cachedSettings = officeSettingsDocCache.get('primary');
+    const [userRes, settingsRes] = await Promise.all([
       fetchFirestoreDocWithToken(fbConfig, idToken, `users/${encodeURIComponent(user.localId)}`),
-      settingsDoc !== undefined
-        ? Promise.resolve(settingsDoc)
+      cachedSettings !== undefined
+        ? Promise.resolve<FirestoreDocFetchResult>({ ok: true, notFound: cachedSettings === null, doc: cachedSettings })
         : fetchFirestoreDocWithToken(fbConfig, idToken, 'office_settings/primary'),
     ]);
-    if (settingsDoc === undefined) {
-      settingsDoc = fetchedSettingsDoc;
-      officeSettingsDocCache.set('primary', settingsDoc);
+    if (!userRes.ok) {
+      res.status(503).json({ error: 'تعذّر التحقق من ملف صلاحيات المستخدم حالياً. يُرجى المحاولة لاحقاً.' });
+      return;
     }
+    if (!settingsRes.ok) {
+      res.status(503).json({ error: 'تعذّر التحقق من إعدادات خصوصية المكتب حالياً. تم إيقاف الطلب حفاظاً على الأمان.' });
+      return;
+    }
+    if (cachedSettings === undefined) {
+      officeSettingsDocCache.set('primary', settingsRes.doc);
+    }
+    const userDoc = userRes.doc;
+    const settingsDoc = settingsRes.doc;
 
     const isBootstrapped = normalizedEmail === BOOTSTRAP_OWNER_EMAIL;
     const role = isBootstrapped
@@ -970,9 +990,13 @@ export function createApiApp(deps: ApiAppDependencies = {}): Express {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (req.secure || req.header('x-forwarded-proto') === 'https') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     next();
   });
   const defaultJsonParser = express.json({ limit: '1mb' });
@@ -999,18 +1023,51 @@ export function createApiApp(deps: ApiAppDependencies = {}): Express {
   const AI_RATE_MAX_REQUESTS = 20;
   const userAiRequestTimestamps = new Map<string, number[]>();
 
-  app.get('/api/health', (_req, res) => {
-    const mem = process.memoryUsage();
+  const authMiddleware = deps.authMiddleware ?? defaultVerifyFirebaseAuth;
+
+  app.get('/api/health', async (req: AuthenticatedRequest, res: Response) => {
     const fbCfg = loadFirebaseConfig();
     const cbState = geminiCircuitBreaker.state;
     const isHealthy = Boolean(fbCfg?.projectId) && cbState !== 'open';
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-    res.status(200).json({
+
+    const basePayload = {
       ok: true,
       status: isHealthy ? 'healthy' : 'degraded',
       service: 'maktabi-alqanuni-api',
-      uptimeSeconds: Math.floor((Date.now() - SERVER_START_MS) / 1000),
       timestamp: new Date().toISOString(),
+    };
+
+    // Only expose detailed internal operational metrics to authenticated owner / senior_lawyer callers
+    if (!req.headers.authorization || !req.headers.authorization.startsWith('Bearer ')) {
+      res.status(200).json(basePayload);
+      return;
+    }
+
+    let authed = false;
+    await new Promise<void>((resolve) => {
+      const dummyRes = {
+        status: () => ({ json: () => resolve() }),
+        json: () => resolve(),
+      } as unknown as Response;
+      void Promise.resolve(
+        authMiddleware(req, dummyRes, () => {
+          authed = true;
+          resolve();
+        })
+      ).catch(() => resolve());
+    });
+
+    const role = req.verifiedUser?.role;
+    if (!authed || (role !== 'owner' && role !== 'senior_lawyer')) {
+      res.status(200).json(basePayload);
+      return;
+    }
+
+    const mem = process.memoryUsage();
+    res.status(200).json({
+      ...basePayload,
+      uptimeSeconds: Math.floor((Date.now() - SERVER_START_MS) / 1000),
       memoryMb: {
         rss: Math.round((mem.rss / (1024 * 1024)) * 10) / 10,
         heapUsed: Math.round((mem.heapUsed / (1024 * 1024)) * 10) / 10,
@@ -1063,7 +1120,6 @@ export function createApiApp(deps: ApiAppDependencies = {}): Express {
     );
   }
 
-  const authMiddleware = deps.authMiddleware ?? defaultVerifyFirebaseAuth;
   const safeLogger =
     deps.logger ??
     ((label: string, meta: Record<string, string | number>) => {

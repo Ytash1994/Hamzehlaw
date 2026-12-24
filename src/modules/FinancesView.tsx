@@ -103,7 +103,11 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
       .sort((a, b) => b.entryDate.localeCompare(a.entryDate));
   }, [data.financialEntries, search, typeFilter, clientFilter]);
 
-  const entriesPagination = usePagination(entries, 20);
+  const entriesPagination = usePagination(
+    entries,
+    20,
+    `${search}|${typeFilter}|${clientFilter}`
+  );
 
   const summary = useMemo(
     () =>
@@ -168,8 +172,8 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const numericAmount = Number(amountJod);
-    if (!Number.isFinite(numericAmount) || numericAmount < 0 || numericAmount > 100000000) {
-      setFormError('يُرجى إدخال مبلغ صحيح بين 0 و 100,000,000 دينار أردني.');
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0 || numericAmount > 100000000) {
+      setFormError('يُرجى إدخال مبلغ صحيح أكبر من صفر وحتى 100,000,000 دينار أردني.');
       return;
     }
     if (!entryDate || !description.trim()) {
@@ -331,10 +335,17 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
             </div>
           </div>
           <div className="clay-card p-4">
-            <div className="text-xs text-slate-500 dark:text-slate-400">المقبوض من الأتعاب</div>
-            <div className="text-xl font-bold text-emerald-700 dark:text-emerald-400 mt-1.5 tabular-nums">
-              {formatJod(summary.collected)}
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              {summary.refunds > 0 ? 'صافي المقبوض من الأتعاب' : 'المقبوض من الأتعاب'}
             </div>
+            <div className="text-xl font-bold text-emerald-700 dark:text-emerald-400 mt-1.5 tabular-nums">
+              {formatJod(summary.netCollected)}
+            </div>
+            {summary.refunds > 0 && (
+              <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                الإجمالي {formatJod(summary.collected)} − مسترد {formatJod(summary.refunds)}
+              </div>
+            )}
           </div>
           <div className="clay-card p-4">
             <div className="text-xs text-slate-500 dark:text-slate-400">الرصيد المتبقي للتحصيل</div>

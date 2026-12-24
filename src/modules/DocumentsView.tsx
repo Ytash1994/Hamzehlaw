@@ -51,7 +51,7 @@ import {
   wouldAttachmentsFit,
 } from '../lib/localAttachmentsDb';
 import { canSoftDelete } from '../lib/permissions';
-import { isSafeHttpUrl } from '../lib/exportUtils';
+import { isSafeHttpUrl, isSafeInlinePreviewMime } from '../lib/exportUtils';
 import {
   ConfirmActionModal,
   EmptyState,
@@ -163,7 +163,11 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
       });
   }, [data.documents, search, categoryFilter, confFilter, caseFilter]);
 
-  const docsPagination = usePagination(filteredDocs, 20);
+  const docsPagination = usePagination(
+    filteredDocs,
+    20,
+    `${search}|${categoryFilter}|${confFilter}|${caseFilter}`
+  );
 
   const allowedConfidentialityOptions: ConfidentialityLevel[] = useMemo(() => {
     if (user.role === 'owner') return ['normal', 'restricted', 'owner_only'];
@@ -344,11 +348,12 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
         );
         return;
       }
+      const canPreviewInline = openInTab && isSafeInlinePreviewMime(stored.mimeType || att.mimeType);
       const url = URL.createObjectURL(stored.blob);
       const a = document.createElement('a');
       a.href = url;
       a.style.display = 'none';
-      if (openInTab) {
+      if (canPreviewInline) {
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
       } else {
@@ -357,7 +362,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), openInTab ? 60_000 : 10_000);
+      setTimeout(() => URL.revokeObjectURL(url), canPreviewInline ? 60_000 : 10_000);
     } catch {
       setFileAlert('تعذّر فتح أو تحميل المرفق من المخزن المحلي للمتصفح.');
     }
@@ -403,7 +408,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
 
       const attachmentsJson = serializeAttachmentsMeta(optimizedAttachments);
       const effectiveClientId = clientId || linkedCase?.clientId || '';
-      const firstFileName = optimizedAttachments[0]?.name || (!isEdit ? fileName.trim() : '');
+      const firstFileName = optimizedAttachments[0]?.name || fileName.trim();
       const clearOrOmit = () => (isEdit ? deleteField() : undefined);
 
       const payload: Record<string, unknown> = {

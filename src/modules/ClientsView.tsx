@@ -28,7 +28,7 @@ import {
   type ConflictMatch,
 } from '../lib/firestoreService';
 import { computeUnifiedFinancialTotals } from '../lib/exportUtils';
-import { canCreateClient, canEditClient, canSoftDelete } from '../lib/permissions';
+import { canCreateClient, canEditClient, canSoftDelete, canViewFinancials } from '../lib/permissions';
 import { ClientStatementModal } from '../components/ClientStatementModal';
 import {
   ConfirmActionModal,
@@ -137,8 +137,8 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     [data.opponents, search]
   );
 
-  const clientsPagination = usePagination(activeClients, 20);
-  const opponentsPagination = usePagination(activeOpponents, 20);
+  const clientsPagination = usePagination(activeClients, 20, `${search}|${typeFilter}`);
+  const opponentsPagination = usePagination(activeOpponents, 20, search);
 
   const openNewClientModal = () => {
     setEditingClient(null);
@@ -979,16 +979,17 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 <div className="text-slate-500">عدد الوكالات</div>
                 <div className="font-mono font-semibold mt-0.5">{clientDetailsStats.poas.length}</div>
               </div>
-              <div>
-                <div className="text-slate-500">الرصيد المتبقي</div>
-                <div className="font-mono font-semibold mt-0.5 text-[#9E4735] dark:text-[#DF8671]">
-                  {formatJod(clientDetailsStats.balance)}
+              {canViewFinancials(user) && (
+                <div>
+                  <div className="text-slate-500">الرصيد المتبقي</div>
+                  <div className="font-mono font-semibold mt-0.5 text-[#9E4735] dark:text-[#DF8671]">
+                    {formatJod(clientDetailsStats.balance)}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
-            {user.role !== 'associate_lawyer' &&
-              (user.role !== 'second_lawyer' || (user.scope === 'all_office' && user.canViewFinancials === true)) && (
+            {canViewFinancials(user) && (
               <div className="flex justify-end">
                 <button
                   type="button"
@@ -1019,7 +1020,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                         setSelectedClient(null);
                         onOpenCase(c.id);
                       }}
-                      className="w-full px-3.5 py-2.5 text-right hover:bg-[#EFE4D8]/65 dark:hover:bg-[#2F2731]/75/50 flex items-center justify-between text-xs cursor-pointer"
+                      className="w-full px-3.5 py-2.5 text-right hover:bg-[#EFE4D8]/65 dark:hover:bg-[#2F2731]/60 flex items-center justify-between text-xs cursor-pointer"
                     >
                       <span className="font-semibold text-slate-900 dark:text-white">{c.title}</span>
                       <span className="font-mono text-slate-500">{c.caseNumber} · {c.courtName}</span>

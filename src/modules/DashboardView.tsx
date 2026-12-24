@@ -161,7 +161,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     if (user.role !== 'owner') return false;
     const last = data.backupStatus?.lastBackupAt || data.settings?.lastBackupAt;
     if (!last) return true;
-    const diffDays = (Date.now() - new Date(last).getTime()) / (1000 * 60 * 60 * 24);
+    const lastMs = new Date(last).getTime();
+    if (Number.isNaN(lastMs)) return true;
+    const diffDays = (Date.now() - lastMs) / (1000 * 60 * 60 * 24);
     return diffDays > 7;
   }, [user.role, data.backupStatus?.lastBackupAt, data.settings?.lastBackupAt]);
 
@@ -291,7 +293,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               إدارة القضايا
             </button>
           )}
-          {user.role !== 'accountant' && (
+          {user.role !== 'accountant' && user.canUseAi !== false && (
             <button
               type="button"
               onClick={() => onNavigate('ai_assistant')}

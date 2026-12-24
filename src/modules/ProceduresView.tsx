@@ -74,7 +74,19 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({
       setFilter(navIntent.proceduresFilter);
     }
     if (navIntent.openCalculator) {
+      setFormError(null);
+      setActionError(null);
+      setEditingProc(null);
+      setCaseId(data.cases.find((c) => !c.isDeleted)?.id ?? '');
+      setProcedureType('appeal_deadline');
+      setTitle('');
+      setDescription('');
+      setDueDate(todayIso());
+      setStatus('pending');
+      setIsStatutoryDeadline(true);
+      setCalcStartDate(todayIso());
       setShowCalc(true);
+      setModalOpen(true);
     }
   }, [navIntentNonce, navIntent]);
 

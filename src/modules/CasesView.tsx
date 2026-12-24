@@ -92,7 +92,7 @@ import {
   serializeAttachmentsMeta,
   wouldAttachmentsFit,
 } from '../lib/localAttachmentsDb';
-import { isSafeHttpUrl } from '../lib/exportUtils';
+import { isSafeHttpUrl, isSafeInlinePreviewMime, roundJod } from '../lib/exportUtils';
 import { canAddCourtExpense, canCreateCase, canManageFinances, canSoftDelete, canViewFinancials } from '../lib/permissions';
 import {
   ConfirmActionModal,
@@ -253,7 +253,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
     [data.cases, search, statusFilter, typeFilter]
   );
 
-  const casesPagination = usePagination(filteredCases, 20);
+  const casesPagination = usePagination(filteredCases, 20, `${search}|${statusFilter}|${typeFilter}`);
 
   const currentCase = useMemo(
     () => data.cases.find((c) => c.id === selectedCaseId && !c.isDeleted) ?? null,
@@ -277,10 +277,20 @@ export const CasesView: React.FC<CasesViewProps> = ({
       .sort((a, b) => timestampToMillis(b.occurredAt) - timestampToMillis(a.occurredAt));
     const linkedPoa = currentCase.poaId ? data.poas.find((p) => p.id === currentCase.poaId) : null;
 
-    const agreedFromLedger = finances.filter((f) => f.entryType === 'fee_agreement').reduce((s, f) => s + f.amountJod, 0);
-    const agreed = agreedFromLedger > 0 ? agreedFromLedger : (currentCase.agreedFeesJod ?? 0);
-    const paid = finances.filter((f) => f.entryType === 'fee_payment').reduce((s, f) => s + f.amountJod, 0);
-    const expenses = finances.filter((f) => f.entryType === 'court_expense').reduce((s, f) => s + f.amountJod, 0);
+    const agreedFromLedger = roundJod(
+      finances.filter((f) => f.entryType === 'fee_agreement').reduce((s, f) => s + f.amountJod, 0)
+    );
+    const agreed = agreedFromLedger > 0 ? agreedFromLedger : roundJod(currentCase.agreedFeesJod ?? 0);
+    const grossPaid = roundJod(
+      finances.filter((f) => f.entryType === 'fee_payment').reduce((s, f) => s + f.amountJod, 0)
+    );
+    const refunds = roundJod(
+      finances.filter((f) => f.entryType === 'refund').reduce((s, f) => s + f.amountJod, 0)
+    );
+    const paid = roundJod(grossPaid - refunds);
+    const expenses = roundJod(
+      finances.filter((f) => f.entryType === 'court_expense').reduce((s, f) => s + f.amountJod, 0)
+    );
 
     return { hearings, procedures, documents, judgments, notes, finances, timeline, linkedPoa, agreed, paid, expenses };
   }, [currentCase, data]);
@@ -673,11 +683,12 @@ export const CasesView: React.FC<CasesViewProps> = ({
         setDocNotice(`الملف «${att.name}» محفوظ محلياً على الجهاز الذي رُفع منه فقط.`);
         return;
       }
+      const canPreviewInline = !download && isSafeInlinePreviewMime(stored.mimeType || att.mimeType);
       const url = URL.createObjectURL(stored.blob);
       const a = document.createElement('a');
       a.href = url;
       a.style.display = 'none';
-      if (download) {
+      if (!canPreviewInline) {
         a.download = stored.name || att.name;
       } else {
         a.target = '_blank';
@@ -686,7 +697,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      window.setTimeout(() => URL.revokeObjectURL(url), download ? 10_000 : 60_000);
+      window.setTimeout(() => URL.revokeObjectURL(url), canPreviewInline ? 60_000 : 10_000);
     } catch {
       setDocNotice('تعذّر فتح أو تحميل المرفق من المخزن المحلي للمتصفح.');
     }
@@ -996,8 +1007,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
     e.preventDefault();
     if (!currentCase) return;
     const numericAmount = Number(fAmount);
-    if (!Number.isFinite(numericAmount) || numericAmount < 0 || numericAmount > 100000000) {
-      setSubFormError('يُرجى إدخال مبلغ صحيح بين 0 و 100,000,000 دينار أردني.');
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0 || numericAmount > 100000000) {
+      setSubFormError('يُرجى إدخال مبلغ صحيح أكبر من صفر وحتى 100,000,000 دينار أردني.');
       return;
     }
     if (!fDesc.trim()) {
@@ -1019,7 +1030,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
           caseNumberSnapshot: currentCase.caseNumber,
           clientId: currentCase.clientId,
           clientNameSnapshot: currentCase.clientNameSnapshot,
-          amountJod: Number(fAmount),
+          amountJod: roundJod(numericAmount),
           entryDate: todayIso(),
           paymentMethod: fMethod,
           receiptNumber: cleanText(fReceipt, 60),
@@ -1279,7 +1290,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                   توليد لائحة عدلية
                 </button>
               )}
-              {user.role !== 'accountant' && (
+              {user.role !== 'accountant' && user.canUseAi !== false && (
                 <button
                   type="button"
                   onClick={() => onOpenAiForCase(currentCase.id)}
@@ -1347,7 +1358,9 @@ export const CasesView: React.FC<CasesViewProps> = ({
                 <div><span className="text-slate-500">مستوى السرية:</span> <strong>{CONFIDENTIALITY_LABELS[currentCase.confidentialityLevel]}</strong></div>
                 <div><span className="text-slate-500">الوكالة المرتبطة:</span> <strong className="font-mono">{caseRelated.linkedPoa ? `${caseRelated.linkedPoa.poaNumber} (${caseRelated.linkedPoa.notaryOffice})` : 'غير مرتبطة'}</strong></div>
                 <div><span className="text-slate-500">قيمة المطالبة:</span> <strong className="font-mono">{formatJod(currentCase.claimAmountJod)}</strong></div>
-                <div><span className="text-slate-500">الأتعاب المتفق عليها:</span> <strong className="font-mono">{formatJod(caseRelated.agreed)}</strong></div>
+                {canViewFinancials(user) && (
+                  <div><span className="text-slate-500">الأتعاب المتفق عليها:</span> <strong className="font-mono">{formatJod(caseRelated.agreed)}</strong></div>
+                )}
               </div>
               <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
                 <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">ملخص الوقائع والطلبات</div>
@@ -1376,12 +1389,14 @@ export const CasesView: React.FC<CasesViewProps> = ({
                   <span className="text-slate-500">الأحكام الصادرة</span>
                   <span className="font-mono font-semibold">{caseRelated.judgments.length}</span>
                 </div>
-                {(user.role === 'owner' || user.role === 'secretary' || canViewFinancials(user)) && (
+                {(canViewFinancials(user) || (user.role === 'secretary' && user.scope === 'all_office')) && (
                   <>
-                    <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                      <span className="text-slate-500">المقبوض من الأتعاب</span>
-                      <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">{formatJod(caseRelated.paid)}</span>
-                    </div>
+                    {canViewFinancials(user) && (
+                      <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+                        <span className="text-slate-500">صافي المقبوض من الأتعاب</span>
+                        <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">{formatJod(caseRelated.paid)}</span>
+                      </div>
+                    )}
                     <div className="flex justify-between py-1.5">
                       <span className="text-slate-500">المصاريف القضائية</span>
                       <span className="font-mono font-semibold">{formatJod(caseRelated.expenses)}</span>

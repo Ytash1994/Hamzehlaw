@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '../lib/firebase';
 import {
   Activity,
   AlertTriangle,
@@ -23,25 +25,25 @@ interface HealthPayload {
   ok: boolean;
   status: 'healthy' | 'degraded';
   service: string;
-  uptimeSeconds: number;
+  uptimeSeconds?: number;
   timestamp: string;
-  memoryMb: {
+  memoryMb?: {
     rss: number;
     heapUsed: number;
     heapTotal: number;
   };
-  checks: {
+  checks?: {
     firebaseConfigLoaded: boolean;
     geminiConfigured: boolean;
     sentryEnabled: boolean;
     geminiCircuitBreaker: 'closed' | 'open' | 'half_open';
   };
-  caches: {
+  caches?: {
     aiResponse: CacheStat;
     authSession: CacheStat;
     knownParties: CacheStat;
   };
-  rateLimiterActiveUsers: number;
+  rateLimiterActiveUsers?: number;
 }
 
 function formatUptime(totalSeconds: number): string {
@@ -70,12 +72,30 @@ export function HealthCheckView() {
   const [error, setError] = useState<string | null>(null);
   const [autoRefresh, setAutoRefresh] = useState<boolean>(false);
 
+  const abortRef = useRef<AbortController | null>(null);
+
   const fetchHealth = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
     setError(null);
     const startedAt = performance.now();
     try {
-      const res = await fetch('/api/health', { cache: 'no-store' });
+      const headers: Record<string, string> = {};
+      if (auth.currentUser) {
+        try {
+          const token = await auth.currentUser.getIdToken();
+          if (token) headers.Authorization = `Bearer ${token}`;
+        } catch {
+          // Proceed with basic public liveness check
+        }
+      }
+      const res = await fetch('/api/health', {
+        cache: 'no-store',
+        headers,
+        signal: controller.signal,
+      });
       const elapsed = Math.round(performance.now() - startedAt);
       setLatencyMs(elapsed);
       if (!res.ok) {
@@ -84,14 +104,23 @@ export function HealthCheckView() {
       const data = (await res.json()) as HealthPayload;
       setHealth(data);
     } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : 'تعذّر الاتصال بالخادم.');
     } finally {
-      setLoading(false);
+      if (abortRef.current === controller) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    void fetchHealth();
+    const unsub = onAuthStateChanged(auth, () => {
+      void fetchHealth();
+    });
+    return () => {
+      unsub();
+      abortRef.current?.abort();
+    };
   }, [fetchHealth]);
 
   useEffect(() => {
@@ -200,7 +229,7 @@ export function HealthCheckView() {
                   <Server className="w-4 h-4 text-[#9E4735]" />
                 </div>
                 <div className="text-base font-bold text-[#2D221E] dark:text-[#F4ECE7]">
-                  {formatUptime(health.uptimeSeconds)}
+                  {typeof health.uptimeSeconds === 'number' ? formatUptime(health.uptimeSeconds) : 'محمية بصلاحية الإدارة'}
                 </div>
                 <p className="text-[11px] text-[#6E5F5A] dark:text-[#B6A69E]" dir="ltr">
                   {health.timestamp}
@@ -213,14 +242,26 @@ export function HealthCheckView() {
                   <Cpu className="w-4 h-4 text-[#9E4735]" />
                 </div>
                 <div className="text-base font-bold text-[#2D221E] dark:text-[#F4ECE7]" dir="ltr">
-                  {health.memoryMb.heapUsed} MB / {health.memoryMb.heapTotal} MB
+                  {health.memoryMb
+                    ? `${health.memoryMb.heapUsed} MB / ${health.memoryMb.heapTotal} MB`
+                    : '—'}
                 </div>
                 <p className="text-[11px] text-[#6E5F5A] dark:text-[#B6A69E]">
-                  إجمالي RSS: {health.memoryMb.rss} MB · مستخدمو AI النشطون: {health.rateLimiterActiveUsers}
+                  {health.memoryMb
+                    ? `إجمالي RSS: ${health.memoryMb.rss} MB · مستخدمو AI النشطون: ${health.rateLimiterActiveUsers ?? 0}`
+                    : 'سجّل الدخول بحساب المالك أو المحامي الأول لعرض المؤشرات التفصيلية.'}
                 </p>
               </div>
             </div>
 
+            {!health.checks && (
+              <div className="clay-card p-4 text-xs text-[#6E5F5A] dark:text-[#B6A69E] flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#9E4735] shrink-0" />
+                <span>المؤشرات التشغيلية التفصيلية محمية وتظهر فقط بعد تسجيل الدخول بحساب المالك أو المحامي الأول.</span>
+              </div>
+            )}
+
+            {health.checks && (
             <div className="clay-card p-5 space-y-4">
               <div className="flex items-center gap-2 text-sm font-bold text-[#2D221E] dark:text-[#F4ECE7]">
                 <ShieldCheck className="w-4 h-4 text-[#9E4735]" />
@@ -257,7 +298,9 @@ export function HealthCheckView() {
                 </div>
               </div>
             </div>
+            )}
 
+            {health.caches && (
             <div className="clay-card p-5 space-y-4">
               <div className="flex items-center gap-2 text-sm font-bold text-[#2D221E] dark:text-[#F4ECE7]">
                 <Database className="w-4 h-4 text-[#9E4735]" />
@@ -294,6 +337,7 @@ export function HealthCheckView() {
                 ))}
               </div>
             </div>
+            )}
           </>
         )}
       </div>

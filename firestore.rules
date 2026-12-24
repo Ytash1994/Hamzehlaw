@@ -185,6 +185,11 @@ service cloud.firestore {
       return isBootstrappedOwner() || (u.size() > 0 && u.role in ['owner', 'senior_lawyer', 'second_lawyer', 'associate_lawyer']);
     }
 
+    function parentCaseIsNotOwnerOnly(caseId) {
+      let p = /databases/$(database)/documents/cases/$(caseId);
+      return !(caseId is string) || caseId == '' || !exists(p) || get(p).data.confidentialityLevel != 'owner_only';
+    }
+
     function ledgerHasActiveCase(prefix, partyId, caseId, lawyerId) {
       let l = getAfter(/databases/$(database)/documents/party_assignment_ledgers/$(prefix + partyId)).data;
       return l.lastCaseId == caseId &&
@@ -1379,8 +1384,11 @@ service cloud.firestore {
 
     match /hearings/{hearingId} {
       allow get: if isValidId(hearingId) && (
-        isOfficeWideLegal() || isOfficeWideSecretary() ||
-        (isScopedLegalReader() && existing().assignedLawyerId == request.auth.uid)
+        isOwner() ||
+        ((resource == null || parentCaseIsNotOwnerOnly(existing().caseId)) && (
+          isOfficeWideLegal() || isOfficeWideSecretary() ||
+          (isScopedLegalReader() && resource != null && existing().assignedLawyerId == request.auth.uid)
+        ))
       );
       allow list: if (
         isOfficeWideLegal() || isOfficeWideSecretary() ||
@@ -1388,22 +1396,29 @@ service cloud.firestore {
       );
       allow create: if isValidId(hearingId) && isValidHearing(incoming()) && (
         isOwner() ||
-        ((isOfficeWideLegal() || isOfficeWideSecretary()) && incoming().createdBy == request.auth.uid) ||
-        (isScopedLegalReader() && incoming().createdBy == request.auth.uid && incoming().assignedLawyerId == request.auth.uid)
+        (parentCaseIsNotOwnerOnly(incoming().caseId) && (
+          ((isOfficeWideLegal() || isOfficeWideSecretary()) && incoming().createdBy == request.auth.uid) ||
+          (isScopedLegalReader() && incoming().createdBy == request.auth.uid && incoming().assignedLawyerId == request.auth.uid)
+        ))
       );
       allow update: if isValidId(hearingId) && isValidHearing(incoming()) && (
         isOwner() ||
-        (incoming().createdBy == existing().createdBy && isOfficeWideSenior()) ||
-        (incoming().createdBy == existing().createdBy && (isOfficeWideLegal() || isOfficeWideSecretary()) && incoming().isDeleted == existing().isDeleted) ||
-        (incoming().createdBy == existing().createdBy && isScopedLegalReader() && existing().assignedLawyerId == request.auth.uid && incoming().isDeleted == existing().isDeleted)
+        (parentCaseIsNotOwnerOnly(existing().caseId) && parentCaseIsNotOwnerOnly(incoming().caseId) && (
+          (incoming().createdBy == existing().createdBy && isOfficeWideSenior()) ||
+          (incoming().createdBy == existing().createdBy && (isOfficeWideLegal() || isOfficeWideSecretary()) && incoming().isDeleted == existing().isDeleted) ||
+          (incoming().createdBy == existing().createdBy && isScopedLegalReader() && existing().assignedLawyerId == request.auth.uid && incoming().isDeleted == existing().isDeleted)
+        ))
       );
       allow delete: if isValidId(hearingId) && isOwner() && existing().isDeleted == true;
     }
 
     match /procedures/{procedureId} {
       allow get: if isValidId(procedureId) && (
-        isOfficeWideLegal() || isOfficeWideSecretary() ||
-        (isScopedLegalReader() && existing().assignedLawyerId == request.auth.uid)
+        isOwner() ||
+        ((resource == null || parentCaseIsNotOwnerOnly(existing().caseId)) && (
+          isOfficeWideLegal() || isOfficeWideSecretary() ||
+          (isScopedLegalReader() && resource != null && existing().assignedLawyerId == request.auth.uid)
+        ))
       );
       allow list: if (
         isOfficeWideLegal() || isOfficeWideSecretary() ||
@@ -1411,14 +1426,18 @@ service cloud.firestore {
       );
       allow create: if isValidId(procedureId) && isValidProcedure(incoming()) && (
         isOwner() ||
-        ((isOfficeWideLegal() || isOfficeWideSecretary()) && incoming().createdBy == request.auth.uid) ||
-        (isScopedLegalReader() && incoming().createdBy == request.auth.uid && incoming().assignedLawyerId == request.auth.uid)
+        (parentCaseIsNotOwnerOnly(incoming().caseId) && (
+          ((isOfficeWideLegal() || isOfficeWideSecretary()) && incoming().createdBy == request.auth.uid) ||
+          (isScopedLegalReader() && incoming().createdBy == request.auth.uid && incoming().assignedLawyerId == request.auth.uid)
+        ))
       );
       allow update: if isValidId(procedureId) && isValidProcedure(incoming()) && (
         isOwner() ||
-        (incoming().createdBy == existing().createdBy && isOfficeWideSenior()) ||
-        (incoming().createdBy == existing().createdBy && (isOfficeWideLegal() || isOfficeWideSecretary()) && incoming().isDeleted == existing().isDeleted) ||
-        (incoming().createdBy == existing().createdBy && isScopedLegalReader() && existing().assignedLawyerId == request.auth.uid && incoming().isDeleted == existing().isDeleted)
+        (parentCaseIsNotOwnerOnly(existing().caseId) && parentCaseIsNotOwnerOnly(incoming().caseId) && (
+          (incoming().createdBy == existing().createdBy && isOfficeWideSenior()) ||
+          (incoming().createdBy == existing().createdBy && (isOfficeWideLegal() || isOfficeWideSecretary()) && incoming().isDeleted == existing().isDeleted) ||
+          (incoming().createdBy == existing().createdBy && isScopedLegalReader() && existing().assignedLawyerId == request.auth.uid && incoming().isDeleted == existing().isDeleted)
+        ))
       );
       allow delete: if isValidId(procedureId) && isOwner() && existing().isDeleted == true;
     }
@@ -1455,8 +1474,11 @@ service cloud.firestore {
 
     match /judgments/{judgmentId} {
       allow get: if isValidId(judgmentId) && (
-        isOfficeWideLegal() || isOfficeWideSecretary() ||
-        (isScopedLegalReader() && existing().assignedLawyerId == request.auth.uid)
+        isOwner() ||
+        ((resource == null || parentCaseIsNotOwnerOnly(existing().caseId)) && (
+          isOfficeWideLegal() || isOfficeWideSecretary() ||
+          (isScopedLegalReader() && resource != null && existing().assignedLawyerId == request.auth.uid)
+        ))
       );
       allow list: if (
         isOfficeWideLegal() || isOfficeWideSecretary() ||
@@ -1464,13 +1486,17 @@ service cloud.firestore {
       );
       allow create: if isValidId(judgmentId) && isValidJudgment(incoming()) && (
         isOwner() ||
-        (isOfficeWideLegal() && incoming().createdBy == request.auth.uid) ||
-        ((isAssociateLawyer() || (isSecondLawyer() && !hasAllOfficeScope())) && incoming().createdBy == request.auth.uid && incoming().assignedLawyerId == request.auth.uid)
+        (parentCaseIsNotOwnerOnly(incoming().caseId) && (
+          (isOfficeWideLegal() && incoming().createdBy == request.auth.uid) ||
+          ((isAssociateLawyer() || (isSecondLawyer() && !hasAllOfficeScope())) && incoming().createdBy == request.auth.uid && incoming().assignedLawyerId == request.auth.uid)
+        ))
       );
       allow update: if isValidId(judgmentId) && isValidJudgment(incoming()) && (
         isOwner() ||
-        (incoming().createdBy == existing().createdBy && isOfficeWideSenior()) ||
-        (incoming().createdBy == existing().createdBy && isOfficeWideLegal() && incoming().isDeleted == existing().isDeleted)
+        (parentCaseIsNotOwnerOnly(existing().caseId) && parentCaseIsNotOwnerOnly(incoming().caseId) && (
+          (incoming().createdBy == existing().createdBy && isOfficeWideSenior()) ||
+          (incoming().createdBy == existing().createdBy && isOfficeWideLegal() && incoming().isDeleted == existing().isDeleted)
+        ))
       );
       allow delete: if isValidId(judgmentId) && isOwner() && existing().isDeleted == true;
     }
@@ -1505,14 +1531,23 @@ service cloud.firestore {
 
     match /case_timeline/{eventId} {
       allow get: if isValidId(eventId) && (
-        isOfficeWideLegal() || isOfficeWideSecretary() ||
-        (isScopedLegalReader() && existing().assignedLawyerId == request.auth.uid)
+        isOwner() ||
+        ((resource == null || parentCaseIsNotOwnerOnly(existing().caseId)) && (
+          isOfficeWideLegal() || isOfficeWideSecretary() ||
+          (isScopedLegalReader() && resource != null && existing().assignedLawyerId == request.auth.uid)
+        ))
       );
       allow list: if (
         isOfficeWideLegal() || isOfficeWideSecretary() ||
         (isScopedLegalReader() && resource.data.assignedLawyerId == request.auth.uid)
       );
-      allow create: if isValidId(eventId) && isActiveMember() && isValidTimelineEvent(incoming());
+      allow create: if isValidId(eventId) && isValidTimelineEvent(incoming()) && (
+        isOwner() ||
+        (parentCaseIsNotOwnerOnly(incoming().caseId) && (
+          isOfficeWideLegal() || isOfficeWideSecretary() || isOfficeWideAccountant() ||
+          (isScopedLegalReader() && incoming().assignedLawyerId == request.auth.uid)
+        ))
+      );
       allow update, delete: if false;
     }
 
@@ -1582,7 +1617,10 @@ service cloud.firestore {
     match /ai_interactions/{interactionId} {
       allow get: if isValidId(interactionId) && (isOwner() || (isActiveMember() && existing().userId == request.auth.uid));
       allow list: if isOwner() || (isActiveMember() && resource.data.userId == request.auth.uid);
-      allow create: if isValidId(interactionId) && (isLawyer() || isSecretary()) && isValidAiInteraction(incoming());
+      allow create: if isValidId(interactionId) && isValidAiInteraction(incoming()) && (
+        isOwner() ||
+        ((isLawyer() || isSecretary()) && (!('canUseAi' in activeUser()) || activeUser().canUseAi == true))
+      );
       allow update: if false;
       allow delete: if isValidId(interactionId) && isOwner();
     }

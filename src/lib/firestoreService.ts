@@ -960,15 +960,26 @@ export async function loadOfficeDataSlices(
           partial.timeline = [];
           return;
         }
-        // Single-field orderBy when unscoped (no composite index required); bounded limit when scoped
         const timelineConstraints: QueryConstraint[] = isScopedToAssigned
-          ? [where('assignedLawyerId', '==', uid), limit(timelineLimit)]
+          ? [where('assignedLawyerId', '==', uid), orderBy('occurredAt', 'desc'), limit(timelineLimit)]
           : [orderBy('occurredAt', 'desc'), limit(timelineLimit)];
-        const timeline = await fetchBoundedCollectionFromDb<CaseTimelineEvent>(
-          firestoreInstance,
-          'case_timeline',
-          timelineConstraints
-        );
+        let timeline: CaseTimelineEvent[];
+        try {
+          timeline = await fetchBoundedCollectionFromDb<CaseTimelineEvent>(
+            firestoreInstance,
+            'case_timeline',
+            timelineConstraints
+          );
+        } catch {
+          // Graceful fallback if composite index is still building in Firestore
+          timeline = await fetchBoundedCollectionFromDb<CaseTimelineEvent>(
+            firestoreInstance,
+            'case_timeline',
+            isScopedToAssigned
+              ? [where('assignedLawyerId', '==', uid), limit(timelineLimit)]
+              : [limit(timelineLimit)]
+          );
+        }
         partial.timeline = [...timeline].sort(
           (a, b) => timestampToMillis(b.occurredAt) - timestampToMillis(a.occurredAt)
         );
@@ -1041,12 +1052,23 @@ export async function loadOfficeDataSlices(
         const aiConstraints: QueryConstraint[] =
           role === 'owner'
             ? [orderBy('createdAt', 'desc'), limit(aiInteractionsLimit)]
-            : [where('userId', '==', uid), limit(aiInteractionsLimit)];
-        const aiInteractions = await fetchBoundedCollectionFromDb<AiInteraction>(
-          firestoreInstance,
-          'ai_interactions',
-          aiConstraints
-        );
+            : [where('userId', '==', uid), orderBy('createdAt', 'desc'), limit(aiInteractionsLimit)];
+        let aiInteractions: AiInteraction[];
+        try {
+          aiInteractions = await fetchBoundedCollectionFromDb<AiInteraction>(
+            firestoreInstance,
+            'ai_interactions',
+            aiConstraints
+          );
+        } catch {
+          aiInteractions = await fetchBoundedCollectionFromDb<AiInteraction>(
+            firestoreInstance,
+            'ai_interactions',
+            role === 'owner'
+              ? [limit(aiInteractionsLimit)]
+              : [where('userId', '==', uid), limit(aiInteractionsLimit)]
+          );
+        }
         partial.aiInteractions = [...aiInteractions].sort(
           (a, b) => timestampToMillis(b.createdAt) - timestampToMillis(a.createdAt)
         );
@@ -1967,7 +1989,9 @@ export async function buildBackupFile(
   exportedAt: string;
   verified: true;
 }> {
-  assertOwnerBackupAuthority(actor, 'backup');
+  if (!actor || !actor.isActive || actor.role !== 'owner') {
+    throw new Error('تصدير أرشيف إنهاء خدمة العضو محصور بمدير النظام (Owner) فقط.');
+  }
   const firestoreInstance = options?.dbInstance ?? db;
   const mode: BackupMode = options?.mode ?? 'manual';
 
@@ -3330,7 +3354,7 @@ export async function loadRecentBackupRuns(
     return [];
   }
   const safeLimit = Math.max(1, maxCount);
-  const rows = await fetchCollectionFromDb<BackupRunRecord>(firestoreInstance, 'backup_runs', [
+  const rows = await fetchBoundedCollectionFromDb<BackupRunRecord>(firestoreInstance, 'backup_runs', [
     orderBy('startedAtMs', 'desc'),
     limit(safeLimit),
   ]);
@@ -3791,7 +3815,18 @@ export async function restoreCompleteBackup(
         : typeof rawInvite.email === 'string' && rawInvite.email.trim()
           ? rawInvite.email.trim().toLowerCase()
           : '';
-    if (!inviteId) continue;
+    if (
+      !inviteId ||
+      inviteId.length > 160 ||
+      inviteId.includes('/') ||
+      inviteId.includes('\\') ||
+      inviteId === '.' ||
+      inviteId === '..' ||
+      inviteId.includes('..')
+    ) {
+      invitesSkipped += 1;
+      continue;
+    }
     const targetRef = doc(firestoreInstance, 'user_invites', inviteId);
     const existing = await getDoc(targetRef);
     if (existing.exists() && mode === 'skip_existing') {
@@ -4030,7 +4065,9 @@ export async function loadUserOffboardingInventory(
   targetUid: string,
   firestoreInstance: Firestore = db
 ): Promise<UserOffboardingInventory> {
-  assertOwnerBackupAuthority(actor, 'backup');
+  if (!actor || !actor.isActive || actor.role !== 'owner') {
+    throw new Error('عملية جرد وإنهاء خدمة الأعضاء محصورة بمدير النظام (Owner) فقط.');
+  }
   const [source, aiInteractions] = await Promise.all([
     exportFreshBackupSourceFromDb(actor, firestoreInstance),
     fetchCollectionFromDb<AiInteraction>(firestoreInstance, 'ai_interactions', [
@@ -4064,7 +4101,9 @@ export async function exportUserOffboardingArchive(
   totalRecords: number;
   attachmentsCount: number;
 }> {
-  assertOwnerBackupAuthority(actor, 'backup');
+  if (!actor || !actor.isActive || actor.role !== 'owner') {
+    throw new Error('تصدير أرشيف إنهاء خدمة العضو محصور بمدير النظام (Owner) فقط.');
+  }
   const localAttachments: ExportedAttachmentBlob[] = [];
   const seenAttachmentIds = new Set<string>();
 
@@ -4371,7 +4410,63 @@ export async function executeUserOffboarding(params: {
     purgedCases += 1;
   }
 
-  // 3. Soft-delete non-deleted exclusive records first (required by firestore.rules before delete), then purge all
+  // 3. Soft-delete non-deleted exclusive records first (required by firestore.rules before delete), then purge all.
+  // CRITICAL SAFETY: Never delete records belonging to OTHER lawyers' preserved cases (or tasks assigned to other users).
+  // Re-attribute preserved records to `actor.uid` instead of destroying office data.
+  const ownedCaseIds = new Set(inventory.casesOwnedByTarget.map((c) => c.id));
+  const isSafeToPurgeCaseLinked = <T extends { caseId?: string }>(item: T): boolean =>
+    !item.caseId || ownedCaseIds.has(item.caseId);
+
+  const docsToPurge = inventory.documents.filter(isSafeToPurgeCaseLinked);
+  const docsToPreserve = inventory.documents.filter((item) => !isSafeToPurgeCaseLinked(item));
+  const hearingsToPurge = inventory.hearings.filter(isSafeToPurgeCaseLinked);
+  const hearingsToPreserve = inventory.hearings.filter((item) => !isSafeToPurgeCaseLinked(item));
+  const proceduresToPurge = inventory.procedures.filter(isSafeToPurgeCaseLinked);
+  const proceduresToPreserve = inventory.procedures.filter((item) => !isSafeToPurgeCaseLinked(item));
+  const judgmentsToPurge = inventory.judgments.filter(isSafeToPurgeCaseLinked);
+  const judgmentsToPreserve = inventory.judgments.filter((item) => !isSafeToPurgeCaseLinked(item));
+  const notesToPurge = inventory.caseNotes.filter(isSafeToPurgeCaseLinked);
+  const notesToPreserve = inventory.caseNotes.filter((item) => !isSafeToPurgeCaseLinked(item));
+  const tasksToPurge = inventory.tasks.filter(
+    (t) => isSafeToPurgeCaseLinked(t) && t.assignedToUserId === targetUser.uid
+  );
+  const tasksToPreserve = inventory.tasks.filter(
+    (t) => !isSafeToPurgeCaseLinked(t) || t.assignedToUserId !== targetUser.uid
+  );
+  const financesToPurge = inventory.financialEntries.filter(isSafeToPurgeCaseLinked);
+  const financesToPreserve = inventory.financialEntries.filter((item) => !isSafeToPurgeCaseLinked(item));
+
+  const preserveChildOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+  const queuePreserveCreatedBy = (
+    colName: string,
+    items: Array<{ id: string; createdBy?: string; assignedLawyerId?: string }>
+  ) => {
+    for (const item of items) {
+      const updates: Record<string, unknown> = { updatedAt: serverTimestamp() };
+      if (item.createdBy === targetUser.uid) updates.createdBy = actor.uid;
+      if (item.assignedLawyerId === targetUser.uid) updates.assignedLawyerId = actor.uid;
+      preserveChildOps.push((batch) => batch.update(doc(firestoreInstance, colName, item.id), updates));
+    }
+  };
+  queuePreserveCreatedBy('documents', docsToPreserve);
+  queuePreserveCreatedBy('hearings', hearingsToPreserve);
+  queuePreserveCreatedBy('procedures', proceduresToPreserve);
+  queuePreserveCreatedBy('judgments', judgmentsToPreserve);
+  queuePreserveCreatedBy('case_notes', notesToPreserve);
+  queuePreserveCreatedBy('financial_entries', financesToPreserve);
+  for (const t of tasksToPreserve) {
+    const updates: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (t.assignedByUserId === targetUser.uid) updates.assignedByUserId = actor.uid;
+    if (t.assignedToUserId === targetUser.uid) {
+      updates.assignedToUserId = actor.uid;
+      updates.assignedToName = actor.fullName;
+    }
+    preserveChildOps.push((batch) => batch.update(doc(firestoreInstance, 'tasks', t.id), updates));
+  }
+  if (preserveChildOps.length > 0) {
+    await commitBatchedOperations(firestoreInstance, preserveChildOps);
+  }
+
   const nowIso = new Date().toISOString();
   const softDeleteOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
   const hardDeleteOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
@@ -4395,13 +4490,13 @@ export async function executeUserOffboarding(params: {
     }
   };
 
-  queueSoftAndDelete('documents', inventory.documents, true);
-  queueSoftAndDelete('hearings', inventory.hearings, false);
-  queueSoftAndDelete('procedures', inventory.procedures, false);
-  queueSoftAndDelete('judgments', inventory.judgments, false);
-  queueSoftAndDelete('case_notes', inventory.caseNotes, false);
-  queueSoftAndDelete('tasks', inventory.tasks, false);
-  queueSoftAndDelete('financial_entries', inventory.financialEntries, true);
+  queueSoftAndDelete('documents', docsToPurge, true);
+  queueSoftAndDelete('hearings', hearingsToPurge, false);
+  queueSoftAndDelete('procedures', proceduresToPurge, false);
+  queueSoftAndDelete('judgments', judgmentsToPurge, false);
+  queueSoftAndDelete('case_notes', notesToPurge, false);
+  queueSoftAndDelete('tasks', tasksToPurge, false);
+  queueSoftAndDelete('financial_entries', financesToPurge, true);
   queueSoftAndDelete('clients', inventory.exclusiveClients, true);
   queueSoftAndDelete('opponents', inventory.exclusiveOpponents, false);
   queueSoftAndDelete('power_of_attorneys', inventory.exclusivePoas, false);
@@ -4422,8 +4517,8 @@ export async function executeUserOffboarding(params: {
   }
   await commitBatchedOperations(firestoreInstance, hardDeleteOps);
 
-  // Clean up local binary attachments for deleted documents
-  for (const d of inventory.documents) {
+  // Clean up local binary attachments ONLY for actually deleted documents
+  for (const d of docsToPurge) {
     if (!d.attachmentsJson) continue;
     for (const att of parseAttachmentsJson(d.attachmentsJson)) {
       if (att.storageKind === 'local_device') {
@@ -4432,14 +4527,14 @@ export async function executeUserOffboarding(params: {
     }
   }
 
-  const purgedDocuments = inventory.documents.length;
+  const purgedDocuments = docsToPurge.length;
   const purgedOtherRecords =
-    inventory.hearings.length +
-    inventory.procedures.length +
-    inventory.judgments.length +
-    inventory.caseNotes.length +
-    inventory.tasks.length +
-    inventory.financialEntries.length +
+    hearingsToPurge.length +
+    proceduresToPurge.length +
+    judgmentsToPurge.length +
+    notesToPurge.length +
+    tasksToPurge.length +
+    financesToPurge.length +
     inventory.exclusiveClients.length +
     inventory.exclusiveOpponents.length +
     inventory.exclusivePoas.length +
@@ -4448,7 +4543,14 @@ export async function executeUserOffboarding(params: {
     inventory.casesCreatedOnlyByTarget.length +
     inventory.sharedClients.length +
     inventory.sharedOpponents.length +
-    inventory.sharedPoas.length;
+    inventory.sharedPoas.length +
+    docsToPreserve.length +
+    hearingsToPreserve.length +
+    proceduresToPreserve.length +
+    judgmentsToPreserve.length +
+    notesToPreserve.length +
+    tasksToPreserve.length +
+    financesToPreserve.length;
 
   await logAudit(
     actor,
