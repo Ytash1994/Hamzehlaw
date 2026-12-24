@@ -734,7 +734,7 @@ function AppContent() {
           <PoaView
             user={userProfile}
             data={data}
-            onRefresh={() => handleModuleRefresh('poa')}
+            onRefresh={(slices) => handleModuleRefresh('poa', slices)}
             navIntent={navIntent}
             navIntentNonce={navIntentNonce}
           />

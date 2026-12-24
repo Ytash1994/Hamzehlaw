@@ -93,7 +93,15 @@ import {
   wouldAttachmentsFit,
 } from '../lib/localAttachmentsDb';
 import { isSafeHttpUrl, isSafeInlinePreviewMime, roundJod } from '../lib/exportUtils';
-import { canAddCourtExpense, canCreateCase, canManageFinances, canSoftDelete, canViewFinancials } from '../lib/permissions';
+import {
+  canAddCourtExpense,
+  canCreateCase,
+  canCreateClient,
+  canManageFinances,
+  canManagePoas,
+  canSoftDelete,
+  canViewFinancials,
+} from '../lib/permissions';
 import {
   ConfirmActionModal,
   EmptyState,
@@ -105,6 +113,11 @@ import {
   usePagination,
 } from '../components/UiPrimitives';
 import { FileAutofillPanel } from '../components/FileAutofillPanel';
+import {
+  QuickAddClientModal,
+  QuickAddOpponentModal,
+  QuickAddPoaModal,
+} from '../components/QuickAddPartyModals';
 import { parseCaseAutofill } from '../lib/localDocParser';
 
 interface CasesViewProps {
@@ -225,8 +238,25 @@ export const CasesView: React.FC<CasesViewProps> = ({
   const [fReceipt, setFReceipt] = useState('');
   const [fDesc, setFDesc] = useState('');
 
+  // Quick-add nested modals & search inside Case Create/Edit Modal
+  const [quickModal, setQuickModal] = useState<'client' | 'opponent' | 'poa' | null>(null);
+  const [quickOpponentInitialName, setQuickOpponentInitialName] = useState('');
+  const [opponentSearch, setOpponentSearch] = useState('');
+
   const activeClients = useMemo(() => data.clients.filter((c) => !c.isDeleted), [data.clients]);
   const activeOpponents = useMemo(() => data.opponents.filter((o) => !o.isDeleted), [data.opponents]);
+  const filteredModalOpponents = useMemo(() => {
+    if (!opponentSearch.trim()) return activeOpponents;
+    const q = normalizeArabic(opponentSearch);
+    const raw = opponentSearch.trim();
+    return activeOpponents.filter(
+      (o) =>
+        normalizeArabic(o.fullName).includes(q) ||
+        (o.nationalOrCommercialId ?? '').includes(raw) ||
+        (o.phone ?? '').includes(raw)
+    );
+  }, [activeOpponents, opponentSearch]);
+  const canQuickAddOpponent = user.role !== 'accountant';
   const lawyers = useMemo(
     () =>
       data.users.filter(
@@ -318,6 +348,9 @@ export const CasesView: React.FC<CasesViewProps> = ({
     setFactsSummary('');
     setCaseSyncError(null);
     setSyncBaseCase(undefined);
+    setQuickModal(null);
+    setQuickOpponentInitialName('');
+    setOpponentSearch('');
     setCaseModalOpen(true);
   };
 
@@ -357,6 +390,9 @@ export const CasesView: React.FC<CasesViewProps> = ({
     setFactsSummary(c.factsSummary ?? '');
     setCaseSyncError(null);
     setSyncBaseCase(undefined);
+    setQuickModal(null);
+    setQuickOpponentInitialName('');
+    setOpponentSearch('');
     setCaseModalOpen(true);
   };
 
@@ -1068,191 +1104,356 @@ export const CasesView: React.FC<CasesViewProps> = ({
     setCaseModalOpen(false);
     setCaseSyncError(null);
     setSyncBaseCase(undefined);
+    setQuickModal(null);
+    setQuickOpponentInitialName('');
+    setOpponentSearch('');
+  };
+
+  const handleClientSelectChange = (nextVal: string) => {
+    if (nextVal === '__quick_add_client__') {
+      setQuickModal('client');
+      return;
+    }
+    setClientId(nextVal);
+    if (poaId) {
+      const currentPoa = data.poas.find((p) => p.id === poaId);
+      if (currentPoa && nextVal && currentPoa.clientId !== nextVal) {
+        setPoaId('');
+      }
+    }
+  };
+
+  const handlePoaSelectChange = (nextVal: string) => {
+    if (nextVal === '__quick_add_poa__') {
+      setQuickModal('poa');
+      return;
+    }
+    setPoaId(nextVal);
   };
 
   const caseEditorModal = (
-    <Modal
-      open={caseModalOpen}
-      onClose={closeCaseModal}
-      closeDisabled={saving}
-      title={editingCase ? 'تعديل ملف القضية' : 'فتح ملف قضية جديد'}
-      maxWidthClass="max-w-3xl"
-    >
-      <form onSubmit={handleSaveCase} className="space-y-4">
-        {caseSyncError && (
-          <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-xs text-red-700 dark:text-red-300 flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{caseSyncError}</span>
-          </div>
-        )}
-        <FileAutofillPanel
-          hint="اقرأ لائحة الدعوى أو الحكم أو ورقة القضية (PDF أو صور) لتعبئة رقم القضية والعنوان والمحكمة والأطراف والوقائع تلقائياً."
-          parseText={(text, primaryFileName) =>
-            parseCaseAutofill({
-              text,
-              fileName: primaryFileName,
-              clients: activeClients,
-              opponents: activeOpponents,
-            })
-          }
-          onApply={(approved) => {
-            if (typeof approved.caseNumber === 'string') setCaseNumber(approved.caseNumber);
-            if (typeof approved.title === 'string') setTitle(approved.title);
-            if (typeof approved.caseType === 'string') setCaseType(approved.caseType as CaseType);
-            if (typeof approved.courtLevel === 'string') setCourtLevel(approved.courtLevel as CourtLevel);
-            if (typeof approved.courtName === 'string') setCourtName(approved.courtName);
-            if (typeof approved.claimAmountJod === 'string') setClaimAmountJod(approved.claimAmountJod);
-            if (typeof approved.registrationDate === 'string') setRegistrationDate(approved.registrationDate);
-            if (typeof approved.clientId === 'string') setClientId(approved.clientId);
-            if (Array.isArray(approved.opponentIds)) {
-              setSelectedOpponentIds(approved.opponentIds.map(String));
+    <>
+      <Modal
+        open={caseModalOpen}
+        onClose={closeCaseModal}
+        closeDisabled={saving || quickModal !== null}
+        title={editingCase ? 'تعديل ملف القضية' : 'فتح ملف قضية جديد'}
+        maxWidthClass="max-w-3xl"
+      >
+        <form onSubmit={handleSaveCase} className="space-y-4">
+          {caseSyncError && (
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-xs text-red-700 dark:text-red-300 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{caseSyncError}</span>
+            </div>
+          )}
+          <FileAutofillPanel
+            hint="اقرأ لائحة الدعوى أو الحكم أو ورقة القضية (PDF أو صور) لتعبئة رقم القضية والعنوان والمحكمة والأطراف والوقائع تلقائياً."
+            parseText={(text, primaryFileName) =>
+              parseCaseAutofill({
+                text,
+                fileName: primaryFileName,
+                clients: activeClients,
+                opponents: activeOpponents,
+              })
             }
-            if (typeof approved.factsSummary === 'string') {
-              const incoming = approved.factsSummary;
-              setFactsSummary((prev) => (prev.trim() ? `${prev.trim()}\n\n${incoming}` : incoming).slice(0, 4000));
-            }
-          }}
-        />
+            onApply={(approved) => {
+              if (typeof approved.caseNumber === 'string') setCaseNumber(approved.caseNumber);
+              if (typeof approved.title === 'string') setTitle(approved.title);
+              if (typeof approved.caseType === 'string') setCaseType(approved.caseType as CaseType);
+              if (typeof approved.courtLevel === 'string') setCourtLevel(approved.courtLevel as CourtLevel);
+              if (typeof approved.courtName === 'string') setCourtName(approved.courtName);
+              if (typeof approved.claimAmountJod === 'string') setClaimAmountJod(approved.claimAmountJod);
+              if (typeof approved.registrationDate === 'string') setRegistrationDate(approved.registrationDate);
+              if (typeof approved.clientId === 'string') setClientId(approved.clientId);
+              if (Array.isArray(approved.opponentIds)) {
+                setSelectedOpponentIds(approved.opponentIds.map(String));
+              }
+              if (typeof approved.factsSummary === 'string') {
+                const incoming = approved.factsSummary;
+                setFactsSummary((prev) => (prev.trim() ? `${prev.trim()}\n\n${incoming}` : incoming).slice(0, 4000));
+              }
+            }}
+          />
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className={labelClass}>رقم القضية في المحكمة *</label>
-            <input type="text" required maxLength={60} value={caseNumber} onChange={(e) => setCaseNumber(e.target.value)} placeholder="مثال: 1420/2026" className={`${inputClass} font-mono`} />
-          </div>
-          <div>
-            <label className={labelClass}>تاريخ التسجيل *</label>
-            <input type="date" required value={registrationDate} onChange={(e) => setRegistrationDate(e.target.value)} className={`${inputClass} font-mono`} />
-          </div>
-          <div className="sm:col-span-2">
-            <label className={labelClass}>عنوان وموضوع القضية *</label>
-            <input type="text" required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="مثال: مطالبة مالية عن عقد توريد تجاري" className={inputClass} />
-          </div>
-          <div>
-            <label className={labelClass}>الموكل *</label>
-            <select required value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputClass}>
-              <option value="">اختر الموكل...</option>
-              {activeClients.map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className={labelClass}>صفة الموكل *</label>
-            <select value={clientRole} onChange={(e) => setClientRole(e.target.value as ClientRoleInCase)} className={inputClass}>
-              {Object.entries(CLIENT_ROLE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </div>
-          <div className="sm:col-span-2">
-            <label className={labelClass}>الخصوم في القضية (يمكن اختيار حتى 6 خصوم)</label>
-            {activeOpponents.length === 0 ? (
-              <div className="text-xs text-slate-500 p-2.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-700">
-                لا يوجد خصوم مسجّلون بعد — يمكنك إضافتهم من قسم «الموكلين والخصوم».
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className={labelClass}>رقم القضية في المحكمة *</label>
+              <input type="text" required maxLength={60} value={caseNumber} onChange={(e) => setCaseNumber(e.target.value)} placeholder="مثال: 1420/2026" className={`${inputClass} font-mono`} />
+            </div>
+            <div>
+              <label className={labelClass}>تاريخ التسجيل *</label>
+              <input type="date" required value={registrationDate} onChange={(e) => setRegistrationDate(e.target.value)} className={`${inputClass} font-mono`} />
+            </div>
+            <div className="sm:col-span-2">
+              <label className={labelClass}>عنوان وموضوع القضية *</label>
+              <input type="text" required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="مثال: مطالبة مالية عن عقد توريد تجاري" className={inputClass} />
+            </div>
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="block text-xs font-semibold text-[#4E3F3B] dark:text-[#DFD1C8]">الموكل *</label>
+                {canCreateClient(user) && (
+                  <button
+                    type="button"
+                    onClick={() => setQuickModal('client')}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#9E4735] dark:text-[#E5937F] hover:underline cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    موكل جديد
+                  </button>
+                )}
               </div>
-            ) : (
-              <div className="max-h-32 overflow-y-auto p-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                {activeOpponents.map((o) => {
-                  const checked = selectedOpponentIds.includes(o.id);
-                  const limitReached = !checked && selectedOpponentIds.length >= 6;
-                  return (
-                    <label
-                      key={o.id}
-                      className={`flex items-center gap-2 text-xs px-2 py-1.5 rounded ${
-                        limitReached ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
-                      } ${
-                        checked ? 'bg-[#9E4735]/10 text-[#9E4735] dark:text-[#E5937F] font-semibold' : 'hover:bg-slate-50 dark:hover:bg-slate-900'
-                      }`}
+              <select required value={clientId} onChange={(e) => handleClientSelectChange(e.target.value)} className={inputClass}>
+                <option value="">اختر الموكل...</option>
+                {activeClients.map((c) => (
+                  <option key={c.id} value={c.id}>{c.fullName}</option>
+                ))}
+                {canCreateClient(user) && (
+                  <option value="__quick_add_client__">+ إضافة موكل جديد...</option>
+                )}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>صفة الموكل *</label>
+              <select value={clientRole} onChange={(e) => setClientRole(e.target.value as ClientRoleInCase)} className={inputClass}>
+                {Object.entries(CLIENT_ROLE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="block text-xs font-semibold text-[#4E3F3B] dark:text-[#DFD1C8]">
+                  الخصوم في القضية (يمكن اختيار حتى 6 خصوم{selectedOpponentIds.length > 0 ? ` — المحدد: ${selectedOpponentIds.length}/6` : ''})
+                </label>
+                {canQuickAddOpponent && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickOpponentInitialName(opponentSearch.trim());
+                      setQuickModal('opponent');
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#9E4735] dark:text-[#E5937F] hover:underline cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    خصم جديد
+                  </button>
+                )}
+              </div>
+              {activeOpponents.length === 0 ? (
+                <div className="text-xs text-slate-500 p-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+                  <span>لا يوجد خصوم مسجّلون بعد.</span>
+                  {canQuickAddOpponent && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickOpponentInitialName('');
+                        setQuickModal('opponent');
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer"
                     >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={limitReached}
-                        onChange={() => toggleOpponentSelection(o.id)}
-                      />
-                      <span className="truncate">{o.fullName}</span>
-                    </label>
-                  );
-                })}
+                      <Plus className="w-3.5 h-3.5" />
+                      إضافة خصم جديد
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={opponentSearch}
+                      onChange={(e) => setOpponentSearch(e.target.value)}
+                      placeholder="ابحث عن خصم بالاسم أو الرقم الوطني أو الهاتف..."
+                      className={`${inputClass} pr-8 py-1.5 text-xs`}
+                    />
+                  </div>
+                  {filteredModalOpponents.length === 0 ? (
+                    <div className="text-xs text-slate-500 p-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+                      <span>لا يوجد خصم مطابق لـ «{opponentSearch.trim()}».</span>
+                      {canQuickAddOpponent && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuickOpponentInitialName(opponentSearch.trim());
+                            setQuickModal('opponent');
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          إضافة «{opponentSearch.trim()}» كخصم جديد
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="max-h-32 overflow-y-auto p-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {filteredModalOpponents.map((o) => {
+                        const checked = selectedOpponentIds.includes(o.id);
+                        const limitReached = !checked && selectedOpponentIds.length >= 6;
+                        return (
+                          <label
+                            key={o.id}
+                            className={`flex items-center gap-2 text-xs px-2 py-1.5 rounded ${
+                              limitReached ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                            } ${
+                              checked ? 'bg-[#9E4735]/10 text-[#9E4735] dark:text-[#E5937F] font-semibold' : 'hover:bg-slate-50 dark:hover:bg-slate-900'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={limitReached}
+                              onChange={() => toggleOpponentSelection(o.id)}
+                            />
+                            <span className="truncate">{o.fullName}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="block text-xs font-semibold text-[#4E3F3B] dark:text-[#DFD1C8]">الوكالة المرتبطة</label>
+                {canManagePoas(user) && (
+                  <button
+                    type="button"
+                    onClick={() => setQuickModal('poa')}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#9E4735] dark:text-[#E5937F] hover:underline cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    وكالة جديدة
+                  </button>
+                )}
               </div>
-            )}
+              <select value={poaId} onChange={(e) => handlePoaSelectChange(e.target.value)} className={inputClass}>
+                <option value="">غير مرتبطة حالياً</option>
+                {data.poas.filter((p) => !p.isDeleted && (!clientId || p.clientId === clientId)).map((p) => (
+                  <option key={p.id} value={p.id}>{p.poaNumber} — {p.clientNameSnapshot}</option>
+                ))}
+                {canManagePoas(user) && (
+                  <option value="__quick_add_poa__">+ إضافة وكالة جديدة...</option>
+                )}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>نوع القضية *</label>
+              <select value={caseType} onChange={(e) => setCaseType(e.target.value as CaseType)} className={inputClass}>
+                {Object.entries(CASE_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>درجة المحكمة *</label>
+              <select value={courtLevel} onChange={(e) => setCourtLevel(e.target.value as CourtLevel)} className={inputClass}>
+                {Object.entries(COURT_LEVEL_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>المحكمة *</label>
+              <input list="jordan-courts-list" required maxLength={160} value={courtName} onChange={(e) => setCourtName(e.target.value)} className={inputClass} />
+              <datalist id="jordan-courts-list">
+                {JORDAN_COURTS.map((c) => <option key={c} value={c} />)}
+              </datalist>
+            </div>
+            <div>
+              <label className={labelClass}>الدائرة / الهيئة</label>
+              <input type="text" maxLength={120} value={chamberName} onChange={(e) => setChamberName(e.target.value)} placeholder="مثال: الهيئة الثالثة" className={inputClass} />
+            </div>
+            <div>
+              <label className={labelClass}>المحامي المسؤول *</label>
+              <select value={assignedLawyerId} onChange={(e) => setAssignedLawyerId(e.target.value)} className={inputClass}>
+                {lawyers.map((l) => (
+                  <option key={l.uid} value={l.uid}>
+                    {l.fullName} — {USER_ROLE_LABELS[l.role]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>الحالة</label>
+              <select value={status} onChange={(e) => setStatus(e.target.value as CaseStatus)} className={inputClass}>
+                {Object.entries(CASE_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>مستوى السرية</label>
+              <select value={confidentialityLevel} onChange={(e) => setConfidentialityLevel(e.target.value as ConfidentialityLevel)} className={inputClass}>
+                <option value="normal">عادي (فريق المكتب)</option>
+                <option value="restricted">مقيّد (المحامون فقط)</option>
+                {user.role === 'owner' && <option value="owner_only">سري للغاية (المالك فقط)</option>}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass}>قيمة المطالبة (JOD)</label>
+              <input type="number" step="0.001" min="0" value={claimAmountJod} onChange={(e) => setClaimAmountJod(e.target.value)} className={`${inputClass} font-mono`} />
+            </div>
+            <div>
+              <label className={labelClass}>الأتعاب المتفق عليها (JOD)</label>
+              <input type="number" step="0.001" min="0" value={agreedFeesJod} onChange={(e) => setAgreedFeesJod(e.target.value)} className={`${inputClass} font-mono`} />
+            </div>
+            <div className="sm:col-span-2">
+              <label className={labelClass}>ملخص الوقائع والطلبات</label>
+              <textarea rows={3} maxLength={4000} value={factsSummary} onChange={(e) => setFactsSummary(e.target.value)} className={inputClass} />
+            </div>
           </div>
-          <div>
-            <label className={labelClass}>الوكالة المرتبطة</label>
-            <select value={poaId} onChange={(e) => setPoaId(e.target.value)} className={inputClass}>
-              <option value="">غير مرتبطة حالياً</option>
-              {data.poas.filter((p) => !p.isDeleted && (!clientId || p.clientId === clientId)).map((p) => (
-                <option key={p.id} value={p.id}>{p.poaNumber} — {p.clientNameSnapshot}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className={labelClass}>نوع القضية *</label>
-            <select value={caseType} onChange={(e) => setCaseType(e.target.value as CaseType)} className={inputClass}>
-              {Object.entries(CASE_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className={labelClass}>درجة المحكمة *</label>
-            <select value={courtLevel} onChange={(e) => setCourtLevel(e.target.value as CourtLevel)} className={inputClass}>
-              {Object.entries(COURT_LEVEL_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className={labelClass}>المحكمة *</label>
-            <input list="jordan-courts-list" required maxLength={160} value={courtName} onChange={(e) => setCourtName(e.target.value)} className={inputClass} />
-            <datalist id="jordan-courts-list">
-              {JORDAN_COURTS.map((c) => <option key={c} value={c} />)}
-            </datalist>
-          </div>
-          <div>
-            <label className={labelClass}>الدائرة / الهيئة</label>
-            <input type="text" maxLength={120} value={chamberName} onChange={(e) => setChamberName(e.target.value)} placeholder="مثال: الهيئة الثالثة" className={inputClass} />
-          </div>
-          <div>
-            <label className={labelClass}>المحامي المسؤول *</label>
-            <select value={assignedLawyerId} onChange={(e) => setAssignedLawyerId(e.target.value)} className={inputClass}>
-              {lawyers.map((l) => (
-                <option key={l.uid} value={l.uid}>
-                  {l.fullName} — {USER_ROLE_LABELS[l.role]}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className={labelClass}>الحالة</label>
-            <select value={status} onChange={(e) => setStatus(e.target.value as CaseStatus)} className={inputClass}>
-              {Object.entries(CASE_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className={labelClass}>مستوى السرية</label>
-            <select value={confidentialityLevel} onChange={(e) => setConfidentialityLevel(e.target.value as ConfidentialityLevel)} className={inputClass}>
-              <option value="normal">عادي (فريق المكتب)</option>
-              <option value="restricted">مقيّد (المحامون فقط)</option>
-              {user.role === 'owner' && <option value="owner_only">سري للغاية (المالك فقط)</option>}
-            </select>
-          </div>
-          <div>
-            <label className={labelClass}>قيمة المطالبة (JOD)</label>
-            <input type="number" step="0.001" min="0" value={claimAmountJod} onChange={(e) => setClaimAmountJod(e.target.value)} className={`${inputClass} font-mono`} />
-          </div>
-          <div>
-            <label className={labelClass}>الأتعاب المتفق عليها (JOD)</label>
-            <input type="number" step="0.001" min="0" value={agreedFeesJod} onChange={(e) => setAgreedFeesJod(e.target.value)} className={`${inputClass} font-mono`} />
-          </div>
-          <div className="sm:col-span-2">
-            <label className={labelClass}>ملخص الوقائع والطلبات</label>
-            <textarea rows={3} maxLength={4000} value={factsSummary} onChange={(e) => setFactsSummary(e.target.value)} className={inputClass} />
-          </div>
-        </div>
 
-        <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-          <button type="button" onClick={closeCaseModal} className="px-4 py-2 text-xs rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer">
-            إلغاء
-          </button>
-          <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer disabled:opacity-50">
-            {saving ? 'جارٍ الحفظ...' : editingCase ? 'حفظ التعديلات' : 'إنشاء ملف القضية'}
-          </button>
-        </div>
-      </form>
-    </Modal>
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <button type="button" onClick={closeCaseModal} className="px-4 py-2 text-xs rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer">
+              إلغاء
+            </button>
+            <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer disabled:opacity-50">
+              {saving ? 'جارٍ الحفظ...' : editingCase ? 'حفظ التعديلات' : 'إنشاء ملف القضية'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <QuickAddClientModal
+        open={caseModalOpen && quickModal === 'client'}
+        onClose={() => setQuickModal(null)}
+        user={user}
+        clients={data.clients}
+        opponents={data.opponents}
+        onCreated={async (newClientId) => {
+          await onRefresh(['clients']);
+          setClientId(newClientId);
+          setPoaId('');
+        }}
+      />
+
+      <QuickAddOpponentModal
+        open={caseModalOpen && quickModal === 'opponent'}
+        onClose={() => {
+          setQuickModal(null);
+          setQuickOpponentInitialName('');
+        }}
+        user={user}
+        initialName={quickOpponentInitialName}
+        onCreated={async (newOpponentId) => {
+          await onRefresh(['opponents']);
+          setSelectedOpponentIds((prev) =>
+            prev.includes(newOpponentId) || prev.length >= 6 ? prev : [...prev, newOpponentId]
+          );
+          setOpponentSearch('');
+        }}
+      />
+
+      <QuickAddPoaModal
+        open={caseModalOpen && quickModal === 'poa'}
+        onClose={() => setQuickModal(null)}
+        user={user}
+        clients={activeClients}
+        defaultClientId={clientId}
+        onCreated={async (newPoaId, poaClientId) => {
+          await onRefresh(['poas']);
+          setPoaId(newPoaId);
+          if (!clientId && poaClientId) {
+            setClientId(poaClientId);
+          }
+        }}
+      />
+    </>
   );
 
   // -------------------------------------------------------------------------

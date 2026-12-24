@@ -104,7 +104,7 @@
         "createdBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["clientCode", "clientType", "fullName", "phone", "status", "isDeleted", "createdBy"]
+      "required": ["clientCode", "clientType", "fullName", "status", "isDeleted", "createdBy"]
     },
     "Opponent": {
       "title": "Opponent",

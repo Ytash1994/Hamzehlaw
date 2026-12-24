@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Printer, Scale } from 'lucide-react';
+import { Printer } from 'lucide-react';
 import type { Client, OfficeDataBundle } from '../types/legal';
 import {
   CASE_STATUS_LABELS,
@@ -10,6 +10,7 @@ import {
   todayIso,
 } from '../lib/jordanCatalog';
 import { computeUnifiedFinancialTotals, triggerIsolatedPrint } from '../lib/exportUtils';
+import officeLogoImg from '../assets/images/office-logo.png';
 import { Modal } from './UiPrimitives';
 
 interface ClientStatementModalProps {
@@ -43,8 +44,12 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({ clie
             {/* Official Letterhead */}
             <div className="flex items-start justify-between gap-4 pb-4 border-b-2 border-[#9E4735]">
               <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-xl clay-seal-badge flex items-center justify-center shrink-0">
-                  <Scale className="w-6 h-6" />
+                <div className="w-14 h-14 rounded-xl bg-[#F7EFE6] border border-[#8E5C4A]/20 flex items-center justify-center p-1 shrink-0 overflow-hidden">
+                  <img
+                    src={officeLogoImg}
+                    alt="شعار مكتب المحامي حمزة الشرعة"
+                    className="w-full h-full object-contain"
+                  />
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-[#9E4735] dark:text-[#DF8671]">
@@ -79,7 +84,7 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({ clie
               </div>
               <div>
                 <div className="text-slate-500">الهاتف</div>
-                <div className="font-mono font-semibold mt-0.5">{client.phone}</div>
+                <div className="font-mono font-semibold mt-0.5">{client.phone || '—'}</div>
               </div>
             </div>
 

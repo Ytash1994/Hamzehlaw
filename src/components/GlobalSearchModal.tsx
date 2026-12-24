@@ -99,14 +99,14 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
       for (const cl of data.clients) {
         if (cl.isDeleted) continue;
         const hay = normalizeArabic(
-          `${cl.fullName} ${cl.clientCode} ${cl.nationalOrCommercialId ?? ''} ${cl.phone} ${cl.email ?? ''} ${cl.representativeName ?? ''}`
+          `${cl.fullName} ${cl.clientCode} ${cl.nationalOrCommercialId ?? ''} ${cl.phone ?? ''} ${cl.email ?? ''} ${cl.representativeName ?? ''}`
         );
         if (hay.includes(q)) {
           hits.push({
             id: `client-${cl.id}`,
             group: 'الموكلون',
             title: cl.fullName,
-            subtitle: `${cl.clientCode} · هاتف: ${cl.phone}`,
+            subtitle: cl.phone ? `${cl.clientCode} · هاتف: ${cl.phone}` : cl.clientCode,
             icon: Users,
             onSelect: () => {
               onSelectModule('clients');

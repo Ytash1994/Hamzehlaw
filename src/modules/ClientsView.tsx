@@ -117,7 +117,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
           return (
             normalizeArabic(c.fullName).includes(q) ||
             (c.nationalOrCommercialId ?? '').includes(search.trim()) ||
-            c.phone.includes(search.trim()) ||
+            (c.phone ?? '').includes(search.trim()) ||
             c.clientCode.toLowerCase().includes(search.trim().toLowerCase())
           );
         }),
@@ -180,7 +180,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     setFullName(c.fullName);
     setClientType(c.clientType);
     setNationalOrCommercialId(c.nationalOrCommercialId ?? '');
-    setPhone(c.phone);
+    setPhone(c.phone ?? '');
     setSecondaryPhone(c.secondaryPhone ?? '');
     setEmail(c.email ?? '');
     setCity(c.city ?? 'عمّان');
@@ -205,8 +205,12 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
 
   const handleSaveClient = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim() || !phone.trim()) {
-      setClientFormError('يُرجى إدخال الاسم الكامل ورقم الهاتف الأساسي للموكل.');
+    const resolvedFullName =
+      fullName.trim() ||
+      (nationalOrCommercialId.trim() ? `موكل (${nationalOrCommercialId.trim()})` : '') ||
+      (phone.trim() ? `موكل (${phone.trim()})` : '');
+    if (!resolvedFullName) {
+      setClientFormError('يُرجى إدخال الاسم أو الرقم الوطني أو رقم الهاتف على الأقل للموكل.');
       return;
     }
     setSaving(true);
@@ -229,7 +233,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         {
           clientCode,
           clientType,
-          fullName: cleanText(fullName, 160),
+          fullName: cleanText(resolvedFullName, 160),
           nationalOrCommercialId: cleanText(nationalOrCommercialId, 60),
           phone: cleanText(phone, 40),
           secondaryPhone: cleanText(secondaryPhone, 40),
@@ -243,7 +247,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
           createdBy: editingClient?.createdBy ?? user.uid,
         },
         isNew,
-        isNew ? `إضافة موكل جديد: ${fullName}` : `تحديث بيانات الموكل: ${fullName}`
+        isNew ? `إضافة موكل جديد: ${resolvedFullName}` : `تحديث بيانات الموكل: ${resolvedFullName}`
       );
       setClientModalOpen(false);
       await onRefresh();
@@ -280,8 +284,12 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
 
   const handleSaveOpponent = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!oppName.trim()) {
-      setOppFormError('يُرجى إدخال اسم الخصم أو الجهة المقابلة.');
+    const resolvedOppName =
+      oppName.trim() ||
+      (oppNatId.trim() ? `خصم (${oppNatId.trim()})` : '') ||
+      (oppPhone.trim() ? `خصم (${oppPhone.trim()})` : '');
+    if (!resolvedOppName) {
+      setOppFormError('يُرجى إدخال اسم الخصم أو الرقم الوطني أو رقم الهاتف على الأقل.');
       return;
     }
     setSaving(true);
@@ -294,7 +302,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         'opponents',
         id,
         {
-          fullName: cleanText(oppName, 160),
+          fullName: cleanText(resolvedOppName, 160),
           opponentType: oppType,
           nationalOrCommercialId: cleanText(oppNatId, 60),
           phone: cleanText(oppPhone, 40),
@@ -307,7 +315,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
           createdBy: editingOpponent?.createdBy ?? user.uid,
         },
         isNew,
-        isNew ? `تسجيل خصم جديد: ${oppName}` : `تحديث بيانات الخصم: ${oppName}`
+        isNew ? `تسجيل خصم جديد: ${resolvedOppName}` : `تحديث بيانات الخصم: ${resolvedOppName}`
       );
       setOppModalOpen(false);
       setEditingOpponent(null);
@@ -528,7 +536,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                       <td className="py-3 px-4 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
                         {c.nationalOrCommercialId || '—'}
                       </td>
-                      <td className="py-3 px-4 font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">{c.phone}</td>
+                      <td className="py-3 px-4 font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">{c.phone || '—'}</td>
                       <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{c.city || '—'}</td>
                       <td className="py-3 px-4">
                         <StatusLabel
@@ -793,27 +801,18 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
-              <label className={labelClass}>الاسم الكامل / اسم الشركة *</label>
+              <label className={labelClass}>الاسم الكامل / اسم الشركة</label>
               <input
                 type="text"
-                required
                 maxLength={160}
                 value={fullName}
                 onChange={(e) => {
                   setFullName(e.target.value);
                   runLiveConflictPreview(e.target.value, nationalOrCommercialId);
                 }}
+                placeholder="الاسم الرباعي أو اسم الشركة"
                 className={inputClass}
               />
-            </div>
-
-            <div>
-              <label className={labelClass}>نوع الموكل *</label>
-              <select value={clientType} onChange={(e) => setClientType(e.target.value as ClientType)} className={inputClass}>
-                <option value="individual">فرد</option>
-                <option value="company">شركة / مؤسسة</option>
-                <option value="government">جهة رسمية</option>
-              </select>
             </div>
 
             <div>
@@ -826,21 +825,30 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                   setNationalOrCommercialId(e.target.value);
                   runLiveConflictPreview(fullName, e.target.value);
                 }}
+                placeholder="اختياري"
                 className={`${inputClass} font-mono`}
               />
             </div>
 
             <div>
-              <label className={labelClass}>رقم الهاتف الرئيسي *</label>
+              <label className={labelClass}>رقم الهاتف الرئيسي</label>
               <input
                 type="text"
-                required
                 maxLength={40}
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="079XXXXXXX"
+                placeholder="079XXXXXXX (اختياري)"
                 className={`${inputClass} font-mono`}
               />
+            </div>
+
+            <div>
+              <label className={labelClass}>نوع الموكل</label>
+              <select value={clientType} onChange={(e) => setClientType(e.target.value as ClientType)} className={inputClass}>
+                <option value="individual">فرد</option>
+                <option value="company">شركة / مؤسسة</option>
+                <option value="government">جهة رسمية</option>
+              </select>
             </div>
 
             <div>
@@ -855,7 +863,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
             </div>
 
             <div>
-              <label className={labelClass}>البريد الإلكتروني</label>
+              <label className={labelClass}>البريد الإلكتروني (اختياري)</label>
               <input type="email" maxLength={160} value={email} onChange={(e) => setEmail(e.target.value)} className={inputClass} />
             </div>
 
@@ -946,10 +954,18 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
             }}
           />
           <div>
-            <label className={labelClass}>اسم الخصم *</label>
-            <input type="text" required maxLength={160} value={oppName} onChange={(e) => setOppName(e.target.value)} className={inputClass} />
+            <label className={labelClass}>اسم الخصم</label>
+            <input type="text" maxLength={160} value={oppName} onChange={(e) => setOppName(e.target.value)} placeholder="الاسم الكامل أو اسم الجهة" className={inputClass} />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className={labelClass}>الرقم الوطني / التجاري</label>
+              <input type="text" maxLength={60} value={oppNatId} onChange={(e) => setOppNatId(e.target.value)} placeholder="اختياري" className={`${inputClass} font-mono`} />
+            </div>
+            <div>
+              <label className={labelClass}>هاتف الخصم</label>
+              <input type="text" maxLength={40} value={oppPhone} onChange={(e) => setOppPhone(e.target.value)} placeholder="079XXXXXXX (اختياري)" className={`${inputClass} font-mono`} />
+            </div>
             <div>
               <label className={labelClass}>التصنيف</label>
               <select value={oppType} onChange={(e) => setOppType(e.target.value as ClientType)} className={inputClass}>
@@ -957,14 +973,6 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 <option value="company">شركة / مؤسسة</option>
                 <option value="government">جهة رسمية</option>
               </select>
-            </div>
-            <div>
-              <label className={labelClass}>الرقم الوطني / التجاري</label>
-              <input type="text" maxLength={60} value={oppNatId} onChange={(e) => setOppNatId(e.target.value)} className={`${inputClass} font-mono`} />
-            </div>
-            <div>
-              <label className={labelClass}>هاتف الخصم</label>
-              <input type="text" maxLength={40} value={oppPhone} onChange={(e) => setOppPhone(e.target.value)} className={`${inputClass} font-mono`} />
             </div>
             <div>
               <label className={labelClass}>اسم محامي الخصم</label>
@@ -998,7 +1006,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs bg-[#EFE4D8]/65 dark:bg-[#1A161C] p-4 rounded-lg border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
               <div>
                 <div className="text-slate-500">الهاتف</div>
-                <div className="font-mono font-semibold mt-0.5">{selectedClient.phone}</div>
+                <div className="font-mono font-semibold mt-0.5">{selectedClient.phone || '—'}</div>
               </div>
               <div>
                 <div className="text-slate-500">الرقم الوطني / التجاري</div>
