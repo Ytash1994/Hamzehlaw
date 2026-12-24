@@ -32,6 +32,7 @@ export interface QuickAddClientModalProps {
   clients: Client[];
   opponents: Opponent[];
   initialName?: string;
+  editingClient?: Client | null;
   onCreated: (clientId: string) => Promise<void> | void;
 }
 
@@ -42,6 +43,7 @@ export const QuickAddClientModal: React.FC<QuickAddClientModalProps> = ({
   clients,
   opponents,
   initialName = '',
+  editingClient = null,
   onCreated,
 }) => {
   const [fullName, setFullName] = useState('');
@@ -59,8 +61,26 @@ export const QuickAddClientModal: React.FC<QuickAddClientModalProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const isEditMode = Boolean(editingClient);
+
   useEffect(() => {
     if (!open) return;
+    if (editingClient) {
+      setFullName(editingClient.fullName ?? '');
+      setClientType(editingClient.clientType ?? 'individual');
+      setNationalOrCommercialId(editingClient.nationalOrCommercialId ?? '');
+      setPhone(editingClient.phone ?? '');
+      setSecondaryPhone(editingClient.secondaryPhone ?? '');
+      setEmail(editingClient.email ?? '');
+      setCity(editingClient.city ?? 'عمّان');
+      setAddress(editingClient.address ?? '');
+      setRepresentativeName(editingClient.representativeName ?? '');
+      setNotes(editingClient.notes ?? '');
+      setShowExtra(Boolean(editingClient.email || editingClient.address || editingClient.secondaryPhone || editingClient.representativeName || editingClient.notes));
+      setFormError(null);
+      setConflicts([]);
+      return;
+    }
     setFullName(initialName);
     setClientType('individual');
     setNationalOrCommercialId('');
@@ -74,10 +94,15 @@ export const QuickAddClientModal: React.FC<QuickAddClientModalProps> = ({
     setShowExtra(false);
     setFormError(null);
     setConflicts(initialName.trim() ? checkConflictOfInterest(initialName, '', clients, opponents) : []);
-  }, [open, initialName]);
+  }, [open, initialName, editingClient]);
 
   const runLiveConflictPreview = (nameVal: string, idVal: string) => {
-    setConflicts(checkConflictOfInterest(nameVal, idVal, clients, opponents));
+    if (editingClient) {
+      const otherClients = clients.filter((c) => c.id !== editingClient.id);
+      setConflicts(checkConflictOfInterest(nameVal, idVal, otherClients, opponents));
+    } else {
+      setConflicts(checkConflictOfInterest(nameVal, idVal, clients, opponents));
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -95,6 +120,31 @@ export const QuickAddClientModal: React.FC<QuickAddClientModalProps> = ({
     setSaving(true);
     setFormError(null);
     try {
+      if (editingClient) {
+        await saveEntity(
+          user,
+          'clients',
+          editingClient.id,
+          {
+            clientType,
+            fullName: cleanText(resolvedFullName, 160),
+            nationalOrCommercialId: cleanText(nationalOrCommercialId, 60),
+            phone: cleanText(phone, 40),
+            secondaryPhone: cleanText(secondaryPhone, 40),
+            email: cleanText(email, 160),
+            city: cleanText(city, 80),
+            address: cleanText(address, 300),
+            representativeName: cleanText(representativeName, 120),
+            notes: cleanText(notes, 2000),
+          },
+          false,
+          `تحديث سريع لبيانات الموكل: ${resolvedFullName}`
+        );
+        await onCreated(editingClient.id);
+        onClose();
+        return;
+      }
+
       const id = makeSafeId('cl');
       const clientCode = computeNextSequentialCode(
         'CL',
@@ -140,8 +190,12 @@ export const QuickAddClientModal: React.FC<QuickAddClientModalProps> = ({
       closeDisabled={saving}
       zIndexClass="z-[60]"
       maxWidthClass="max-w-xl"
-      title="إضافة موكل جديد"
-      subtitle="سيُختار الموكل تلقائياً بعد الحفظ دون فقدان بيانات النموذج الحالي"
+      title={isEditMode ? 'تعديل بيانات الموكل' : 'إضافة موكل جديد'}
+      subtitle={
+        isEditMode
+          ? 'تحديث سريع لبيانات الموكل دون مغادرة صفحة القضية'
+          : 'سيُختار الموكل تلقائياً بعد الحفظ دون فقدان بيانات النموذج الحالي'
+      }
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {formError && (
@@ -341,7 +395,7 @@ export const QuickAddClientModal: React.FC<QuickAddClientModalProps> = ({
             disabled={saving}
             className="px-4 py-2 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer disabled:opacity-50"
           >
-            {saving ? 'جارٍ الحفظ...' : 'حفظ واختيار الموكل'}
+            {saving ? 'جارٍ الحفظ...' : isEditMode ? 'حفظ التعديلات' : 'حفظ واختيار الموكل'}
           </button>
         </div>
       </form>
@@ -350,13 +404,14 @@ export const QuickAddClientModal: React.FC<QuickAddClientModalProps> = ({
 };
 
 // ---------------------------------------------------------------------------
-// Quick-Add Opponent Modal (reusable inside Case form)
+// Quick-Add / Quick-Edit Opponent Modal (reusable inside Case form & detail)
 // ---------------------------------------------------------------------------
 export interface QuickAddOpponentModalProps {
   open: boolean;
   onClose: () => void;
   user: UserProfile;
   initialName?: string;
+  editingOpponent?: Opponent | null;
   onCreated: (opponentId: string) => Promise<void> | void;
 }
 
@@ -365,6 +420,7 @@ export const QuickAddOpponentModal: React.FC<QuickAddOpponentModalProps> = ({
   onClose,
   user,
   initialName = '',
+  editingOpponent = null,
   onCreated,
 }) => {
   const [oppName, setOppName] = useState('');
@@ -376,8 +432,20 @@ export const QuickAddOpponentModal: React.FC<QuickAddOpponentModalProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const isEditMode = Boolean(editingOpponent);
+
   useEffect(() => {
     if (!open) return;
+    if (editingOpponent) {
+      setOppName(editingOpponent.fullName ?? '');
+      setOppType(editingOpponent.opponentType ?? 'individual');
+      setOppNatId(editingOpponent.nationalOrCommercialId ?? '');
+      setOppPhone(editingOpponent.phone ?? '');
+      setOppLawyer(editingOpponent.opposingLawyerName ?? '');
+      setOppLawyerPhone(editingOpponent.opposingLawyerPhone ?? '');
+      setFormError(null);
+      return;
+    }
     setOppName(initialName);
     setOppType('individual');
     setOppNatId('');
@@ -385,7 +453,7 @@ export const QuickAddOpponentModal: React.FC<QuickAddOpponentModalProps> = ({
     setOppLawyer('');
     setOppLawyerPhone('');
     setFormError(null);
-  }, [open, initialName]);
+  }, [open, initialName, editingOpponent]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -402,6 +470,27 @@ export const QuickAddOpponentModal: React.FC<QuickAddOpponentModalProps> = ({
     setSaving(true);
     setFormError(null);
     try {
+      if (editingOpponent) {
+        await saveEntity(
+          user,
+          'opponents',
+          editingOpponent.id,
+          {
+            fullName: cleanText(resolvedOppName, 160),
+            opponentType: oppType,
+            nationalOrCommercialId: cleanText(oppNatId, 60),
+            phone: cleanText(oppPhone, 40),
+            opposingLawyerName: cleanText(oppLawyer, 160),
+            opposingLawyerPhone: cleanText(oppLawyerPhone, 40),
+          },
+          false,
+          `تحديث سريع لبيانات الخصم: ${resolvedOppName}`
+        );
+        await onCreated(editingOpponent.id);
+        onClose();
+        return;
+      }
+
       const id = makeSafeId('opp');
       await saveEntity(
         user,
@@ -439,8 +528,12 @@ export const QuickAddOpponentModal: React.FC<QuickAddOpponentModalProps> = ({
       closeDisabled={saving}
       zIndexClass="z-[60]"
       maxWidthClass="max-w-lg"
-      title="تسجيل خصم جديد"
-      subtitle="سيُحدَّد الخصم تلقائياً ضمن خصوم هذه القضية بعد الحفظ"
+      title={isEditMode ? 'تعديل بيانات الخصم' : 'تسجيل خصم جديد'}
+      subtitle={
+        isEditMode
+          ? 'تحديث سريع لبيانات الخصم ومحاميه دون مغادرة صفحة القضية'
+          : 'سيُحدَّد الخصم تلقائياً ضمن خصوم هذه القضية بعد الحفظ'
+      }
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {formError && (
@@ -547,7 +640,7 @@ export const QuickAddOpponentModal: React.FC<QuickAddOpponentModalProps> = ({
             disabled={saving}
             className="px-4 py-2 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer disabled:opacity-50"
           >
-            {saving ? 'جارٍ الحفظ...' : 'حفظ وإضافة للخصوم'}
+            {saving ? 'جارٍ الحفظ...' : isEditMode ? 'حفظ التعديلات' : 'حفظ وإضافة للخصوم'}
           </button>
         </div>
       </form>

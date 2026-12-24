@@ -543,15 +543,41 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
         </div>
       )}
 
-      {/* Spark Storage Notice */}
+      {/* Multi-Device Attachment Sync Notice */}
       <div className="clay-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start gap-3">
           <FolderArchive className="w-5 h-5 text-[#9E4735] dark:text-[#DF8671] shrink-0 mt-0.5" />
-          <div className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            <span className="font-semibold text-slate-900 dark:text-white">
-              إرفاق متعدد بوضع Spark المجاني (Zero-Blaze):
-            </span>{' '}
-            تُحفظ الفهارس وقائمة المرفقات في Firestore مجاناً، وتُخزَّن الملفات المرفوعة محلياً على جهازك (IndexedDB) للتحميل والمعاينة الفورية دون الحاجة لترقية Blaze، مع خيار إضافة روابط سحابية (Drive/OneDrive) للمشاركة بين الأجهزة.
+          <div className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed space-y-1">
+            <div>
+              <span className="font-semibold text-slate-900 dark:text-white">
+                مزامنة المرفقات بين أجهزة الفريق:
+              </span>{' '}
+              لضمان فتح الملفات من أي جهاز أو هاتف لأعضاء المكتب (دون ترقية Blaze)، استخدم{' '}
+              <strong className="text-[#9E4735] dark:text-[#E5937F]">روابط الأرشيف السحابي (Google Drive / OneDrive)</strong>{' '}
+              عند تسجيل المستند. أما الملفات المرفوعة مباشرة فتُحفظ محلياً في متصفح هذا الجهاز فقط (IndexedDB).
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900">
+                <Link2 className="w-3 h-3" />
+                متزامن سحابياً (Drive/OneDrive):{' '}
+                {
+                  filteredDocs.filter(
+                    (d) =>
+                      d.storageMode === 'external_link' ||
+                      parseAttachmentsJson(d.attachmentsJson).some((a) => a.storageKind === 'external_link')
+                  ).length
+                }
+              </span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900">
+                <Paperclip className="w-3 h-3" />
+                محلي على هذا الجهاز فقط:{' '}
+                {
+                  filteredDocs.filter((d) =>
+                    parseAttachmentsJson(d.attachmentsJson).some((a) => a.storageKind === 'local_device')
+                  ).length
+                }
+              </span>
+            </div>
           </div>
         </div>
         <div className="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">

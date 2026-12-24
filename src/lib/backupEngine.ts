@@ -2175,6 +2175,7 @@ const ALLOWED_KEYS_BY_COLLECTION: Record<RestorableBackupCollection, Set<string>
     'id',
     'caseNumber', 'internalFileNumber', 'title', 'caseType', 'courtLevel',
     'courtName', 'chamberName', 'clientId', 'clientNameSnapshot', 'clientRole',
+    'additionalClientIds', 'additionalClientNamesSnapshot',
     'opponentIds', 'opponentNamesSnapshot', 'assignedLawyerId', 'assignedLawyerName',
     'collaboratorUserIds', 'poaId', 'registrationDate', 'status',
     'confidentialityLevel', 'claimAmountJod', 'agreedFeesJod', 'factsSummary',
@@ -2184,13 +2185,13 @@ const ALLOWED_KEYS_BY_COLLECTION: Record<RestorableBackupCollection, Set<string>
   hearings: new Set([
     'id',
     'caseId', 'caseNumberSnapshot', 'caseTitleSnapshot', 'clientNameSnapshot',
-    'courtNameSnapshot', 'assignedLawyerId', 'hearingDate', 'hearingTime',
+    'courtNameSnapshot', 'caseConfidentialityLevel', 'assignedLawyerId', 'hearingDate', 'hearingTime',
     'hallOrJudge', 'purpose', 'status', 'minutesSummary', 'nextHearingDate',
     'isDeleted', 'createdAt', 'createdBy', 'updatedAt',
   ]),
   procedures: new Set([
     'id',
-    'caseId', 'caseNumberSnapshot', 'assignedLawyerId', 'procedureType',
+    'caseId', 'caseNumberSnapshot', 'caseConfidentialityLevel', 'assignedLawyerId', 'procedureType',
     'title', 'description', 'dueDate', 'isStatutoryDeadline', 'status',
     'completedAt', 'isDeleted', 'createdAt', 'createdBy', 'updatedAt',
   ]),
@@ -2204,18 +2205,18 @@ const ALLOWED_KEYS_BY_COLLECTION: Record<RestorableBackupCollection, Set<string>
   ]),
   judgments: new Set([
     'id',
-    'caseId', 'assignedLawyerId', 'judgmentNumber', 'issueDate', 'courtName',
+    'caseId', 'caseConfidentialityLevel', 'assignedLawyerId', 'judgmentNumber', 'issueDate', 'courtName',
     'rulingType', 'outcome', 'rulingSummary', 'isAppealable', 'appealDeadline',
     'isDeleted', 'createdAt', 'createdBy', 'updatedAt',
   ]),
   case_notes: new Set([
     'id',
-    'caseId', 'assignedLawyerId', 'content', 'visibility', 'isPinned',
+    'caseId', 'caseConfidentialityLevel', 'assignedLawyerId', 'content', 'visibility', 'isPinned',
     'isDeleted', 'createdAt', 'createdBy', 'createdByName', 'updatedAt',
   ]),
   case_timeline: new Set([
     'id',
-    'caseId', 'assignedLawyerId', 'eventType', 'entityId', 'summaryAr',
+    'caseId', 'caseConfidentialityLevel', 'assignedLawyerId', 'eventType', 'entityId', 'summaryAr',
     'actorId', 'actorName', 'originalActorId', 'restoredByActorId', 'occurredAt',
   ]),
   power_of_attorneys: new Set([
@@ -2226,7 +2227,7 @@ const ALLOWED_KEYS_BY_COLLECTION: Record<RestorableBackupCollection, Set<string>
   ]),
   tasks: new Set([
     'id',
-    'title', 'description', 'caseId', 'caseNumberSnapshot', 'clientId',
+    'title', 'description', 'caseId', 'caseNumberSnapshot', 'caseConfidentialityLevel', 'clientId',
     'assignedToUserId', 'assignedToName', 'assignedByUserId', 'priority',
     'dueDate', 'status', 'isDeleted', 'createdAt', 'updatedAt',
     // Allowed in legacy backups because reviveBackupDocumentForCollection strips createdBy for tasks

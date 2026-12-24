@@ -169,7 +169,10 @@ export const CasesView: React.FC<CasesViewProps> = ({
   const [chamberName, setChamberName] = useState('');
   const [clientId, setClientId] = useState('');
   const [clientRole, setClientRole] = useState<ClientRoleInCase>('plaintiff');
+  const [selectedAdditionalClientIds, setSelectedAdditionalClientIds] = useState<string[]>([]);
   const [selectedOpponentIds, setSelectedOpponentIds] = useState<string[]>([]);
+  const [quickEditClient, setQuickEditClient] = useState<import('../types/legal').Client | null>(null);
+  const [quickEditOpponent, setQuickEditOpponent] = useState<import('../types/legal').Opponent | null>(null);
   const [assignedLawyerId, setAssignedLawyerId] = useState(user.uid);
   const [poaId, setPoaId] = useState('');
   const [registrationDate, setRegistrationDate] = useState(todayIso());
@@ -337,6 +340,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
     setChamberName('');
     setClientId(activeClients[0]?.id ?? '');
     setClientRole('plaintiff');
+    setSelectedAdditionalClientIds([]);
     setSelectedOpponentIds([]);
     setAssignedLawyerId(lawyers[0]?.uid ?? user.uid);
     setPoaId('');
@@ -379,6 +383,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
     setChamberName(c.chamberName ?? '');
     setClientId(c.clientId);
     setClientRole(c.clientRole);
+    setSelectedAdditionalClientIds((c.additionalClientIds ?? []).filter((id) => id !== c.clientId));
     setSelectedOpponentIds(c.opponentIds ?? []);
     setAssignedLawyerId(c.assignedLawyerId);
     setPoaId(c.poaId ?? '');
@@ -394,6 +399,15 @@ export const CasesView: React.FC<CasesViewProps> = ({
     setQuickOpponentInitialName('');
     setOpponentSearch('');
     setCaseModalOpen(true);
+  };
+
+  const toggleAdditionalClientSelection = (extraClientId: string) => {
+    if (extraClientId === clientId) return;
+    setSelectedAdditionalClientIds((prev) => {
+      if (prev.includes(extraClientId)) return prev.filter((id) => id !== extraClientId);
+      if (prev.length >= 10) return prev;
+      return [...prev, extraClientId];
+    });
   };
 
   const toggleOpponentSelection = (oppId: string) => {
@@ -431,6 +445,9 @@ export const CasesView: React.FC<CasesViewProps> = ({
           4
         );
       const assigned = lawyers.find((l) => l.uid === assignedLawyerId) ?? user;
+      const chosenAdditionalClients = activeClients
+        .filter((c) => selectedAdditionalClientIds.includes(c.id) && c.id !== client.id)
+        .slice(0, 10);
       const chosenOpponents = activeOpponents.filter((o) => selectedOpponentIds.includes(o.id)).slice(0, 6);
 
       const safeConfidentiality: ConfidentialityLevel =
@@ -451,6 +468,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
         clientId: client.id,
         clientNameSnapshot: cleanText(client.fullName, 160),
         clientRole,
+        additionalClientIds: chosenAdditionalClients.map((c) => c.id),
+        additionalClientNamesSnapshot: chosenAdditionalClients.map((c) => cleanText(c.fullName, 160)),
         opponentIds: chosenOpponents.map((o) => o.id),
         opponentNamesSnapshot: chosenOpponents.map((o) => cleanText(o.fullName, 160)),
         assignedLawyerId: assigned.uid,
@@ -1219,6 +1238,36 @@ export const CasesView: React.FC<CasesViewProps> = ({
                 {Object.entries(CLIENT_ROLE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </div>
+            {activeClients.filter((c) => c.id !== clientId).length > 0 && (
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-[#4E3F3B] dark:text-[#DFD1C8] mb-1.5">
+                  موكلون إضافيون في نفس القضية (اختياري — حتى 10
+                  {selectedAdditionalClientIds.length > 0 ? ` · المحدد: ${selectedAdditionalClientIds.length}/10` : ''})
+                </label>
+                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-2 rounded-xl border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/15 bg-[#FAF4EE]/60 dark:bg-[#1E1918]/50">
+                  {activeClients
+                    .filter((c) => c.id !== clientId)
+                    .map((c) => {
+                      const checked = selectedAdditionalClientIds.includes(c.id);
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => toggleAdditionalClientSelection(c.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                            checked
+                              ? 'bg-[#9E4735] text-white border-[#9E4735]'
+                              : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-[#9E4735]/50'
+                          }`}
+                        >
+                          {checked ? '✓ ' : '+ '}
+                          {c.fullName}
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
             <div className="sm:col-span-2">
               <div className="flex items-center justify-between gap-2 mb-1.5">
                 <label className="block text-xs font-semibold text-[#4E3F3B] dark:text-[#DFD1C8]">
@@ -1453,6 +1502,28 @@ export const CasesView: React.FC<CasesViewProps> = ({
           }
         }}
       />
+
+      <QuickAddClientModal
+        open={Boolean(quickEditClient)}
+        onClose={() => setQuickEditClient(null)}
+        user={user}
+        clients={data.clients}
+        opponents={data.opponents}
+        editingClient={quickEditClient}
+        onCreated={async () => {
+          await onRefresh(['clients', 'cases']);
+        }}
+      />
+
+      <QuickAddOpponentModal
+        open={Boolean(quickEditOpponent)}
+        onClose={() => setQuickEditOpponent(null)}
+        user={user}
+        editingOpponent={quickEditOpponent}
+        onCreated={async () => {
+          await onRefresh(['opponents', 'cases']);
+        }}
+      />
     </>
   );
 
@@ -1581,8 +1652,92 @@ export const CasesView: React.FC<CasesViewProps> = ({
             <div className="lg:col-span-2 clay-card p-5 space-y-4">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">بيانات القضية الأساسية</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                <div><span className="text-slate-500">الموكل:</span> <strong className="text-slate-900 dark:text-white">{currentCase.clientNameSnapshot} ({CLIENT_ROLE_LABELS[currentCase.clientRole]})</strong></div>
-                <div><span className="text-slate-500">الخصوم:</span> <strong className="text-slate-900 dark:text-white">{currentCase.opponentNamesSnapshot?.join('، ') || 'غير محدد'}</strong></div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-slate-500">الموكل الرئيسي:</span>
+                  <strong className="text-slate-900 dark:text-white">
+                    {data.clients.find((c) => c.id === currentCase.clientId)?.fullName || currentCase.clientNameSnapshot} ({CLIENT_ROLE_LABELS[currentCase.clientRole]})
+                  </strong>
+                  {(user.role === 'owner' || (['senior_lawyer', 'second_lawyer', 'secretary'].includes(user.role) && user.scope === 'all_office')) &&
+                    (() => {
+                      const primaryClientObj = data.clients.find((c) => c.id === currentCase.clientId && !c.isDeleted);
+                      if (!primaryClientObj) return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => setQuickEditClient(primaryClientObj)}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold text-[#9E4735] dark:text-[#E5937F] hover:bg-[#9E4735]/10 cursor-pointer"
+                          title="تعديل سريع لبيانات الموكل"
+                        >
+                          <Edit2 className="w-3 h-3" /> تعديل سريع
+                        </button>
+                      );
+                    })()}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-slate-500">الخصوم:</span>
+                  {currentCase.opponentIds && currentCase.opponentIds.length > 0 ? (
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      {currentCase.opponentIds.map((oppId, idx) => {
+                        const oppObj = data.opponents.find((o) => o.id === oppId && !o.isDeleted);
+                        const label = oppObj?.fullName || currentCase.opponentNamesSnapshot?.[idx] || oppId;
+                        const canEditParty =
+                          user.role === 'owner' ||
+                          (['senior_lawyer', 'second_lawyer', 'secretary'].includes(user.role) && user.scope === 'all_office');
+                        return (
+                          <span key={oppId} className="inline-flex items-center gap-1">
+                            <strong className="text-slate-900 dark:text-white">{label}</strong>
+                            {canEditParty && oppObj && (
+                              <button
+                                type="button"
+                                onClick={() => setQuickEditOpponent(oppObj)}
+                                className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[10px] font-semibold text-[#9E4735] dark:text-[#E5937F] hover:bg-[#9E4735]/10 cursor-pointer"
+                                title={`تعديل سريع للخصم: ${label}`}
+                              >
+                                <Edit2 className="w-2.5 h-2.5" />
+                              </button>
+                            )}
+                            {idx < (currentCase.opponentIds?.length ?? 0) - 1 && <span className="text-slate-400">،</span>}
+                          </span>
+                        );
+                      })}
+                    </span>
+                  ) : (
+                    <strong className="text-slate-900 dark:text-white">
+                      {currentCase.opponentNamesSnapshot?.join('، ') || 'غير محدد'}
+                    </strong>
+                  )}
+                </div>
+                {((currentCase.additionalClientIds && currentCase.additionalClientIds.length > 0) ||
+                  (currentCase.additionalClientNamesSnapshot && currentCase.additionalClientNamesSnapshot.length > 0)) && (
+                  <div className="sm:col-span-2 flex flex-wrap items-center gap-1.5">
+                    <span className="text-slate-500">موكلون إضافيون:</span>
+                    {(currentCase.additionalClientIds ?? []).map((extraId, idx) => {
+                      const extraObj = data.clients.find((c) => c.id === extraId && !c.isDeleted);
+                      const label = extraObj?.fullName || currentCase.additionalClientNamesSnapshot?.[idx] || extraId;
+                      const canEditParty =
+                        user.role === 'owner' ||
+                        (['senior_lawyer', 'second_lawyer', 'secretary'].includes(user.role) && user.scope === 'all_office');
+                      return (
+                        <span
+                          key={extraId}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#F4EAE0] dark:bg-[#2F2731] text-[#2C2422] dark:text-[#F5EDE4] font-medium"
+                        >
+                          <span>{label}</span>
+                          {canEditParty && extraObj && (
+                            <button
+                              type="button"
+                              onClick={() => setQuickEditClient(extraObj)}
+                              className="text-[#9E4735] dark:text-[#E5937F] hover:opacity-80 cursor-pointer"
+                              title={`تعديل سريع للموكل: ${label}`}
+                            >
+                              <Edit2 className="w-2.5 h-2.5" />
+                            </button>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
                 <div><span className="text-slate-500">نوع القضية:</span> <strong>{CASE_TYPE_LABELS[currentCase.caseType]}</strong></div>
                 <div><span className="text-slate-500">درجة المحكمة:</span> <strong>{COURT_LEVEL_LABELS[currentCase.courtLevel]}</strong></div>
                 <div><span className="text-slate-500">المحامي المسؤول:</span> <strong>{currentCase.assignedLawyerName}</strong></div>

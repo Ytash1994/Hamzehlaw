@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, ChevronRight, ChevronLeft, CheckCircle2, Trash2, MessageSquareText, CalendarPlus, MessageCircle } from 'lucide-react';
+import { Plus, ChevronRight, ChevronLeft, CheckCircle2, Trash2, MessageSquareText, CalendarPlus, MessageCircle, Printer } from 'lucide-react';
 import type {
   Hearing,
   HearingStatus,
@@ -8,6 +8,7 @@ import type {
   UserProfile,
 } from '../types/legal';
 import { HEARING_STATUS_LABELS, todayIso } from '../lib/jordanCatalog';
+import { triggerIsolatedPrint } from '../lib/exportUtils';
 import {
   buildHearingReminderMessage,
   buildWhatsappReminderUrl,
@@ -276,6 +277,62 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
     return cells;
   }, [monthCursor]);
 
+  const [printRollScope, setPrintRollScope] = useState<'today' | 'week'>('today');
+
+  const todayDate = todayIso();
+  const weekEndDate = useMemo(() => {
+    const [ty, tm, td] = todayDate.split('-').map(Number);
+    const dt = new Date(Date.UTC(ty || new Date().getUTCFullYear(), (tm || 1) - 1, (td || 1) + 7));
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+  }, [todayDate]);
+
+  const scheduledRollHearings = useMemo(
+    () =>
+      data.hearings
+        .filter((h) => !h.isDeleted && h.status === 'scheduled')
+        .sort((a, b) => `${a.hearingDate} ${a.hearingTime}`.localeCompare(`${b.hearingDate} ${b.hearingTime}`)),
+    [data.hearings]
+  );
+
+  const todayRollHearings = useMemo(
+    () => scheduledRollHearings.filter((h) => h.hearingDate === todayDate),
+    [scheduledRollHearings, todayDate]
+  );
+
+  const weekRollHearings = useMemo(
+    () => scheduledRollHearings.filter((h) => h.hearingDate >= todayDate && h.hearingDate <= weekEndDate),
+    [scheduledRollHearings, todayDate, weekEndDate]
+  );
+
+  const activePrintHearings = printRollScope === 'today' ? todayRollHearings : weekRollHearings;
+
+  const handlePrintRoll = (scope: 'today' | 'week') => {
+    setPrintRollScope(scope);
+    window.setTimeout(() => {
+      triggerIsolatedPrint();
+    }, 60);
+  };
+
+  const handleShareRollWhatsapp = (scope: 'today' | 'week') => {
+    const list = scope === 'today' ? todayRollHearings : weekRollHearings;
+    const officeName = data.settings?.officeName || 'مكتب المحامي حمزه الشرعة';
+    const header =
+      scope === 'today'
+        ? `📅 جدول جلسات اليوم (${todayDate}) — ${officeName}`
+        : `📅 جدول جلسات الأسبوع (${todayDate} إلى ${weekEndDate}) — ${officeName}`;
+    if (list.length === 0) {
+      setActionError(scope === 'today' ? 'لا توجد جلسات مجدولة لليوم لمشاركتها.' : 'لا توجد جلسات مجدولة خلال الأسبوع القادم.');
+      return;
+    }
+    const lines = list.map(
+      (h, idx) =>
+        `${idx + 1}. ${h.hearingDate} الساعة ${h.hearingTime} | ${h.courtNameSnapshot || 'المحكمة'}${h.hallOrJudge ? ` (${h.hallOrJudge})` : ''}\n   قضية: ${h.caseNumberSnapshot || '—'} — الموكل: ${h.clientNameSnapshot || '—'}\n   الغرض: ${h.purpose}`
+    );
+    const message = `${header}\n\n${lines.join('\n\n')}`;
+    const url = buildWhatsappReminderUrl({ message });
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
   const monthTitle = new Date(monthCursor.year, monthCursor.month, 1).toLocaleDateString('ar-JO', {
     month: 'long',
     year: 'numeric',
@@ -329,6 +386,110 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
             جدولة جلسة
           </button>
         </div>
+      </div>
+
+      {/* Daily / Weekly Court Roll Quick Print & WhatsApp Bar */}
+      <div className="clay-card p-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs font-semibold text-[#4A3B36] dark:text-[#E7D8CE]">
+          جدول الجلسات السريع (للمحكمة / الفريق):
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100/80 dark:bg-slate-900/70 border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
+            <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 ml-1">
+              اليوم ({todayRollHearings.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => handlePrintRoll('today')}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 cursor-pointer"
+              title="طباعة جدول جلسات اليوم"
+            >
+              <Printer className="w-3 h-3" /> طباعة
+            </button>
+            <button
+              type="button"
+              onClick={() => handleShareRollWhatsapp('today')}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+              title="مشاركة جدول اليوم عبر واتساب"
+            >
+              <MessageCircle className="w-3 h-3" /> واتساب
+            </button>
+          </div>
+
+          <div className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100/80 dark:bg-slate-900/70 border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
+            <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 ml-1">
+              الأسبوع ({weekRollHearings.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => handlePrintRoll('week')}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 cursor-pointer"
+              title="طباعة جدول جلسات الأسبوع"
+            >
+              <Printer className="w-3 h-3" /> طباعة
+            </button>
+            <button
+              type="button"
+              onClick={() => handleShareRollWhatsapp('week')}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+              title="مشاركة جدول الأسبوع عبر واتساب"
+            >
+              <MessageCircle className="w-3 h-3" /> واتساب
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Isolated Printable Court Roll (visible only during print) */}
+      <div className="hidden print:block print-isolated-report p-6 bg-white text-black" dir="rtl">
+        <div className="border-b-2 border-slate-800 pb-3 mb-4 flex items-center justify-between">
+          <div>
+            <h1 className="text-lg font-bold">{data.settings?.officeName || 'مكتب المحامي حمزه الشرعة'}</h1>
+            <p className="text-xs text-slate-600">
+              {printRollScope === 'today'
+                ? `جدول جلسات اليوم — ${todayDate}`
+                : `جدول جلسات الأسبوع — من ${todayDate} إلى ${weekEndDate}`}
+            </p>
+          </div>
+          <div className="text-xs text-slate-600 text-left">
+            <div>عدد الجلسات: {activePrintHearings.length}</div>
+            <div>تاريخ الطباعة: {todayDate}</div>
+          </div>
+        </div>
+        {activePrintHearings.length === 0 ? (
+          <p className="text-sm text-slate-600 py-8 text-center">لا توجد جلسات مجدولة ضمن هذه الفترة.</p>
+        ) : (
+          <table className="w-full text-xs border-collapse border border-slate-400">
+            <thead>
+              <tr className="bg-slate-100">
+                <th className="border border-slate-400 p-2 text-right">#</th>
+                <th className="border border-slate-400 p-2 text-right">التاريخ والوقت</th>
+                <th className="border border-slate-400 p-2 text-right">المحكمة / القاعة</th>
+                <th className="border border-slate-400 p-2 text-right">رقم القضية والموكل</th>
+                <th className="border border-slate-400 p-2 text-right">الغرض من الجلسة</th>
+              </tr>
+            </thead>
+            <tbody>
+              {activePrintHearings.map((h, idx) => (
+                <tr key={h.id}>
+                  <td className="border border-slate-400 p-2">{idx + 1}</td>
+                  <td className="border border-slate-400 p-2 font-mono whitespace-nowrap">
+                    {h.hearingDate} · {h.hearingTime}
+                  </td>
+                  <td className="border border-slate-400 p-2">
+                    <div className="font-semibold">{h.courtNameSnapshot || '—'}</div>
+                    {h.hallOrJudge && <div className="text-[11px] text-slate-600">{h.hallOrJudge}</div>}
+                  </td>
+                  <td className="border border-slate-400 p-2">
+                    <div className="font-mono font-semibold">{h.caseNumberSnapshot || '—'}</div>
+                    <div className="text-[11px]">{h.clientNameSnapshot || '—'}</div>
+                  </td>
+                  <td className="border border-slate-400 p-2">{h.purpose}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
 
       {actionError && (

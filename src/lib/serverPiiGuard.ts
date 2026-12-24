@@ -783,10 +783,11 @@ export function assessRedactionSafety(
   if (!text || !text.trim()) return { safe: true, reasons: [] };
   const reasons: string[] = [];
 
-  // Strip ONLY exact server/client-generated redaction placeholders before scanning residual text,
+  // Strip ONLY exact server/client-generated redaction placeholders into a non-Arabic boundary ` | `
+  // (so "الموكل [طرف-1] بدعوى..." does not collapse into "الموكل بدعوى..."),
   // and unwrap any arbitrary user-supplied `[...]` brackets so bracketed PII cannot bypass the gate.
   const withoutPlaceholders = text
-    .replace(STRICT_REDACTION_PLACEHOLDER_REGEX, ' ')
+    .replace(STRICT_REDACTION_PLACEHOLDER_REGEX, ' | ')
     .replace(/[\[\]]/g, ' ');
 
   // 1. Emails
@@ -893,17 +894,24 @@ export function assessRedactionSafety(
 
   // 7. Residual physical addresses (labeled, residency verb, or city + neighborhood/street)
   if (
-    /(?:العنوان(?:\s+الكامل)?|عنوان\s+السكن|مكان\s+الإقامة|موطنه\s+المختار|Address|Residence)\s*[:：\-]\s*[^\s\[]/i.test(withoutPlaceholders) ||
-    /(?:المقيم\s+في|المقيمة\s+في|الكائن\s+في|يسكن\s+في|تسكن\s+في|تقطن\s+في|يقطن\s+في)\s+[^\s\[]/.test(withoutPlaceholders) ||
+    /(?:العنوان(?:\s+الكامل)?|عنوان\s+السكن|مكان\s+الإقامة|موطنه\s+المختار|Address|Residence)\s*[:：\-]\s*[^\s\[|]/i.test(withoutPlaceholders) ||
+    /(?:المقيم\s+في|المقيمة\s+في|الكائن\s+في|يسكن\s+في|تسكن\s+في|تقطن\s+في|يقطن\s+في)\s+[^\s\[|]/.test(withoutPlaceholders) ||
     new RegExp(`${JORDAN_CITIES_PATTERN}\\s*(?:[-—،,]\\s*|\\s+)(?:${JORDAN_NEIGHBORHOODS_PATTERN}|شارع\\s+)`).test(withoutPlaceholders) ||
     /(?:شارع|حي|منطقة)\s+[\u0600-\u06FF0-9\u0660-\u0669\s\-]{2,45}?(?:[،,\-—]\s*|\s+)(?:بناية|عمارة|مجمع|طابق|شقة|مكتب)/.test(withoutPlaceholders)
   ) {
     reasons.push('residual_address');
   }
 
-  // 8. Residual natural or punctuated Arabic party-role + name phrase
+  // 8. Residual natural or punctuated Arabic/English party-role + name phrase
   const probeNatural = redactNaturalArabicPartyNames(withoutPlaceholders, () => '[PROBE]');
-  if (probeNatural !== withoutPlaceholders) {
+  const punctuatedRoleResidual =
+    new RegExp(
+      `(?:${ARABIC_PARTY_ROLES_NATURAL.join('|')}|الاسم)\\s*[:：\\-]\\s*[\\u0621-\\u064AA-Za-z]{2,}`
+    ).test(withoutPlaceholders) ||
+    /(?:Client(?:\s+Name)?|Opponent(?:\s+Name)?|Full\s+Name|Plaintiff|Defendant)\s*[:\-]\s*[A-Za-z\u0621-\u064A]{2,}/i.test(
+      withoutPlaceholders
+    );
+  if (probeNatural !== withoutPlaceholders || punctuatedRoleResidual) {
     reasons.push('residual_natural_party_name');
   }
 
@@ -918,10 +926,9 @@ export function assessRedactionSafety(
   //    b) Explicit personal-identity narrative cues left unredacted (e.g. "اسمه ...", "اسمها ...", "هويته ...", "حسابه ...")
   const identityNarrativeCue =
     /(?:^|[\s،,.;:()«»"\n])(?:اسمه|اسمها|باسم\s+(?:السيد|السيدة|المدعو|المدعوة)?|يدعى|تدعى|هويته|هويتها|رقمه\s+الوطني|رقمها\s+الوطني|حسابه\s+البنكي|حسابها\s+البنكي|عنوانه|عنوانها|هاتفه|هاتفها|جواله|جوالها|بريده|بريدها)(?:\s*[:：\-]?\s*)([\u0621-\u064AA-Za-z0-9\u0660-\u0669]{2,})/;
-  const cueMatch = identityNarrativeCue.exec(text);
+  const cueMatch = identityNarrativeCue.exec(withoutPlaceholders);
   if (cueMatch) {
     const followedToken = cueMatch[1];
-    // Safe only if followed by a redaction placeholder `[` (already excluded by char class) or stop word like "في" / "غير"
     if (!isArabicNameStopWord(followedToken)) {
       reasons.push('uncertain_personal_identity_reference');
     }

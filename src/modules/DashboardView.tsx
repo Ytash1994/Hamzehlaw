@@ -140,6 +140,61 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       ...months.map((m) => Math.max(m.casesCount, m.hearingsCount))
     );
 
+    const todayMs = Date.UTC(ty || new Date().getUTCFullYear(), (tm || 1) - 1, td || 1);
+    const parseIsoDayDiff = (isoDate: string): number | null => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec((isoDate || '').trim());
+      if (!m) return null;
+      const targetMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      return Math.round((targetMs - todayMs) / (1000 * 60 * 60 * 24));
+    };
+
+    const statutoryDeadlineAlerts: Array<{
+      id: string;
+      caseId: string;
+      caseNumber: string;
+      title: string;
+      dueDate: string;
+      daysLeft: number;
+      tier: 'overdue' | 'critical_3d' | 'warning_7d';
+      source: 'procedure' | 'appeal';
+    }> = [];
+
+    for (const p of urgentProcedures) {
+      if (!p.isStatutoryDeadline) continue;
+      const daysLeft = parseIsoDayDiff(p.dueDate);
+      if (daysLeft === null || daysLeft > 7) continue;
+      statutoryDeadlineAlerts.push({
+        id: `proc-${p.id}`,
+        caseId: p.caseId,
+        caseNumber: p.caseNumberSnapshot || data.cases.find((c) => c.id === p.caseId)?.caseNumber || '—',
+        title: p.title,
+        dueDate: p.dueDate,
+        daysLeft,
+        tier: daysLeft < 0 ? 'overdue' : daysLeft <= 3 ? 'critical_3d' : 'warning_7d',
+        source: 'procedure',
+      });
+    }
+
+    for (const j of data.judgments) {
+      if (j.isDeleted || !j.isAppealable || !j.appealDeadline) continue;
+      const daysLeft = parseIsoDayDiff(j.appealDeadline);
+      if (daysLeft === null || daysLeft > 7) continue;
+      const linkedCase = data.cases.find((c) => c.id === j.caseId);
+      if (linkedCase && (linkedCase.isDeleted || ['closed', 'archived'].includes(linkedCase.status))) continue;
+      statutoryDeadlineAlerts.push({
+        id: `app-${j.id}`,
+        caseId: j.caseId,
+        caseNumber: linkedCase?.caseNumber || j.judgmentNumber,
+        title: `موعد طعن / استئناف للحكم رقم ${j.judgmentNumber}`,
+        dueDate: j.appealDeadline,
+        daysLeft,
+        tier: daysLeft < 0 ? 'overdue' : daysLeft <= 3 ? 'critical_3d' : 'warning_7d',
+        source: 'appeal',
+      });
+    }
+
+    statutoryDeadlineAlerts.sort((a, b) => a.daysLeft - b.daysLeft);
+
     return {
       activeCasesCount: activeCases.length,
       activeClientsCount: activeClients.length,
@@ -148,6 +203,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       upcomingHearings: upcomingHearings.slice(0, 6),
       criticalProceduresCount: overdueProcedures.length,
       urgentProcedures: urgentProcedures.slice(0, 6),
+      statutoryDeadlineAlerts,
       totalOpenTasksCount: openTasks.length,
       openTasks: openTasks.slice(0, 6),
       totalPaid: finTotals.netCollected,
@@ -304,6 +360,80 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Statutory Deadline Alerts Banner (Overdue / 3 Days / 7 Days) */}
+      {metrics.statutoryDeadlineAlerts.length > 0 && user.role !== 'accountant' && (
+        <section
+          aria-label="تنبيهات المدد القانونية الحرجة"
+          className="rounded-2xl border border-red-200/90 dark:border-red-900/70 bg-gradient-to-l from-red-50 via-amber-50/60 to-white dark:from-red-950/40 dark:via-amber-950/20 dark:to-[#241E1C] p-4 shadow-sm"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2">
+              <span className="w-8 h-8 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-4 h-4" />
+              </span>
+              <div>
+                <h2 className="text-sm font-bold text-red-900 dark:text-red-200">
+                  تنبيهات المدد القانونية ومواعيد الطعن ({metrics.statutoryDeadlineAlerts.length})
+                </h2>
+                <p className="text-[11px] text-red-700/90 dark:text-red-300/80">
+                  إجراءات قانونية ومواعيد استئناف متأخرة أو تستحق خلال 3 إلى 7 أيام
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('procedures')}
+              className="text-xs font-semibold text-red-800 dark:text-red-300 hover:underline flex items-center gap-1 cursor-pointer"
+            >
+              عرض جميع المدد <ArrowLeft className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {metrics.statutoryDeadlineAlerts.slice(0, 6).map((alert) => {
+              const badgeClass =
+                alert.tier === 'overdue'
+                  ? 'bg-red-600 text-white'
+                  : alert.tier === 'critical_3d'
+                    ? 'bg-orange-600 text-white'
+                    : 'bg-amber-500 text-white';
+              const badgeLabel =
+                alert.daysLeft < 0
+                  ? `متأخر ${Math.abs(alert.daysLeft)} يوم`
+                  : alert.daysLeft === 0
+                    ? 'ينتهي اليوم!'
+                    : alert.daysLeft === 1
+                      ? 'ينتهي غداً'
+                      : `متبقي ${alert.daysLeft} أيام`;
+              return (
+                <button
+                  key={alert.id}
+                  type="button"
+                  onClick={() => onOpenCase(alert.caseId)}
+                  className="text-right p-3 rounded-xl bg-white/90 dark:bg-[#1E1918]/90 border border-red-200/70 dark:border-red-900/50 hover:border-red-400 transition-colors cursor-pointer flex flex-col gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-mono font-semibold text-[#6E5F5A] dark:text-[#C5B3AA]">
+                      قضية {alert.caseNumber}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${badgeClass}`}>
+                      {badgeLabel}
+                    </span>
+                  </div>
+                  <div className="text-xs font-semibold text-[#2C2422] dark:text-[#F5EDE4] line-clamp-1">
+                    {alert.title}
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-[#7A6B65] dark:text-[#B6A69E]">
+                    <span>{alert.source === 'appeal' ? 'موعد طعن / استئناف' : 'مدة قانونية حتمية'}</span>
+                    <span className="font-mono">{alert.dueDate}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Quick Shortcuts Strip with Sculpted Clay Icons & Hover Tooltips */}
       {quickShortcuts.length > 0 && (
