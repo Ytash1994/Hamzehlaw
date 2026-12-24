@@ -153,20 +153,54 @@ export async function logAudit(
   }
 }
 
+const CASE_CONFIDENTIALITY_CHILD_COLLECTIONS = new Set([
+  'hearings',
+  'procedures',
+  'judgments',
+  'case_notes',
+  'tasks',
+]);
+
+async function resolveCaseConfidentialityLevel(
+  caseId: string,
+  provided?: unknown
+): Promise<'normal' | 'restricted' | 'owner_only'> {
+  if (provided === 'normal' || provided === 'restricted' || provided === 'owner_only') {
+    return provided;
+  }
+  const cleanCaseId = cleanText(caseId, 128);
+  if (!cleanCaseId) return 'normal';
+  try {
+    const snap = await getDoc(doc(db, 'cases', cleanCaseId));
+    if (snap.exists()) {
+      const level = (snap.data() as { confidentialityLevel?: unknown })?.confidentialityLevel;
+      if (level === 'normal' || level === 'restricted' || level === 'owner_only') {
+        return level;
+      }
+    }
+  } catch {
+    // Fallback to 'normal' if case lookup fails; Firestore rules will still enforce parent case match
+  }
+  return 'normal';
+}
+
 export async function addTimelineEvent(
   actor: UserProfile,
   caseId: string,
   assignedLawyerId: string,
   eventType: TimelineEventType,
   summaryAr: string,
-  entityId?: string
+  entityId?: string,
+  caseConfidentialityLevel?: 'normal' | 'restricted' | 'owner_only'
 ): Promise<void> {
   const id = makeSafeId('tl');
   try {
+    const resolvedConf = await resolveCaseConfidentialityLevel(caseId, caseConfidentialityLevel);
     await setDoc(
       doc(db, 'case_timeline', id),
       stripUndefined({
         caseId: cleanText(caseId, 128),
+        caseConfidentialityLevel: resolvedConf,
         assignedLawyerId: cleanText(assignedLawyerId, 128),
         eventType,
         entityId: entityId ? cleanText(entityId, 128) : undefined,
@@ -388,6 +422,7 @@ export async function bootstrapOrLoadUserProfile(
       email,
       fullName: cleanText(invite.fullName || fbUser.displayName || email, 120),
       role: invite.role,
+      ...(invite.professionalRank ? { professionalRank: invite.professionalRank } : {}),
       scope: effectiveScope,
       isActive: true,
       canExport: effectiveCanExport,
@@ -869,14 +904,16 @@ export async function loadOfficeDataSlices(
   if (requested.has('hearings')) {
     tasks.push(
       (async () => {
+        const hearingsConstraints: QueryConstraint[] =
+          role === 'owner'
+            ? []
+            : isScopedToAssigned
+              ? [where('caseConfidentialityLevel', 'in', ['normal', 'restricted']), where('assignedLawyerId', '==', uid)]
+              : [where('caseConfidentialityLevel', 'in', ['normal', 'restricted'])];
         partial.hearings =
           role === 'accountant'
             ? []
-            : await fetchCollectionFromDb<Hearing>(
-                firestoreInstance,
-                'hearings',
-                isScopedToAssigned ? [where('assignedLawyerId', '==', uid)] : []
-              );
+            : await fetchCollectionFromDb<Hearing>(firestoreInstance, 'hearings', hearingsConstraints);
       })()
     );
   }
@@ -884,14 +921,16 @@ export async function loadOfficeDataSlices(
   if (requested.has('procedures')) {
     tasks.push(
       (async () => {
+        const proceduresConstraints: QueryConstraint[] =
+          role === 'owner'
+            ? []
+            : isScopedToAssigned
+              ? [where('caseConfidentialityLevel', 'in', ['normal', 'restricted']), where('assignedLawyerId', '==', uid)]
+              : [where('caseConfidentialityLevel', 'in', ['normal', 'restricted'])];
         partial.procedures =
           role === 'accountant'
             ? []
-            : await fetchCollectionFromDb<LegalProcedure>(
-                firestoreInstance,
-                'procedures',
-                isScopedToAssigned ? [where('assignedLawyerId', '==', uid)] : []
-              );
+            : await fetchCollectionFromDb<LegalProcedure>(firestoreInstance, 'procedures', proceduresConstraints);
       })()
     );
   }
@@ -920,14 +959,16 @@ export async function loadOfficeDataSlices(
   if (requested.has('judgments')) {
     tasks.push(
       (async () => {
+        const judgmentsConstraints: QueryConstraint[] =
+          role === 'owner'
+            ? []
+            : isScopedToAssigned
+              ? [where('caseConfidentialityLevel', 'in', ['normal', 'restricted']), where('assignedLawyerId', '==', uid)]
+              : [where('caseConfidentialityLevel', 'in', ['normal', 'restricted'])];
         partial.judgments =
           role === 'accountant'
             ? []
-            : await fetchCollectionFromDb<Judgment>(
-                firestoreInstance,
-                'judgments',
-                isScopedToAssigned ? [where('assignedLawyerId', '==', uid)] : []
-              );
+            : await fetchCollectionFromDb<Judgment>(firestoreInstance, 'judgments', judgmentsConstraints);
       })()
     );
   }
@@ -939,12 +980,12 @@ export async function loadOfficeDataSlices(
           role === 'owner'
             ? []
             : isOfficeWideLegal
-              ? [where('visibility', 'in', ['case_team', 'lawyers_only'])]
+              ? [where('caseConfidentialityLevel', 'in', ['normal', 'restricted']), where('visibility', 'in', ['case_team', 'lawyers_only'])]
               : isOfficeWideSecretary
-                ? [where('visibility', '==', 'case_team')]
+                ? [where('caseConfidentialityLevel', 'in', ['normal', 'restricted']), where('visibility', '==', 'case_team')]
                 : role === 'secretary'
-                  ? [where('visibility', '==', 'case_team'), where('assignedLawyerId', '==', uid)]
-                  : [where('visibility', 'in', ['case_team', 'lawyers_only']), where('assignedLawyerId', '==', uid)];
+                  ? [where('caseConfidentialityLevel', 'in', ['normal', 'restricted']), where('visibility', '==', 'case_team'), where('assignedLawyerId', '==', uid)]
+                  : [where('caseConfidentialityLevel', 'in', ['normal', 'restricted']), where('visibility', 'in', ['case_team', 'lawyers_only']), where('assignedLawyerId', '==', uid)];
         partial.caseNotes =
           role === 'accountant'
             ? []
@@ -960,9 +1001,17 @@ export async function loadOfficeDataSlices(
           partial.timeline = [];
           return;
         }
-        const timelineConstraints: QueryConstraint[] = isScopedToAssigned
-          ? [where('assignedLawyerId', '==', uid), orderBy('occurredAt', 'desc'), limit(timelineLimit)]
-          : [orderBy('occurredAt', 'desc'), limit(timelineLimit)];
+        const timelineFilterConstraints: QueryConstraint[] =
+          role === 'owner'
+            ? []
+            : isScopedToAssigned
+              ? [where('caseConfidentialityLevel', 'in', ['normal', 'restricted']), where('assignedLawyerId', '==', uid)]
+              : [where('caseConfidentialityLevel', 'in', ['normal', 'restricted'])];
+        const timelineConstraints: QueryConstraint[] = [
+          ...timelineFilterConstraints,
+          orderBy('occurredAt', 'desc'),
+          limit(timelineLimit),
+        ];
         let timeline: CaseTimelineEvent[];
         try {
           timeline = await fetchBoundedCollectionFromDb<CaseTimelineEvent>(
@@ -975,9 +1024,7 @@ export async function loadOfficeDataSlices(
           timeline = await fetchBoundedCollectionFromDb<CaseTimelineEvent>(
             firestoreInstance,
             'case_timeline',
-            isScopedToAssigned
-              ? [where('assignedLawyerId', '==', uid), limit(timelineLimit)]
-              : [limit(timelineLimit)]
+            [...timelineFilterConstraints, limit(timelineLimit)]
           );
         }
         partial.timeline = [...timeline].sort(
@@ -1012,10 +1059,16 @@ export async function loadOfficeDataSlices(
   if (requested.has('tasks')) {
     tasks.push(
       (async () => {
+        const tasksConstraints: QueryConstraint[] =
+          role === 'owner'
+            ? []
+            : isOfficeWideLegal || isOfficeWideSecretary
+              ? [where('caseConfidentialityLevel', 'in', ['normal', 'restricted'])]
+              : [where('caseConfidentialityLevel', 'in', ['normal', 'restricted']), where('assignedToUserId', '==', uid)];
         partial.tasks = await fetchCollectionFromDb<OfficeTask>(
           firestoreInstance,
           'tasks',
-          isOfficeWideLegal || isOfficeWideSecretary ? [] : [where('assignedToUserId', '==', uid)]
+          tasksConstraints
         );
       })()
     );
@@ -1205,8 +1258,19 @@ export async function saveEntity(
 ): Promise<void> {
   assertNotCoordinatedOnlyCollection(collectionName, isNew ? 'create' : 'update');
   const path = `${collectionName}/${id}`;
+  const enrichedPayload: Record<string, unknown> = { ...payload };
+  if (isNew && CASE_CONFIDENTIALITY_CHILD_COLLECTIONS.has(collectionName)) {
+    if (typeof enrichedPayload.caseId === 'string' && enrichedPayload.caseId.trim()) {
+      enrichedPayload.caseConfidentialityLevel = await resolveCaseConfidentialityLevel(
+        enrichedPayload.caseId,
+        enrichedPayload.caseConfidentialityLevel
+      );
+    } else if (collectionName === 'tasks') {
+      enrichedPayload.caseConfidentialityLevel = 'normal';
+    }
+  }
   const sanitized = stripUndefined({
-    ...payload,
+    ...enrichedPayload,
     ...(isNew ? { createdAt: serverTimestamp() } : {}),
     updatedAt: serverTimestamp(),
   });
@@ -1527,6 +1591,38 @@ export function buildFirestoreCoordinatedPartyStore(
  * SEC-02: Atomically creates or updates a case TOGETHER with its coordination ledgers
  * and linked client/opponent/POA `assignedLawyerIds` inside ONE Firestore `runTransaction`.
  */
+async function cascadeCaseConfidentialityLevel(
+  caseId: string,
+  level: 'normal' | 'restricted' | 'owner_only'
+): Promise<void> {
+  const childCols = ['hearings', 'procedures', 'judgments', 'case_notes', 'tasks'] as const;
+  for (const colName of childCols) {
+    try {
+      const snap = await getDocs(query(collection(db, colName), where('caseId', '==', caseId)));
+      if (snap.empty) continue;
+      let batch = writeBatch(db);
+      let ops = 0;
+      for (const d of snap.docs) {
+        if ((d.data() as { caseConfidentialityLevel?: unknown })?.caseConfidentialityLevel === level) {
+          continue;
+        }
+        batch.update(d.ref, { caseConfidentialityLevel: level, updatedAt: serverTimestamp() });
+        ops += 1;
+        if (ops >= 400) {
+          await batch.commit();
+          batch = writeBatch(db);
+          ops = 0;
+        }
+      }
+      if (ops > 0) {
+        await batch.commit();
+      }
+    } catch (err) {
+      console.error(`Failed to cascade caseConfidentialityLevel for ${colName}/${caseId}:`, err);
+    }
+  }
+}
+
 export async function saveCaseWithPartySync(params: {
   actor: UserProfile;
   caseId: string;
@@ -1564,6 +1660,14 @@ export async function saveCaseWithPartySync(params: {
   );
 
   if (result.ok) {
+    const nextConf = casePayload.confidentialityLevel;
+    if (
+      !isNew &&
+      actor.role === 'owner' &&
+      (nextConf === 'normal' || nextConf === 'restricted' || nextConf === 'owner_only')
+    ) {
+      await cascadeCaseConfidentialityLevel(caseId, nextConf);
+    }
     await logAudit(actor, isNew ? 'create' : 'update', 'cases', caseId, auditSummaryAr);
   }
   return result;
@@ -1925,23 +2029,50 @@ export async function exportFreshBackupSourceFromDb(
       'cases',
       isOwnerActor ? [] : [where('confidentialityLevel', 'in', ['normal', 'restricted'])]
     ),
-    fetchCollectionFromDb<Hearing>(firestoreInstance, 'hearings', []),
-    fetchCollectionFromDb<LegalProcedure>(firestoreInstance, 'procedures', []),
+    fetchCollectionFromDb<Hearing>(
+      firestoreInstance,
+      'hearings',
+      isOwnerActor ? [] : [where('caseConfidentialityLevel', 'in', ['normal', 'restricted'])]
+    ),
+    fetchCollectionFromDb<LegalProcedure>(
+      firestoreInstance,
+      'procedures',
+      isOwnerActor ? [] : [where('caseConfidentialityLevel', 'in', ['normal', 'restricted'])]
+    ),
     fetchCollectionFromDb<LegalDocument>(
       firestoreInstance,
       'documents',
       isOwnerActor ? [] : [where('confidentialityLevel', 'in', ['normal', 'restricted'])]
     ),
-    fetchCollectionFromDb<Judgment>(firestoreInstance, 'judgments', []),
+    fetchCollectionFromDb<Judgment>(
+      firestoreInstance,
+      'judgments',
+      isOwnerActor ? [] : [where('caseConfidentialityLevel', 'in', ['normal', 'restricted'])]
+    ),
     fetchCollectionFromDb<CaseNote>(
       firestoreInstance,
       'case_notes',
-      isOwnerActor ? [] : [where('visibility', 'in', ['case_team', 'lawyers_only'])]
+      isOwnerActor
+        ? []
+        : [
+            where('caseConfidentialityLevel', 'in', ['normal', 'restricted']),
+            where('visibility', 'in', ['case_team', 'lawyers_only']),
+          ]
     ),
-    fetchCollectionFromDb<CaseTimelineEvent>(firestoreInstance, 'case_timeline', []),
+    fetchCollectionFromDb<CaseTimelineEvent>(
+      firestoreInstance,
+      'case_timeline',
+      isOwnerActor ? [] : [where('caseConfidentialityLevel', 'in', ['normal', 'restricted'])]
+    ),
     fetchCollectionFromDb<PowerOfAttorney>(firestoreInstance, 'power_of_attorneys', []),
-    fetchCollectionFromDb<OfficeTask>(firestoreInstance, 'tasks', []),
-    fetchCollectionFromDb<FinancialEntry>(firestoreInstance, 'financial_entries', []),
+    fetchCollectionFromDb<OfficeTask>(
+      firestoreInstance,
+      'tasks',
+      isOwnerActor ? [] : [where('caseConfidentialityLevel', 'in', ['normal', 'restricted'])]
+    ),
+    isOwnerActor || actor.canViewFinancials !== false
+      ? fetchCollectionFromDb<FinancialEntry>(firestoreInstance, 'financial_entries', [])
+      : Promise.resolve([] as FinancialEntry[]),
   ]);
 
   return {
@@ -2497,10 +2628,15 @@ async function reconcilePartyAssignmentsAtomically(params: {
         ? where('poaId', '==', party.id)
         : where('opponentIds', 'array-contains', party.id);
 
+  const caseQueryConstraints: QueryConstraint[] =
+    actor.role === 'owner'
+      ? [partyQueryConstraint]
+      : [where('confidentialityLevel', 'in', ['normal', 'restricted']), partyQueryConstraint];
+
   const referencingCases = await fetchCollectionFromDb<LegalCase>(
     firestoreInstance,
     'cases',
-    [partyQueryConstraint]
+    caseQueryConstraints
   );
   const activeReferencingCases = referencingCases.filter(
     (c) => !c.isDeleted && typeof c.assignedLawyerId === 'string' && c.assignedLawyerId.trim().length > 0
@@ -3083,6 +3219,29 @@ export async function restoreBackupPayload(
           }
 
           const revived = reviveBackupDocumentForCollection(colName, item, actor.uid);
+          if (
+            (colName === 'hearings' ||
+              colName === 'procedures' ||
+              colName === 'judgments' ||
+              colName === 'case_notes' ||
+              colName === 'case_timeline' ||
+              colName === 'tasks') &&
+            revived.caseConfidentialityLevel !== 'normal' &&
+            revived.caseConfidentialityLevel !== 'restricted' &&
+            revived.caseConfidentialityLevel !== 'owner_only'
+          ) {
+            if (typeof revived.caseId === 'string' && revived.caseId.trim()) {
+              const backupCase = (payload.collections.cases ?? []).find((c) => c.id === revived.caseId);
+              const backupConf = backupCase?.confidentialityLevel;
+              if (backupConf === 'normal' || backupConf === 'restricted' || backupConf === 'owner_only') {
+                revived.caseConfidentialityLevel = backupConf;
+              } else {
+                revived.caseConfidentialityLevel = await resolveCaseConfidentialityLevel(revived.caseId);
+              }
+            } else if (colName === 'tasks') {
+              revived.caseConfidentialityLevel = 'normal';
+            }
+          }
           if (actor.role !== 'owner') {
             if (colName === 'tasks') {
               if (exists && typeof existingSnap.data()?.assignedByUserId === 'string') {

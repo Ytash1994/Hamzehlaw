@@ -353,6 +353,8 @@ export interface LegalCase {
   clientId: string;
   clientNameSnapshot: string;
   clientRole: ClientRoleInCase;
+  additionalClientIds?: string[];
+  additionalClientNamesSnapshot?: string[];
   opponentIds?: string[];
   opponentNamesSnapshot?: string[];
   assignedLawyerId: string;
@@ -381,6 +383,7 @@ export interface Hearing {
   caseTitleSnapshot?: string;
   clientNameSnapshot?: string;
   courtNameSnapshot?: string;
+  caseConfidentialityLevel?: ConfidentialityLevel;
   assignedLawyerId: string;
   hearingDate: string;
   hearingTime: string;
@@ -399,6 +402,7 @@ export interface LegalProcedure {
   id: string;
   caseId: string;
   caseNumberSnapshot?: string;
+  caseConfidentialityLevel?: ConfidentialityLevel;
   assignedLawyerId: string;
   procedureType: ProcedureType;
   title: string;
@@ -451,6 +455,7 @@ export interface LegalDocument {
 export interface Judgment {
   id: string;
   caseId: string;
+  caseConfidentialityLevel?: ConfidentialityLevel;
   assignedLawyerId: string;
   judgmentNumber: string;
   issueDate: string;
@@ -469,6 +474,7 @@ export interface Judgment {
 export interface CaseNote {
   id: string;
   caseId: string;
+  caseConfidentialityLevel?: ConfidentialityLevel;
   assignedLawyerId: string;
   content: string;
   visibility: NoteVisibility;
@@ -483,6 +489,7 @@ export interface CaseNote {
 export interface CaseTimelineEvent {
   id: string;
   caseId: string;
+  caseConfidentialityLevel?: ConfidentialityLevel;
   assignedLawyerId: string;
   eventType: TimelineEventType;
   entityId?: string;
@@ -519,6 +526,7 @@ export interface OfficeTask {
   description?: string;
   caseId?: string;
   caseNumberSnapshot?: string;
+  caseConfidentialityLevel?: ConfidentialityLevel;
   clientId?: string;
   assignedToUserId: string;
   assignedToName?: string;
