@@ -30,6 +30,8 @@ import {
 import { computeUnifiedFinancialTotals } from '../lib/exportUtils';
 import { canCreateClient, canEditClient, canSoftDelete, canViewFinancials } from '../lib/permissions';
 import { ClientStatementModal } from '../components/ClientStatementModal';
+import { FileAutofillPanel } from '../components/FileAutofillPanel';
+import { parseClientOrOpponentAutofill } from '../lib/localDocParser';
 import {
   ConfirmActionModal,
   EmptyState,
@@ -765,6 +767,30 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
             </div>
           )}
 
+          <FileAutofillPanel
+            hint="اقرأ صورة الهوية أو السجل التجاري أو العقد (PDF أو صور) لتعبئة بيانات الموكل تلقائياً."
+            parseText={(text) => parseClientOrOpponentAutofill({ text, mode: 'client' })}
+            onApply={(approved) => {
+              const nextName = typeof approved.fullName === 'string' ? approved.fullName : fullName;
+              const nextId =
+                typeof approved.nationalOrCommercialId === 'string'
+                  ? approved.nationalOrCommercialId
+                  : nationalOrCommercialId;
+              if (typeof approved.clientType === 'string') setClientType(approved.clientType as ClientType);
+              if (typeof approved.fullName === 'string') setFullName(approved.fullName);
+              if (typeof approved.nationalOrCommercialId === 'string') {
+                setNationalOrCommercialId(approved.nationalOrCommercialId);
+              }
+              if (typeof approved.phone === 'string') setPhone(approved.phone);
+              if (typeof approved.email === 'string') setEmail(approved.email);
+              if (typeof approved.city === 'string') setCity(approved.city);
+              if (typeof approved.address === 'string') setAddress(approved.address);
+              if (typeof approved.fullName === 'string' || typeof approved.nationalOrCommercialId === 'string') {
+                runLiveConflictPreview(nextName, nextId);
+              }
+            }}
+          />
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
               <label className={labelClass}>الاسم الكامل / اسم الشركة *</label>
@@ -908,6 +934,17 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
               {oppFormError}
             </div>
           )}
+          <FileAutofillPanel
+            hint="اقرأ لائحة أو تبليغ أو هوية الخصم (PDF أو صور) لتعبئة بيانات الخصم ومحاميه تلقائياً."
+            parseText={(text) => parseClientOrOpponentAutofill({ text, mode: 'opponent' })}
+            onApply={(approved) => {
+              if (typeof approved.fullName === 'string') setOppName(approved.fullName);
+              if (typeof approved.clientType === 'string') setOppType(approved.clientType as ClientType);
+              if (typeof approved.nationalOrCommercialId === 'string') setOppNatId(approved.nationalOrCommercialId);
+              if (typeof approved.phone === 'string') setOppPhone(approved.phone);
+              if (typeof approved.lawyerName === 'string') setOppLawyer(approved.lawyerName);
+            }}
+          />
           <div>
             <label className={labelClass}>اسم الخصم *</label>
             <input type="text" required maxLength={160} value={oppName} onChange={(e) => setOppName(e.target.value)} className={inputClass} />

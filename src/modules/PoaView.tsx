@@ -18,6 +18,8 @@ import {
 } from '../lib/firestoreService';
 import { canManagePoas, canSoftDelete } from '../lib/permissions';
 import { ConfirmActionModal, EmptyState, inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
+import { FileAutofillPanel } from '../components/FileAutofillPanel';
+import { parsePoaAutofill } from '../lib/localDocParser';
 
 interface PoaViewProps {
   user: UserProfile;
@@ -273,6 +275,20 @@ export const PoaView: React.FC<PoaViewProps> = ({
               {formError}
             </div>
           )}
+          <FileAutofillPanel
+            hint="اقرأ صورة أو PDF الوكالة العدلية لتعبئة رقم الوكالة والنوع والموكل ودائرة كاتب العدل والتواريخ تلقائياً."
+            parseText={(text) => parsePoaAutofill({ text, clients: activeClients })}
+            onApply={(approved) => {
+              if (typeof approved.poaNumber === 'string') setPoaNumber(approved.poaNumber);
+              if (typeof approved.poaType === 'string') setPoaType(approved.poaType as PoaType);
+              if (typeof approved.clientId === 'string') setClientId(approved.clientId);
+              if (typeof approved.notaryOffice === 'string') setNotaryOffice(approved.notaryOffice);
+              if (typeof approved.issueDate === 'string') setIssueDate(approved.issueDate);
+              if (typeof approved.expiryDate === 'string') setExpiryDate(approved.expiryDate);
+              if (typeof approved.scopeSummary === 'string') setScopeSummary(approved.scopeSummary);
+            }}
+          />
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className={labelClass}>رقم الوكالة *</label>

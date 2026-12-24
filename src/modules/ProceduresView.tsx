@@ -31,6 +31,8 @@ import {
 } from '../lib/firestoreService';
 import { canSoftDelete } from '../lib/permissions';
 import { ConfirmActionModal, EmptyState, inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
+import { FileAutofillPanel } from '../components/FileAutofillPanel';
+import { parseProcedureAutofill } from '../lib/localDocParser';
 
 interface ProceduresViewProps {
   user: UserProfile;
@@ -478,6 +480,27 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({
               {formError}
             </div>
           )}
+          <FileAutofillPanel
+            hint="اقرأ مذكرة تبليغ أو قرار حكم أو إجراء (PDF أو صور) لتعبئة القضية والعنوان والنوع والموعد تلقائياً."
+            parseText={(text, primaryFileName) =>
+              parseProcedureAutofill({ text, fileName: primaryFileName, cases: activeCases })
+            }
+            onApply={(approved) => {
+              if (!editingProc && typeof approved.caseId === 'string') setCaseId(approved.caseId);
+              if (typeof approved.title === 'string') setTitle(approved.title);
+              if (typeof approved.procedureType === 'string') {
+                setProcedureType(approved.procedureType as ProcedureType);
+              }
+              if (typeof approved.isStatutoryDeadline === 'boolean') {
+                setIsStatutoryDeadline(approved.isStatutoryDeadline);
+              }
+              if (typeof approved.dueDate === 'string') setDueDate(approved.dueDate);
+              if (typeof approved.description === 'string') {
+                const incoming = approved.description;
+                setDescription((prev) => (prev.trim() ? `${prev.trim()}\n\n${incoming}` : incoming).slice(0, 2000));
+              }
+            }}
+          />
           {/* Jordanian Statutory Deadlines Calculator */}
           <div className="rounded-lg border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 p-3.5 space-y-3">
             <div className="flex items-center justify-between gap-2">
