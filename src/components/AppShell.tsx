@@ -37,6 +37,7 @@ import { USER_ROLE_LABELS } from '../lib/jordanCatalog';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 import { GlobalSearchModal } from './GlobalSearchModal';
 import { NotificationsPopover } from './NotificationsPopover';
+import { WeatherPopover } from './WeatherPopover';
 
 interface SidebarSubmenuItem {
   key: string;
@@ -613,6 +614,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 Ctrl+K
               </kbd>
             </button>
+            <WeatherPopover />
             <NotificationsPopover
               user={user}
               data={data}
