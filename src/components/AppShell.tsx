@@ -577,34 +577,34 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       {/* Main Content Viewport */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-15 bg-[#FBF7F2]/90 dark:bg-[#221D24]/90 backdrop-blur-md border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 px-4 lg:px-6 flex items-center justify-between gap-4 no-print">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-30 h-15 bg-[#FBF7F2]/90 dark:bg-[#221D24]/90 backdrop-blur-md border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4 no-print">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 overflow-hidden">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -mr-2 rounded-xl text-[#4E3F3B] dark:text-[#DFD1C8] hover:bg-[#EFE4D8] dark:hover:bg-[#2F2731]"
+              className="lg:hidden p-1.5 sm:p-2 -mr-1.5 sm:-mr-2 rounded-xl text-[#4E3F3B] dark:text-[#DFD1C8] hover:bg-[#EFE4D8] dark:hover:bg-[#2F2731] shrink-0"
               aria-label="فتح القائمة"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="font-bold text-[#2C2422] dark:text-[#F5EDE4] whitespace-nowrap">
+            <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0 overflow-hidden">
+              <span className="font-bold text-[#2C2422] dark:text-[#F5EDE4] truncate">
                 {MODULE_TITLES[activeModule]}
               </span>
               {breadcrumbSub && (
                 <>
-                  <span className="text-[#9E8B83]">/</span>
-                  <span className="text-[#6E5F5A] dark:text-[#C5B3AA] truncate">{breadcrumbSub}</span>
+                  <span className="hidden sm:inline text-[#9E8B83] shrink-0">/</span>
+                  <span className="hidden sm:inline text-[#6E5F5A] dark:text-[#C5B3AA] truncate">{breadcrumbSub}</span>
                 </>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl clay-recessed text-[#5E4E4A] dark:text-[#D9C7BE] hover:brightness-95 transition-all cursor-pointer"
+              className="inline-flex items-center gap-2 px-2 sm:px-3 py-1.5 rounded-xl clay-recessed text-[#5E4E4A] dark:text-[#D9C7BE] hover:brightness-95 transition-all cursor-pointer"
               title="بحث شامل (Ctrl+K)"
               aria-label="بحث شامل"
             >
@@ -625,7 +625,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               type="button"
               onClick={onRefresh}
               disabled={refreshing}
-              className="p-2 rounded-xl text-[#5E4E4A] dark:text-[#D9C7BE] hover:bg-[#EFE4D8] dark:hover:bg-[#2F2731] transition-colors cursor-pointer disabled:opacity-50"
+              className="p-1.5 sm:p-2 rounded-xl text-[#5E4E4A] dark:text-[#D9C7BE] hover:bg-[#EFE4D8] dark:hover:bg-[#2F2731] transition-colors cursor-pointer disabled:opacity-50"
               title="تحديث البيانات"
               aria-label="تحديث البيانات"
             >
@@ -634,7 +634,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             <button
               type="button"
               onClick={onToggleDark}
-              className="p-2 rounded-xl text-[#5E4E4A] dark:text-[#D9C7BE] hover:bg-[#EFE4D8] dark:hover:bg-[#2F2731] transition-colors cursor-pointer"
+              className="p-1.5 sm:p-2 rounded-xl text-[#5E4E4A] dark:text-[#D9C7BE] hover:bg-[#EFE4D8] dark:hover:bg-[#2F2731] transition-colors cursor-pointer"
               title={darkMode ? 'الوضع الفاتح' : 'الوضع الداكن'}
               aria-label={darkMode ? 'تفعيل الوضع الفاتح' : 'تفعيل الوضع الداكن'}
             >

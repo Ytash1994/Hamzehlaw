@@ -130,7 +130,7 @@ export const WeatherPopover: React.FC = () => {
         aria-haspopup="dialog"
         aria-label={`حالة الطقس في ${activeCity.nameAr}`}
         title={`حالة الطقس — ${activeCity.nameAr}`}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9E4735]/50 ${
+        className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9E4735]/50 ${
           open
             ? 'bg-[#EFE4D8] dark:bg-[#2F2731] border-[#9E4735]/35 text-[#2C2422] dark:text-[#F5EDE4]'
             : 'clay-recessed border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-[#4E3F3B] dark:text-[#E5D5CC] hover:brightness-95'
