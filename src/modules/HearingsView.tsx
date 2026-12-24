@@ -24,6 +24,8 @@ import {
 } from '../lib/firestoreService';
 import { canSoftDelete } from '../lib/permissions';
 import { ConfirmActionModal, EmptyState, inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
+import { FileAutofillPanel } from '../components/FileAutofillPanel';
+import { parseHearingAutofill } from '../lib/localDocParser';
 
 interface HearingsViewProps {
   user: UserProfile;
@@ -537,6 +539,22 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
               {formError}
             </div>
           )}
+          <FileAutofillPanel
+            hint="اقرأ محضر جلسة أو مذكرة تبليغ (PDF أو صور) لتعبئة القضية والتاريخ والوقت والغرض والملخص تلقائياً."
+            parseText={(text) => parseHearingAutofill({ text, cases: activeCases })}
+            onApply={(approved) => {
+              if (!editingHearing && typeof approved.caseId === 'string') setCaseId(approved.caseId);
+              if (typeof approved.hearingDate === 'string') setHearingDate(approved.hearingDate);
+              if (typeof approved.hearingTime === 'string') setHearingTime(approved.hearingTime);
+              if (typeof approved.hallOrJudge === 'string') setHallOrJudge(approved.hallOrJudge);
+              if (typeof approved.purpose === 'string') setPurpose(approved.purpose);
+              if (typeof approved.minutesSummary === 'string') {
+                const incoming = approved.minutesSummary;
+                setMinutesSummary((prev) => (prev.trim() ? `${prev.trim()}\n\n${incoming}` : incoming).slice(0, 4000));
+              }
+            }}
+          />
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
               <label className={labelClass}>القضية *</label>

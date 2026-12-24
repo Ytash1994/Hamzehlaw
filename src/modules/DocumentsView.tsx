@@ -16,7 +16,6 @@ import {
   Paperclip,
   X,
   Link2,
-  ScanText,
 } from 'lucide-react';
 import type {
   ConfidentialityLevel,
@@ -53,16 +52,8 @@ import {
 } from '../lib/localAttachmentsDb';
 import { canSoftDelete } from '../lib/permissions';
 import { isSafeHttpUrl, isSafeInlinePreviewMime } from '../lib/exportUtils';
-import {
-  isSupportedOcrFile,
-  MAX_LOCAL_OCR_PDF_PAGES,
-  runLocalArabicOcr,
-  type LocalOcrProgress,
-} from '../lib/localOcr';
-import {
-  parseExtractedDocumentFields,
-  type ParsedDocumentDraft,
-} from '../lib/localDocParser';
+import { parseDocumentAutofill } from '../lib/localDocParser';
+import { FileAutofillPanel } from '../components/FileAutofillPanel';
 import {
   ConfirmActionModal,
   EmptyState,
@@ -145,135 +136,9 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
   const [newLinkUrl, setNewLinkUrl] = useState('');
   const [uploadError, setUploadError] = useState<string | null>(null);
 
-  // Local browser-only Arabic OCR state (no data leaves the device)
-  const [ocrRunning, setOcrRunning] = useState(false);
-  const [ocrProgress, setOcrProgress] = useState<LocalOcrProgress | null>(null);
-  const [ocrNotice, setOcrNotice] = useState<string | null>(null);
-  const [ocrError, setOcrError] = useState<string | null>(null);
-  const [ocrReview, setOcrReview] = useState<{
-    fileName: string;
-    draft: ParsedDocumentDraft;
-    metaNote: string;
-  } | null>(null);
-
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-
-  const handleRunLocalOcr = async (file: File) => {
-    setOcrError(null);
-    setOcrNotice(null);
-    if (!isSupportedOcrFile(file)) {
-      setOcrError(
-        'يدعم الاستخراج المحلي ملفات PDF والصور (PNG، JPG، WEBP، BMP، TIFF).'
-      );
-      return;
-    }
-    setOcrRunning(true);
-    setOcrProgress({ status: 'loading', statusAr: 'جارٍ تجهيز القراءة المحلية...', progress: 5 });
-    try {
-      const result = await runLocalArabicOcr(file, {
-        language: 'ara+eng',
-        maxPdfPages: MAX_LOCAL_OCR_PDF_PAGES,
-        onProgress: (info) => setOcrProgress(info),
-      });
-      if (!result.text) {
-        setOcrError('لم يتم العثور على نص واضح في الملف. جرّب نسخة أوضح أو بإضاءة أفضل.');
-        return;
-      }
-      const draft = parseExtractedDocumentFields({
-        text: result.text,
-        fileName: file.name,
-        cases: activeCases,
-        clients: activeClients,
-      });
-      const methodNote =
-        result.method === 'pdf_text'
-          ? 'نص PDF مباشر'
-          : result.method === 'hybrid'
-          ? `استخراج هجين (دقة ${result.confidence}%)`
-          : `OCR محلي (دقة ${result.confidence}%)`;
-      const pageNote =
-        result.totalPages > 1
-          ? ` · ${result.pagesProcessed} من ${result.totalPages} صفحة`
-          : '';
-      const truncNote = result.truncatedPages
-        ? ` · أول ${MAX_LOCAL_OCR_PDF_PAGES} صفحات`
-        : '';
-      setOcrReview({
-        fileName: file.name,
-        draft,
-        metaNote: `${methodNote}${pageNote}${truncNote}`,
-      });
-    } catch (err) {
-      setOcrError(err instanceof Error ? err.message : 'تعذّر استخراج النص من الملف.');
-    } finally {
-      setOcrRunning(false);
-      setOcrProgress(null);
-    }
-  };
-
-  const handleDismissReviewField = (
-    field: 'title' | 'category' | 'caseId' | 'clientId' | 'extractedTextSummary'
-  ) => {
-    setOcrReview((prev) => {
-      if (!prev) return null;
-      const nextDraft: ParsedDocumentDraft = { ...prev.draft };
-      if (field === 'caseId') {
-        nextDraft.caseId = undefined;
-        nextDraft.caseLabel = undefined;
-      } else if (field === 'clientId') {
-        nextDraft.clientId = undefined;
-        nextDraft.clientName = undefined;
-      } else if (field === 'extractedTextSummary') {
-        nextDraft.extractedTextSummary = '';
-      } else if (field === 'title') {
-        nextDraft.title = undefined;
-      } else if (field === 'category') {
-        nextDraft.category = undefined;
-      }
-      return { ...prev, draft: nextDraft };
-    });
-  };
-
-  const handleApproveOcrReview = () => {
-    if (!ocrReview) return;
-    const { draft, fileName: reviewedFileName } = ocrReview;
-    const appliedLabels: string[] = [];
-
-    if (draft.title) {
-      setTitle(draft.title);
-      appliedLabels.push('العنوان');
-    }
-    if (draft.category) {
-      setCategory(draft.category);
-      appliedLabels.push('التصنيف');
-    }
-    if (draft.caseId) {
-      setCaseId(draft.caseId);
-      appliedLabels.push('القضية');
-    }
-    if (draft.clientId) {
-      setClientId(draft.clientId);
-      appliedLabels.push('الموكل');
-    }
-    if (draft.extractedTextSummary) {
-      setExtractedTextSummary((prev) => {
-        const merged = prev.trim()
-          ? `${prev.trim()}\n\n--- نص مستخرج (${reviewedFileName}) ---\n${draft.extractedTextSummary}`
-          : draft.extractedTextSummary;
-        return merged.slice(0, 12000);
-      });
-      appliedLabels.push('النص المفهرس');
-    }
-
-    setOcrReview(null);
-    if (appliedLabels.length > 0) {
-      setOcrNotice(
-        `تم اعتماد وتعبئة: ${appliedLabels.join('، ')}. يمكنك تعديل أو إكمال باقي الخانات ثم الحفظ.`
-      );
-    }
-  };
 
   const canCreate = user.role !== 'accountant';
   const canUseAi = user.role !== 'accountant' && user.role !== 'secretary' && user.canUseAi !== false;
@@ -932,6 +797,35 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
               {formError}
             </div>
           )}
+
+          {/* Top Full-Width Read-From-File Box */}
+          <FileAutofillPanel
+            hint="اختر ملف PDF أو صورة (أو عدة ملفات) لقراءة النص وتعبئة العنوان والتصنيف والقضية والموكل تلقائياً بعد مراجعتك."
+            parseText={(text, primaryFileName) =>
+              parseDocumentAutofill({
+                text,
+                fileName: primaryFileName,
+                cases: activeCases,
+                clients: activeClients,
+              })
+            }
+            onApply={(approved, _combined, names) => {
+              if (typeof approved.title === 'string') setTitle(approved.title);
+              if (typeof approved.category === 'string') setCategory(approved.category as DocumentCategory);
+              if (typeof approved.caseId === 'string') setCaseId(approved.caseId);
+              if (typeof approved.clientId === 'string') setClientId(approved.clientId);
+              if (typeof approved.extractedTextSummary === 'string') {
+                const incoming = approved.extractedTextSummary;
+                setExtractedTextSummary((prev) => {
+                  const merged = prev.trim()
+                    ? `${prev.trim()}\n\n--- نص مستخرج (${names.join('، ')}) ---\n${incoming}`
+                    : incoming;
+                  return merged.slice(0, 12000);
+                });
+              }
+            }}
+          />
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
               <label className={labelClass}>عنوان المستند *</label>
@@ -1139,76 +1033,14 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
               </select>
             </div>
 
-            <div className="sm:col-span-2 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className={`${labelClass} mb-0`}>
-                  ملخص نصي / مقتطفات مفهرسة (تُستخدم في البحث الداخلي)
-                </label>
-                <label
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors ${
-                    ocrRunning
-                      ? 'opacity-60 cursor-wait bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-500'
-                      : 'cursor-pointer bg-[#EFE4D8]/80 dark:bg-[#2A2026] border-[#9E4735]/30 dark:border-[#D2A35A]/30 text-[#9E4735] dark:text-[#E2B976] hover:brightness-95'
-                  }`}
-                >
-                  <ScanText className="w-3.5 h-3.5" />
-                  <span>
-                    {ocrRunning ? 'جارٍ القراءة...' : 'قراءة من ملف'}
-                  </span>
-                  <input
-                    type="file"
-                    accept="application/pdf,.pdf,image/png,image/jpeg,image/webp,image/bmp,image/tiff"
-                    disabled={ocrRunning}
-                    className="sr-only"
-                    onChange={(e) => {
-                      const picked = e.target.files?.[0];
-                      if (picked) void handleRunLocalOcr(picked);
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
-              </div>
-
-              <div className="text-[11px] text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
-                <Shield className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  معالجة PDF (حتى {MAX_LOCAL_OCR_PDF_PAGES} صفحات) والصور محلياً داخل المتصفح — لا يتم رفع الملف لأي خادم خارجي.
-                </span>
-              </div>
-
-              {ocrProgress && (
-                <div className="space-y-1 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                  <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
-                    <span>{ocrProgress.statusAr}</span>
-                    <span className="tabular-nums font-semibold">{ocrProgress.progress}%</span>
-                  </div>
-                  <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
-                    <div
-                      className="h-full bg-[#9E4735] dark:bg-[#D2A35A] transition-all duration-200"
-                      style={{ width: `${ocrProgress.progress}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {ocrNotice && (
-                <div className="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-[11px] text-emerald-800 dark:text-emerald-300">
-                  {ocrNotice}
-                </div>
-              )}
-
-              {ocrError && (
-                <div className="p-2 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-[11px] text-red-700 dark:text-red-300">
-                  {ocrError}
-                </div>
-              )}
-
+            <div className="sm:col-span-2">
+              <label className={labelClass}>ملخص نصي / مقتطفات مفهرسة (تُستخدم في البحث الداخلي)</label>
               <textarea
                 rows={4}
                 maxLength={12000}
                 value={extractedTextSummary}
                 onChange={(e) => setExtractedTextSummary(e.target.value)}
-                placeholder="ملخص أبرز بنود المستند أو النص المستخرج عبر OCR..."
+                placeholder="ملخص أبرز بنود المستند أو النص المستخرج عبر قراءة الملف..."
                 className={inputClass}
               />
             </div>
@@ -1231,171 +1063,6 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
             </button>
           </div>
         </form>
-      </Modal>
-
-      {/* Compact Auto-Fill Review Popup */}
-      <Modal
-        open={Boolean(ocrReview)}
-        onClose={() => setOcrReview(null)}
-        title="تم ملء البيانات — للمراجعة"
-        subtitle={
-          ocrReview
-            ? `${ocrReview.fileName} · ${ocrReview.metaNote}`
-            : undefined
-        }
-      >
-        {ocrReview && (
-          <div className="space-y-3 text-xs">
-            <p className="text-[#5E4E4A] dark:text-[#C8B9AF] leading-relaxed">
-              راجع البيانات المستخرجة أدناه. اضغط <strong>×</strong> عند أي خانة لا تريد اعتمادها، ثم اضغط <strong>موافق</strong> لتعبئة النموذج وإكمال أي نقص يدوياً.
-            </p>
-
-            {/* Extracted fields with per-field X button */}
-            <div className="space-y-2">
-              {ocrReview.draft.title && (
-                <div className="flex items-start justify-between gap-2 p-2.5 rounded-lg bg-[#FAF6F0] dark:bg-[#1A161C] border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15">
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">عنوان المستند</div>
-                    <div className="font-bold text-[#2C2422] dark:text-[#F5EDE4] break-words">{ocrReview.draft.title}</div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleDismissReviewField('title')}
-                    className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer shrink-0"
-                    title="استبعاد العنوان"
-                    aria-label="استبعاد العنوان"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
-
-              {ocrReview.draft.category && (
-                <div className="flex items-start justify-between gap-2 p-2.5 rounded-lg bg-[#FAF6F0] dark:bg-[#1A161C] border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15">
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">تصنيف المستند</div>
-                    <div className="font-bold text-[#2C2422] dark:text-[#F5EDE4]">
-                      {DOCUMENT_CATEGORY_LABELS[ocrReview.draft.category]}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleDismissReviewField('category')}
-                    className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer shrink-0"
-                    title="استبعاد التصنيف"
-                    aria-label="استبعاد التصنيف"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
-
-              {ocrReview.draft.caseId && ocrReview.draft.caseLabel && (
-                <div className="flex items-start justify-between gap-2 p-2.5 rounded-lg bg-[#FAF6F0] dark:bg-[#1A161C] border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15">
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">القضية المرتبطة</div>
-                    <div className="font-bold text-[#2C2422] dark:text-[#F5EDE4] break-words">
-                      {ocrReview.draft.caseLabel}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleDismissReviewField('caseId')}
-                    className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer shrink-0"
-                    title="استبعاد القضية"
-                    aria-label="استبعاد القضية"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
-
-              {ocrReview.draft.clientId && ocrReview.draft.clientName && (
-                <div className="flex items-start justify-between gap-2 p-2.5 rounded-lg bg-[#FAF6F0] dark:bg-[#1A161C] border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15">
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">الموكل المرتبط</div>
-                    <div className="font-bold text-[#2C2422] dark:text-[#F5EDE4] break-words">
-                      {ocrReview.draft.clientName}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleDismissReviewField('clientId')}
-                    className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer shrink-0"
-                    title="استبعاد الموكل"
-                    aria-label="استبعاد الموكل"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
-
-              {ocrReview.draft.extractedTextSummary && (
-                <div className="flex items-start justify-between gap-2 p-2.5 rounded-lg bg-[#FAF6F0] dark:bg-[#1A161C] border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15">
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">
-                      النص المفهرس ({ocrReview.draft.extractedTextSummary.length} حرف)
-                    </div>
-                    <div className="mt-1 max-h-28 overflow-y-auto whitespace-pre-wrap text-[11px] leading-relaxed text-[#2C2422] dark:text-[#E5DAD0]">
-                      {ocrReview.draft.extractedTextSummary.slice(0, 600)}
-                      {ocrReview.draft.extractedTextSummary.length > 600 ? '...' : ''}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleDismissReviewField('extractedTextSummary')}
-                    className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer shrink-0"
-                    title="استبعاد النص المفهرس"
-                    aria-label="استبعاد النص المفهرس"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
-
-              {!ocrReview.draft.title &&
-                !ocrReview.draft.category &&
-                !ocrReview.draft.caseId &&
-                !ocrReview.draft.clientId &&
-                !ocrReview.draft.extractedTextSummary && (
-                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-500 text-center">
-                    تم استبعاد جميع الحقول المستخرجة.
-                  </div>
-                )}
-            </div>
-
-            {/* Missing / Unmatched fields prompt */}
-            {ocrReview.draft.missingNotes.length > 0 && (
-              <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 space-y-1">
-                <div className="font-bold text-amber-900 dark:text-amber-200 text-[11px]">
-                  بيانات ناقصة أو تحتاج تحققاً منك:
-                </div>
-                <ul className="list-disc pr-4 space-y-0.5 text-[11px] text-amber-800 dark:text-amber-300">
-                  {ocrReview.draft.missingNotes.map((note, idx) => (
-                    <li key={idx}>{note}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setOcrReview(null)}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 text-slate-700 dark:text-slate-300 cursor-pointer"
-              >
-                إلغاء
-              </button>
-              <button
-                type="button"
-                onClick={handleApproveOcrReview}
-                className="px-4 py-2 text-xs font-semibold rounded-lg clay-btn-primary cursor-pointer"
-              >
-                موافق
-              </button>
-            </div>
-          </div>
-        )}
       </Modal>
 
       {/* Preview & Download Modal */}

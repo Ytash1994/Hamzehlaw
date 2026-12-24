@@ -104,6 +104,8 @@ import {
   StatusLabel,
   usePagination,
 } from '../components/UiPrimitives';
+import { FileAutofillPanel } from '../components/FileAutofillPanel';
+import { parseCaseAutofill } from '../lib/localDocParser';
 
 interface CasesViewProps {
   user: UserProfile;
@@ -1083,6 +1085,35 @@ export const CasesView: React.FC<CasesViewProps> = ({
             <span>{caseSyncError}</span>
           </div>
         )}
+        <FileAutofillPanel
+          hint="اقرأ لائحة الدعوى أو الحكم أو ورقة القضية (PDF أو صور) لتعبئة رقم القضية والعنوان والمحكمة والأطراف والوقائع تلقائياً."
+          parseText={(text, primaryFileName) =>
+            parseCaseAutofill({
+              text,
+              fileName: primaryFileName,
+              clients: activeClients,
+              opponents: activeOpponents,
+            })
+          }
+          onApply={(approved) => {
+            if (typeof approved.caseNumber === 'string') setCaseNumber(approved.caseNumber);
+            if (typeof approved.title === 'string') setTitle(approved.title);
+            if (typeof approved.caseType === 'string') setCaseType(approved.caseType as CaseType);
+            if (typeof approved.courtLevel === 'string') setCourtLevel(approved.courtLevel as CourtLevel);
+            if (typeof approved.courtName === 'string') setCourtName(approved.courtName);
+            if (typeof approved.claimAmountJod === 'string') setClaimAmountJod(approved.claimAmountJod);
+            if (typeof approved.registrationDate === 'string') setRegistrationDate(approved.registrationDate);
+            if (typeof approved.clientId === 'string') setClientId(approved.clientId);
+            if (Array.isArray(approved.opponentIds)) {
+              setSelectedOpponentIds(approved.opponentIds.map(String));
+            }
+            if (typeof approved.factsSummary === 'string') {
+              const incoming = approved.factsSummary;
+              setFactsSummary((prev) => (prev.trim() ? `${prev.trim()}\n\n${incoming}` : incoming).slice(0, 4000));
+            }
+          }}
+        />
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className={labelClass}>رقم القضية في المحكمة *</label>

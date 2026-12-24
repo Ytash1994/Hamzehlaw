@@ -16,6 +16,8 @@ import {
 } from '../lib/firestoreService';
 import { canFullEditTask, canSoftDelete } from '../lib/permissions';
 import { ConfirmActionModal, EmptyState, inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
+import { FileAutofillPanel } from '../components/FileAutofillPanel';
+import { parseTaskAutofill } from '../lib/localDocParser';
 
 interface TasksViewProps {
   user: UserProfile;
@@ -316,6 +318,24 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
             <div className="p-2.5 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-xs text-slate-600 dark:text-slate-400">
               صلاحيتك على هذه المهمة تتيح تحديث «الحالة» و«تفاصيل المهمة» فقط.
             </div>
+          )}
+          {!restrictedEditMode && (
+            <FileAutofillPanel
+              hint="اقرأ ورقة عمل أو مذكرة أو رسالة (PDF أو صور) لتعبئة عنوان المهمة وتاريخ الاستحقاق والأولوية والتفاصيل تلقائياً."
+              parseText={(text, primaryFileName) =>
+                parseTaskAutofill({ text, fileName: primaryFileName, cases: activeCases })
+              }
+              onApply={(approved) => {
+                if (typeof approved.title === 'string') setTitle(approved.title);
+                if (typeof approved.dueDate === 'string') setDueDate(approved.dueDate);
+                if (typeof approved.priority === 'string') setPriority(approved.priority as TaskPriority);
+                if (typeof approved.caseId === 'string') setCaseId(approved.caseId);
+                if (typeof approved.description === 'string') {
+                  const incoming = approved.description;
+                  setDescription((prev) => (prev.trim() ? `${prev.trim()}\n\n${incoming}` : incoming).slice(0, 2000));
+                }
+              }}
+            />
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">

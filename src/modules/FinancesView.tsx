@@ -38,6 +38,8 @@ import {
   usePagination,
 } from '../components/UiPrimitives';
 import { ClientStatementModal } from '../components/ClientStatementModal';
+import { FileAutofillPanel } from '../components/FileAutofillPanel';
+import { parseFinanceAutofill } from '../lib/localDocParser';
 
 interface FinancesViewProps {
   user: UserProfile;
@@ -558,6 +560,31 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
               {formError}
             </div>
           )}
+          <FileAutofillPanel
+            hint="اقرأ وصل قبض أو فاتورة رسوم محكمة أو اتفاقية أتعاب (PDF أو صور) لتعبئة المبلغ والرقم والتاريخ وطريقة الدفع تلقائياً."
+            parseText={(text) =>
+              parseFinanceAutofill({
+                text,
+                cases: activeCases,
+                clients: activeClients,
+                restrictToCourtExpense: user.role === 'secretary',
+              })
+            }
+            onApply={(approved) => {
+              if (user.role !== 'secretary' && typeof approved.entryType === 'string') {
+                setEntryType(approved.entryType as FinancialEntryType);
+              }
+              if (typeof approved.amountJod === 'string') setAmountJod(approved.amountJod);
+              if (typeof approved.entryDate === 'string') setEntryDate(approved.entryDate);
+              if (typeof approved.receiptNumber === 'string') setReceiptNumber(approved.receiptNumber);
+              if (typeof approved.paymentMethod === 'string') {
+                setPaymentMethod(approved.paymentMethod as PaymentMethod);
+              }
+              if (typeof approved.caseId === 'string') setCaseId(approved.caseId);
+              if (typeof approved.clientId === 'string') setClientId(approved.clientId);
+              if (typeof approved.description === 'string') setDescription(approved.description);
+            }}
+          />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className={labelClass}>نوع القيد *</label>
