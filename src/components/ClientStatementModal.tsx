@@ -22,7 +22,9 @@ interface ClientStatementModalProps {
 export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({ client, data, onClose }) => {
   const statement = useMemo(() => {
     if (!client) return null;
-    const cases = data.cases.filter((c) => !c.isDeleted && c.clientId === client.id);
+    const cases = data.cases.filter(
+      (c) => !c.isDeleted && (c.clientId === client.id || (c.additionalClientIds ?? []).includes(client.id))
+    );
     const entries = data.financialEntries
       .filter((f) => !f.isDeleted && f.clientId === client.id)
       .sort((a, b) => a.entryDate.localeCompare(b.entryDate));

@@ -332,7 +332,9 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
       );
     }
 
-    if (selectedCaseId) {
+    const allowCaseAndDocContext = taskType !== 'admin_report' && taskType !== 'jordan_legislation';
+
+    if (allowCaseAndDocContext && selectedCaseId) {
       const c = authorizedCases.find((x) => x.id === selectedCaseId);
       if (c) {
         const caseJudgments = data.judgments
@@ -347,7 +349,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
       }
     }
 
-    if (selectedDocId) {
+    if (allowCaseAndDocContext && selectedDocId) {
       const d = authorizedDocs.find((x) => x.id === selectedDocId);
       if (d) {
         sections.push(
@@ -356,7 +358,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
       }
     }
 
-    if (manualSourceText.trim()) {
+    if (allowCaseAndDocContext && manualSourceText.trim()) {
       sections.push(`نص إضافي مرفق من المستخدم:\n${manualSourceText.trim()}`);
     }
 
@@ -391,7 +393,8 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
       setErrorMsg('تم إيقاف المساعد القانوني الذكي حالياً من إعدادات المكتب.');
       return;
     }
-    if (!prompt.trim() && attachments.length === 0 && !assembledRawContext.trim()) {
+    const effectiveAttachmentsCount = taskType === 'admin_report' ? 0 : attachments.length;
+    if (!prompt.trim() && effectiveAttachmentsCount === 0 && !assembledRawContext.trim()) {
       setErrorMsg('يُرجى كتابة طلب واضح أو إرفاق ملف/ملفات أو اختيار قضية/مستند قبل المتابعة.');
       return;
     }
@@ -425,7 +428,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
           prompt: redactionPreview.redactedPrompt,
           contextText: redactionPreview.redactedContext,
           attachments:
-            attachments.length > 0
+            taskType !== 'admin_report' && attachments.length > 0
               ? attachments.map((a) => ({
                   name: a.name,
                   mimeType: a.mimeType,

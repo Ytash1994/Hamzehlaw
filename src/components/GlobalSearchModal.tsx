@@ -25,7 +25,7 @@ interface GlobalSearchModalProps {
   onClose: () => void;
   user: UserProfile;
   data: OfficeDataBundle;
-  onSelectModule: (m: ModuleId) => void;
+  onSelectModule: (m: ModuleId, options?: import('../types/legal').ModuleNavigationOptions) => void;
   onOpenCase: (caseId: string) => void;
 }
 
@@ -74,15 +74,16 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
     if (canAccessModule(user, 'cases')) {
       for (const c of data.cases) {
         if (c.isDeleted) continue;
+        const extraClients = (c.additionalClientNamesSnapshot ?? []).join(' ');
         const hay = normalizeArabic(
-          `${c.caseNumber} ${c.internalFileNumber} ${c.title} ${c.courtName} ${c.clientNameSnapshot} ${c.factsSummary ?? ''}`
+          `${c.caseNumber} ${c.internalFileNumber} ${c.title} ${c.courtName} ${c.clientNameSnapshot} ${extraClients} ${c.factsSummary ?? ''}`
         );
         if (hay.includes(q)) {
           hits.push({
             id: `case-${c.id}`,
             group: 'القضايا',
             title: `${c.caseNumber} — ${c.title}`,
-            subtitle: `${c.courtName} · الموكل: ${c.clientNameSnapshot}`,
+            subtitle: `${c.courtName} · الموكل: ${c.clientNameSnapshot}${c.additionalClientNamesSnapshot?.length ? ` (+${c.additionalClientNamesSnapshot.length})` : ''}`,
             badge: CASE_STATUS_LABELS[c.status],
             icon: Briefcase,
             onSelect: () => {
@@ -109,30 +110,32 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
             subtitle: cl.phone ? `${cl.clientCode} · هاتف: ${cl.phone}` : cl.clientCode,
             icon: Users,
             onSelect: () => {
-              onSelectModule('clients');
+              onSelectModule('clients', { clientsTab: 'clients', submenuKey: 'clients:list' });
               onClose();
             },
           });
         }
       }
 
-      for (const op of data.opponents) {
-        if (op.isDeleted) continue;
-        const hay = normalizeArabic(
-          `${op.fullName} ${op.nationalOrCommercialId ?? ''} ${op.opposingLawyerName ?? ''} ${op.phone ?? ''}`
-        );
-        if (hay.includes(q)) {
-          hits.push({
-            id: `opp-${op.id}`,
-            group: 'الخصوم',
-            title: op.fullName,
-            subtitle: op.opposingLawyerName ? `وكيل الخصم: ${op.opposingLawyerName}` : 'مسجّل في سجل الخصوم',
-            icon: UserX,
-            onSelect: () => {
-              onSelectModule('clients');
-              onClose();
-            },
-          });
+      if (user.role !== 'accountant') {
+        for (const op of data.opponents) {
+          if (op.isDeleted) continue;
+          const hay = normalizeArabic(
+            `${op.fullName} ${op.nationalOrCommercialId ?? ''} ${op.opposingLawyerName ?? ''} ${op.phone ?? ''}`
+          );
+          if (hay.includes(q)) {
+            hits.push({
+              id: `opp-${op.id}`,
+              group: 'الخصوم',
+              title: op.fullName,
+              subtitle: op.opposingLawyerName ? `وكيل الخصم: ${op.opposingLawyerName}` : 'مسجّل في سجل الخصوم',
+              icon: UserX,
+              onSelect: () => {
+                onSelectModule('clients', { clientsTab: 'opponents', submenuKey: 'clients:opponents' });
+                onClose();
+              },
+            });
+          }
         }
       }
     }

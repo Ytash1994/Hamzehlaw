@@ -173,7 +173,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
 
   const allowedConfidentialityOptions: ConfidentialityLevel[] = useMemo(() => {
     if (user.role === 'owner') return ['normal', 'restricted', 'owner_only'];
-    if (user.role === 'senior_lawyer' || (user.role === 'second_lawyer' && user.scope === 'all_office')) {
+    if ((user.role === 'senior_lawyer' || user.role === 'second_lawyer') && user.scope === 'all_office') {
       return ['normal', 'restricted'];
     }
     return ['normal'];
@@ -499,7 +499,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
     ) {
       return true;
     }
-    if (user.role === 'secretary' && d.confidentialityLevel === 'normal') return true;
+    if (user.role === 'secretary' && user.scope === 'all_office' && d.confidentialityLevel === 'normal') return true;
     return false;
   };
 

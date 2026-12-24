@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { initClientErrorMonitoring } from './lib/errorMonitoring';
 import './index.css';
 
@@ -66,31 +67,35 @@ function RootRouter() {
 
   if (route === 'health') {
     return (
-      <Suspense
-        fallback={
-          <div className="min-h-screen clay-canvas-bg flex items-center justify-center p-6" dir="rtl">
-            <div className="w-8 h-8 border-2 border-[#9E4735] border-t-transparent rounded-full animate-spin" />
-          </div>
-        }
-      >
-        <HealthCheckView />
-      </Suspense>
+      <ErrorBoundary>
+        <Suspense
+          fallback={
+            <div className="min-h-screen clay-canvas-bg flex items-center justify-center p-6" dir="rtl">
+              <div className="w-8 h-8 border-2 border-[#9E4735] border-t-transparent rounded-full animate-spin" />
+            </div>
+          }
+        >
+          <HealthCheckView />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen clay-canvas-bg flex items-center justify-center p-6" dir="rtl">
-          <div className="text-center space-y-2">
-            <div className="w-8 h-8 border-2 border-[#9E4735] border-t-transparent rounded-full animate-spin mx-auto" />
-            <p className="text-xs text-[#6E5F5A] dark:text-[#B6A69E]">جارٍ تحميل بوابة العدل واللوائح...</p>
+    <ErrorBoundary>
+      <Suspense
+        fallback={
+          <div className="min-h-screen clay-canvas-bg flex items-center justify-center p-6" dir="rtl">
+            <div className="text-center space-y-2">
+              <div className="w-8 h-8 border-2 border-[#9E4735] border-t-transparent rounded-full animate-spin mx-auto" />
+              <p className="text-xs text-[#6E5F5A] dark:text-[#B6A69E]">جارٍ تحميل بوابة العدل واللوائح...</p>
+            </div>
           </div>
-        </div>
-      }
-    >
-      <Law2App />
-    </Suspense>
+        }
+      >
+        <Law2App />
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 

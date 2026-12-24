@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, ChevronRight, ChevronLeft, CheckCircle2, Trash2, MessageSquareText, CalendarPlus, MessageCircle, Printer } from 'lucide-react';
+import { Plus, ChevronRight, ChevronLeft, CheckCircle2, Trash2, MessageSquareText, CalendarPlus, MessageCircle, Printer, Zap } from 'lucide-react';
 import type {
   Hearing,
   HearingStatus,
@@ -72,6 +72,14 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
   const [actionError, setActionError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Hearing | null>(null);
 
+  // Quick Courtroom Update Modal (3 fields for fast mobile updates inside court)
+  const [quickCourtHearing, setQuickCourtHearing] = useState<Hearing | null>(null);
+  const [qcMinutes, setQcMinutes] = useState('');
+  const [qcNextDate, setQcNextDate] = useState('');
+  const [qcNextPurpose, setQcNextPurpose] = useState('متابعة الدعوى');
+  const [qcSaving, setQcSaving] = useState(false);
+  const [qcError, setQcError] = useState<string | null>(null);
+
   const activeCases = useMemo(() => data.cases.filter((c) => !c.isDeleted), [data.cases]);
 
   const hearings = useMemo(
@@ -124,6 +132,118 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
     setScheduleNextDate(h.nextHearingDate ?? '');
     setFormError(null);
     setModalOpen(true);
+  };
+
+  const openQuickCourtUpdate = (h: Hearing) => {
+    setQuickCourtHearing(h);
+    setQcMinutes(h.minutesSummary ?? '');
+    setQcNextDate(h.nextHearingDate ?? '');
+    setQcNextPurpose('متابعة الدعوى');
+    setQcError(null);
+  };
+
+  const handleQuickCourtSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickCourtHearing) return;
+    if (!qcMinutes.trim()) {
+      setQcError('يُرجى كتابة ملخص سريع لما حصل في الجلسة.');
+      return;
+    }
+    if (qcNextDate && qcNextDate <= quickCourtHearing.hearingDate) {
+      setQcError('تاريخ الجلسة القادمة يجب أن يكون بعد تاريخ الجلسة الحالية.');
+      return;
+    }
+
+    const linkedCase = activeCases.find((c) => c.id === quickCourtHearing.caseId);
+    const nextStatus: HearingStatus = qcNextDate ? 'postponed' : 'attended';
+
+    setQcSaving(true);
+    setQcError(null);
+    try {
+      await saveEntity(
+        user,
+        'hearings',
+        quickCourtHearing.id,
+        {
+          caseId: quickCourtHearing.caseId,
+          caseNumberSnapshot: linkedCase?.caseNumber ?? quickCourtHearing.caseNumberSnapshot,
+          caseTitleSnapshot: linkedCase?.title ?? quickCourtHearing.caseTitleSnapshot,
+          clientNameSnapshot: linkedCase?.clientNameSnapshot ?? quickCourtHearing.clientNameSnapshot,
+          courtNameSnapshot: linkedCase?.courtName ?? quickCourtHearing.courtNameSnapshot,
+          assignedLawyerId: linkedCase?.assignedLawyerId ?? quickCourtHearing.assignedLawyerId,
+          hearingDate: quickCourtHearing.hearingDate,
+          hearingTime: quickCourtHearing.hearingTime,
+          hallOrJudge: cleanText(quickCourtHearing.hallOrJudge ?? '', 120),
+          purpose: cleanText(quickCourtHearing.purpose, 300),
+          status: nextStatus,
+          minutesSummary: cleanText(qcMinutes, 4000),
+          nextHearingDate: cleanText(qcNextDate, 32),
+          isDeleted: false,
+          createdBy: quickCourtHearing.createdBy ?? user.uid,
+        },
+        false,
+        `تحديث سريع من المحكمة لجلسة ${quickCourtHearing.hearingDate} (${linkedCase?.caseNumber || quickCourtHearing.caseNumberSnapshot || ''})`
+      );
+
+      await addTimelineEvent(
+        user,
+        quickCourtHearing.caseId,
+        linkedCase?.assignedLawyerId ?? quickCourtHearing.assignedLawyerId,
+        nextStatus === 'attended' ? 'hearing_completed' : 'hearing_added',
+        `تحديث محضر جلسة ${quickCourtHearing.hearingDate}: ${cleanText(qcMinutes, 200)}`,
+        quickCourtHearing.id
+      );
+
+      const alreadyHasNextHearing =
+        Boolean(qcNextDate) &&
+        data.hearings.some(
+          (h) =>
+            !h.isDeleted &&
+            h.caseId === quickCourtHearing.caseId &&
+            h.hearingDate === qcNextDate &&
+            h.status === 'scheduled'
+        );
+
+      if (qcNextDate && qcNextDate > quickCourtHearing.hearingDate && !alreadyHasNextHearing) {
+        const nextId = makeSafeId('hrg');
+        const nextPurposeClean = cleanText(qcNextPurpose, 300) || 'متابعة الدعوى';
+        await saveEntity(
+          user,
+          'hearings',
+          nextId,
+          {
+            caseId: quickCourtHearing.caseId,
+            caseNumberSnapshot: linkedCase?.caseNumber ?? quickCourtHearing.caseNumberSnapshot,
+            caseTitleSnapshot: linkedCase?.title ?? quickCourtHearing.caseTitleSnapshot,
+            clientNameSnapshot: linkedCase?.clientNameSnapshot ?? quickCourtHearing.clientNameSnapshot,
+            courtNameSnapshot: linkedCase?.courtName ?? quickCourtHearing.courtNameSnapshot,
+            assignedLawyerId: linkedCase?.assignedLawyerId ?? quickCourtHearing.assignedLawyerId,
+            hearingDate: qcNextDate,
+            hearingTime: quickCourtHearing.hearingTime,
+            hallOrJudge: cleanText(quickCourtHearing.hallOrJudge ?? '', 120),
+            purpose: nextPurposeClean,
+            status: 'scheduled',
+            minutesSummary: '',
+            isDeleted: false,
+            createdBy: user.uid,
+          },
+          true,
+          `ترحيل تلقائي لجلسة قادمة بتاريخ ${qcNextDate}`
+        );
+        await syncCaseNextHearingDate(
+          quickCourtHearing.caseId,
+          qcNextDate,
+          data.hearings.filter((h) => h.id !== quickCourtHearing.id)
+        );
+      }
+
+      setQuickCourtHearing(null);
+      await onRefresh();
+    } catch (err) {
+      setQcError(formatUserFriendlyError(err));
+    } finally {
+      setQcSaving(false);
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -441,7 +561,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
       </div>
 
       {/* Isolated Printable Court Roll (visible only during print) */}
-      <div className="hidden print:block print-isolated-report p-6 bg-white text-black" dir="rtl">
+      <div className="hidden print:block print-sheet-target p-6 bg-white text-black" dir="rtl">
         <div className="border-b-2 border-slate-800 pb-3 mb-4 flex items-center justify-between">
           <div>
             <h1 className="text-lg font-bold">{data.settings?.officeName || 'مكتب المحامي حمزه الشرعة'}</h1>
@@ -549,7 +669,18 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
                         />
                       </td>
                       <td className="py-3 px-4">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {h.status === 'scheduled' && (
+                            <button
+                              type="button"
+                              onClick={() => openQuickCourtUpdate(h)}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70 hover:bg-amber-100 dark:hover:bg-amber-900/50 cursor-pointer whitespace-nowrap"
+                              title="تحديث سريع من داخل المحكمة (3 حقول)"
+                            >
+                              <Zap className="w-3 h-3" />
+                              تحديث بالمحكمة
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => openEdit(h)}
@@ -755,6 +886,91 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(quickCourtHearing)}
+        onClose={() => {
+          if (!qcSaving) setQuickCourtHearing(null);
+        }}
+        closeDisabled={qcSaving}
+        title="تحديث سريع من داخل المحكمة"
+        maxWidthClass="max-w-md"
+      >
+        {quickCourtHearing && (
+          <form onSubmit={handleQuickCourtSave} className="space-y-4">
+            <div className="p-3 rounded-xl bg-[#F5EDE4]/70 dark:bg-[#1E1918] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-xs space-y-0.5">
+              <div className="font-bold text-[#2C2422] dark:text-[#F5EDE4]">
+                قضية {quickCourtHearing.caseNumberSnapshot} — {quickCourtHearing.caseTitleSnapshot || 'ملف القضية'}
+              </div>
+              <div className="text-[11px] text-[#6E5F5A] dark:text-[#B6A69E]">
+                {quickCourtHearing.courtNameSnapshot || 'المحكمة'} · جلسة {quickCourtHearing.hearingDate} ({quickCourtHearing.hearingTime})
+              </div>
+            </div>
+
+            {qcError && (
+              <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+                {qcError}
+              </div>
+            )}
+
+            <div>
+              <label className={labelClass}>1. ماذا حصل في الجلسة؟ *</label>
+              <textarea
+                rows={3}
+                required
+                maxLength={4000}
+                value={qcMinutes}
+                onChange={(e) => setQcMinutes(e.target.value)}
+                placeholder="مثال: تم تقديم البينة الخطية وتأجلت الجلسة لسماع شهود الدفاع..."
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <label className={labelClass}>2. تاريخ الجلسة القادمة (اتركه فارغاً إن لم تؤجّل)</label>
+              <input
+                type="date"
+                min={quickCourtHearing.hearingDate || undefined}
+                value={qcNextDate}
+                onChange={(e) => setQcNextDate(e.target.value)}
+                className={`${inputClass} font-mono`}
+              />
+            </div>
+
+            {qcNextDate && (
+              <div>
+                <label className={labelClass}>3. الغرض من الجلسة القادمة</label>
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={qcNextPurpose}
+                  onChange={(e) => setQcNextPurpose(e.target.value)}
+                  placeholder="متابعة الدعوى"
+                  className={inputClass}
+                />
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                disabled={qcSaving}
+                onClick={() => setQuickCourtHearing(null)}
+                className="px-4 py-2 text-xs rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer disabled:opacity-50"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={qcSaving}
+                className="px-4 py-2 text-xs font-semibold clay-btn-primary rounded-lg cursor-pointer disabled:opacity-50"
+              >
+                {qcSaving ? 'جارٍ الحفظ...' : qcNextDate ? 'حفظ وترحيل الجلسة القادمة' : 'حفظ كجلسة منتهية'}
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
 
       <ConfirmActionModal

@@ -9,6 +9,8 @@ import {
   CheckSquare,
   HardDriveDownload,
   Scale,
+  FileSignature,
+  MessageCircle,
 } from 'lucide-react';
 import type { ModuleId, ModuleNavigationOptions, OfficeDataBundle, UserProfile } from '../types/legal';
 import {
@@ -21,6 +23,7 @@ import {
   todayIso,
 } from '../lib/jordanCatalog';
 import { computeUnifiedFinancialTotals } from '../lib/exportUtils';
+import { buildWhatsappReminderUrl } from '../lib/calendarAndWhatsapp';
 import {
   canAccessModule,
   canAddCourtExpense,
@@ -195,15 +198,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     statutoryDeadlineAlerts.sort((a, b) => a.daysLeft - b.daysLeft);
 
+    const expiringPoas = data.poas
+      .filter((p) => !p.isDeleted && p.status === 'active' && Boolean(p.expiryDate))
+      .map((p) => {
+        const daysLeft = parseIsoDayDiff(p.expiryDate!);
+        return daysLeft !== null && daysLeft <= 30 ? { poa: p, daysLeft } : null;
+      })
+      .filter((item): item is { poa: (typeof data.poas)[number]; daysLeft: number } => item !== null)
+      .sort((a, b) => a.daysLeft - b.daysLeft);
+
+    const todayHearings = upcomingHearings.filter((h) => h.hearingDate === today);
+
     return {
       activeCasesCount: activeCases.length,
       activeClientsCount: activeClients.length,
       weekHearingsCount: weekHearings.length,
       totalScheduledHearingsCount: upcomingHearings.length,
+      todayHearings,
       upcomingHearings: upcomingHearings.slice(0, 6),
       criticalProceduresCount: overdueProcedures.length,
       urgentProcedures: urgentProcedures.slice(0, 6),
       statutoryDeadlineAlerts,
+      expiringPoas,
       totalOpenTasksCount: openTasks.length,
       openTasks: openTasks.slice(0, 6),
       totalPaid: finTotals.netCollected,
@@ -326,6 +342,80 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ? 'grid-cols-2 sm:grid-cols-4'
             : 'grid-cols-2';
 
+  const handleSendMorningDigestWhatsapp = () => {
+    const officeName = data.settings?.officeName || 'مكتب المحاماة';
+    const todayLabel = new Date().toLocaleDateString('ar-JO', {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    });
+    const criticalDeadlines = metrics.statutoryDeadlineAlerts.filter((a) => a.daysLeft <= 3);
+    const urgentPoas = metrics.expiringPoas.filter((p) => p.daysLeft <= 7);
+    const urgentTasks = metrics.openTasks.filter(
+      (t) => (t.dueDate && t.dueDate <= today) || t.priority === 'urgent'
+    );
+
+    const lines: string[] = [
+      `📋 *ملخص الصباح اليومي*`,
+      `${officeName}`,
+      `📅 ${todayLabel}`,
+      '',
+    ];
+
+    lines.push(`⚖️ *جلسات اليوم (${metrics.todayHearings.length}):*`);
+    if (metrics.todayHearings.length === 0) {
+      lines.push('• لا توجد جلسات مجدولة لليوم.');
+    } else {
+      metrics.todayHearings.slice(0, 8).forEach((h) => {
+        lines.push(
+          `• ${h.hearingTime || '—'} — قضية ${h.caseNumberSnapshot || ''} (${h.clientNameSnapshot || ''}) · ${h.courtNameSnapshot || ''} · ${h.purpose || ''}`
+        );
+      });
+    }
+
+    lines.push('');
+    lines.push(`🚨 *مدد قانونية حرجة / متأخرة (${criticalDeadlines.length}):*`);
+    if (criticalDeadlines.length === 0) {
+      lines.push('• لا توجد مدد حرجة خلال 3 أيام.');
+    } else {
+      criticalDeadlines.slice(0, 6).forEach((a) => {
+        const timing =
+          a.daysLeft < 0
+            ? `متأخر ${Math.abs(a.daysLeft)} يوم`
+            : a.daysLeft === 0
+              ? 'ينتهي اليوم'
+              : `متبقي ${a.daysLeft} يوم`;
+        lines.push(`• قضية ${a.caseNumber}: ${a.title} (${timing} — ${a.dueDate})`);
+      });
+    }
+
+    if (urgentPoas.length > 0) {
+      lines.push('');
+      lines.push(`📜 *وكالات منتهية أو قريبة الانتهاء (${urgentPoas.length}):*`);
+      urgentPoas.slice(0, 5).forEach(({ poa, daysLeft }) => {
+        const timing =
+          daysLeft < 0
+            ? `منتهية منذ ${Math.abs(daysLeft)} يوم`
+            : daysLeft === 0
+              ? 'تنتهي اليوم'
+              : `متبقي ${daysLeft} يوم`;
+        lines.push(`• ${poa.clientNameSnapshot || 'موكل'} — وكالة ${poa.poaNumber} (${timing})`);
+      });
+    }
+
+    if (urgentTasks.length > 0) {
+      lines.push('');
+      lines.push(`✅ *مهام عاجلة لليوم (${urgentTasks.length}):*`);
+      urgentTasks.slice(0, 5).forEach((t) => {
+        lines.push(`• ${t.title}${t.dueDate ? ` (${t.dueDate})` : ''}`);
+      });
+    }
+
+    const url = buildWhatsappReminderUrl({ message: lines.join('\n') });
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
   return (
     <div className="space-y-6">
       {/* Header Summary */}
@@ -339,7 +429,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {new Date().toLocaleDateString('ar-JO', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {user.role !== 'accountant' && (
+            <button
+              type="button"
+              onClick={handleSendMorningDigestWhatsapp}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors whitespace-nowrap cursor-pointer"
+              title="إرسال ملخص جلسات اليوم والمدد الحرجة والمهام العاجلة عبر واتساب"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              ملخص الصباح (واتساب)
+            </button>
+          )}
           {user.role !== 'accountant' && (
             <button
               type="button"
@@ -383,7 +484,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => onNavigate('procedures')}
+              onClick={() =>
+                onNavigate('procedures', { proceduresFilter: 'statutory', submenuKey: 'procedures:statutory' })
+              }
               className="text-xs font-semibold text-red-800 dark:text-red-300 hover:underline flex items-center gap-1 cursor-pointer"
             >
               عرض جميع المدد <ArrowLeft className="w-3.5 h-3.5" />
@@ -427,6 +530,86 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div className="flex items-center justify-between text-[11px] text-[#7A6B65] dark:text-[#B6A69E]">
                     <span>{alert.source === 'appeal' ? 'موعد طعن / استئناف' : 'مدة قانونية حتمية'}</span>
                     <span className="font-mono">{alert.dueDate}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* POA 30-Day Expiry Alert Banner */}
+      {metrics.expiringPoas.length > 0 && user.role !== 'accountant' && (
+        <section
+          aria-label="تنبيهات انتهاء الوكالات العدلية"
+          className="rounded-2xl border border-amber-200/90 dark:border-amber-900/60 bg-gradient-to-l from-amber-50/90 via-orange-50/40 to-white dark:from-amber-950/35 dark:via-orange-950/15 dark:to-[#241E1C] p-4 shadow-sm"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2">
+              <span className="w-8 h-8 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0">
+                <FileSignature className="w-4 h-4" />
+              </span>
+              <div>
+                <h2 className="text-sm font-bold text-amber-900 dark:text-amber-200">
+                  تنبيهات انتهاء الوكالات العدلية ({metrics.expiringPoas.length})
+                </h2>
+                <p className="text-[11px] text-amber-800/85 dark:text-amber-300/80">
+                  وكالات سارية تنتهي صلاحيتها خلال 30 يوماً أو انتهت بالفعل وتحتاج للتجديد
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('poa')}
+              className="text-xs font-semibold text-amber-800 dark:text-amber-300 hover:underline flex items-center gap-1 cursor-pointer"
+            >
+              إدارة الوكالات <ArrowLeft className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {metrics.expiringPoas.slice(0, 6).map(({ poa, daysLeft }) => {
+              const badgeClass =
+                daysLeft < 0
+                  ? 'bg-red-600 text-white'
+                  : daysLeft <= 7
+                    ? 'bg-orange-600 text-white'
+                    : 'bg-amber-500 text-white';
+              const badgeLabel =
+                daysLeft < 0
+                  ? `منتهية منذ ${Math.abs(daysLeft)} يوم`
+                  : daysLeft === 0
+                    ? 'تنتهي اليوم!'
+                    : daysLeft === 1
+                      ? 'تنتهي غداً'
+                      : `متبقي ${daysLeft} يوم`;
+              return (
+                <button
+                  key={poa.id}
+                  type="button"
+                  onClick={() => onNavigate('poa')}
+                  className="text-right p-3 rounded-xl bg-white/90 dark:bg-[#1E1918]/90 border border-amber-200/70 dark:border-amber-900/50 hover:border-amber-400 transition-colors cursor-pointer flex flex-col gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-mono font-semibold text-[#6E5F5A] dark:text-[#C5B3AA]">
+                      وكالة {poa.poaNumber}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${badgeClass}`}>
+                      {badgeLabel}
+                    </span>
+                  </div>
+                  <div className="text-xs font-semibold text-[#2C2422] dark:text-[#F5EDE4] line-clamp-1">
+                    {poa.clientNameSnapshot || 'موكل غير محدد'}
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-[#7A6B65] dark:text-[#B6A69E]">
+                    <span>
+                      {poa.poaType === 'general'
+                        ? 'وكالة عامة'
+                        : poa.poaType === 'special_case'
+                          ? 'وكالة خاصة بقضية'
+                          : 'وكالة معاملة خاصة'}
+                    </span>
+                    <span className="font-mono">{poa.expiryDate}</span>
                   </div>
                 </button>
               );

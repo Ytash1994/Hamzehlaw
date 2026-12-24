@@ -21,12 +21,23 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [localValidationError, setLocalValidationError] = useState<string | null>(null);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!username.trim() || !password) return;
+    if (!username.trim()) {
+      setLocalValidationError('يُرجى إدخال اسم المستخدم أو البريد الإلكتروني.');
+      return;
+    }
+    if (!password || password.length < 6) {
+      setLocalValidationError('يُرجى إدخال كلمة المرور (6 أحرف على الأقل).');
+      return;
+    }
+    setLocalValidationError(null);
     onPasswordSignIn(username.trim(), password);
   };
+
+  const displayedError = localValidationError || errorMessage;
 
   return (
     <div
@@ -48,19 +59,22 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <h1 className="text-xl sm:text-2xl font-bold text-[#2C2422] dark:text-[#F5EDE4] tracking-tight">
                 مكتبي القانوني
               </h1>
-              <p className="text-xs sm:text-sm font-medium text-[#9E4735] dark:text-[#DF8671] mt-0.5 truncate">
-                مكتب المحامي حمزه الشرعة — المملكة الأردنية الهاشمية
+              <p className="text-xs sm:text-sm font-medium text-[#9E4735] dark:text-[#DF8671] mt-0.5 leading-snug">
+                مكتب المحامي حمزة الشرعة — المملكة الأردنية الهاشمية
               </p>
             </div>
           </div>
 
-          {errorMessage && (
-            <div className="p-3.5 rounded-2xl bg-red-50/90 dark:bg-red-950/35 border border-red-200 dark:border-red-900 space-y-2 text-xs text-red-800 dark:text-red-200 leading-relaxed overflow-hidden">
+          {displayedError && (
+            <div
+              role="alert"
+              className="p-3.5 rounded-2xl bg-red-50/90 dark:bg-red-950/35 border border-red-200 dark:border-red-900 space-y-2 text-xs text-red-800 dark:text-red-200 leading-relaxed overflow-hidden"
+            >
               <div className="flex items-start gap-2 min-w-0">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span className="break-words min-w-0 overflow-x-auto">{errorMessage}</span>
+                <span className="break-words min-w-0 overflow-x-auto">{displayedError}</span>
               </div>
-              {needsConsoleEnableHint && (
+              {needsConsoleEnableHint && !localValidationError && (
                 <div className="pt-1.5 border-t border-red-200/70 dark:border-red-900 text-[11px] space-y-1">
                   <div className="font-semibold">لتفعيل الدخول باسم المستخدم وكلمة المرور في Firebase:</div>
                   <ol className="list-decimal list-inside space-y-0.5">
@@ -74,20 +88,22 @@ export const LoginView: React.FC<LoginViewProps> = ({
           )}
 
           {/* Username + Password Form (Firebase Email/Password Auth) */}
-          <form onSubmit={handleSubmit} className="space-y-3.5">
+          <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
             <div>
               <label className={labelClass}>اسم المستخدم</label>
               <div className="relative">
                 <User className="w-4 h-4 text-[#8E6F64] dark:text-[#B6A69E] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
-                  required
                   autoComplete="username"
                   value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  onChange={(e) => {
+                    setUsername(e.target.value);
+                    if (localValidationError) setLocalValidationError(null);
+                  }}
                   placeholder="اسم المستخدم أو البريد الإلكتروني"
-                  className={`${inputClass} pr-10 text-left`}
-                  dir="ltr"
+                  className={`${inputClass} pr-10 ${username ? 'text-left' : 'text-right'}`}
+                  dir={username ? 'ltr' : 'rtl'}
                 />
               </div>
             </div>
@@ -98,11 +114,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 <KeyRound className="w-4 h-4 text-[#8E6F64] dark:text-[#B6A69E] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type={showPassword ? 'text' : 'password'}
-                  required
-                  minLength={6}
                   autoComplete="current-password"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (localValidationError) setLocalValidationError(null);
+                  }}
                   placeholder="••••••••"
                   className={`${inputClass} pr-10 pl-10 text-left`}
                   dir="ltr"
@@ -139,7 +156,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             type="button"
             onClick={onGoogleSignIn}
             disabled={loading}
-            className="w-full py-2.5 px-4 rounded-xl clay-btn-secondary text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            className="w-full py-2.5 px-4 rounded-xl clay-btn-secondary text-xs font-semibold flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
             <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -159,7 +176,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
               />
             </svg>
-            تسجيل الدخول بحساب Google المصرّح به
+            الدخول بحساب Google المصرّح به
           </button>
 
           <div className="pt-2 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
@@ -183,9 +200,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
               alt="شعار مكتب المحامي حمزة الشرعة للمحاماة والاستشارات القانونية"
               className="w-full max-w-[300px] lg:max-w-[330px] max-h-[370px] object-contain drop-shadow-[0_14px_24px_rgba(44,36,34,0.22)]"
             />
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#2C2422]/88 via-[#2C2422]/55 to-transparent p-5 text-white">
-              <div className="text-xs font-semibold text-[#F2D9C2]">عمّان — المملكة الأردنية الهاشمية</div>
-              <div className="text-sm font-bold mt-0.5 leading-snug">
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#1F1816]/95 via-[#2C2422]/80 to-transparent pt-10 p-5 text-white">
+              <div className="text-xs font-semibold text-[#FCE6CE]">عمّان — المملكة الأردنية الهاشمية</div>
+              <div className="text-sm font-bold mt-0.5 leading-snug text-white">
                 إدارة رقمية متكاملة للقضايا، الجلسات، الوكالات، والأتعاب
               </div>
             </div>
