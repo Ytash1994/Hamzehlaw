@@ -129,6 +129,7 @@ interface CasesViewProps {
   onOpenAiForCase: (caseId: string) => void;
   onOpenMojForCase?: (caseId: string) => void;
   onUnsavedDraftChange?: (dirty: boolean) => void;
+  discardDraftNonce?: number;
   navIntent?: ModuleNavigationOptions | null;
   navIntentNonce?: number;
 }
@@ -152,6 +153,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
   onOpenAiForCase,
   onOpenMojForCase,
   onUnsavedDraftChange,
+  discardDraftNonce = 0,
   navIntent,
   navIntentNonce = 0,
 }) => {
@@ -271,15 +273,31 @@ export const CasesView: React.FC<CasesViewProps> = ({
     [data.users]
   );
 
-  // Detect unsaved changes in Case create/edit form to prevent accidental loss
+  // Detect unsaved changes across ALL editable fields in Case create/edit form
   const isCaseFormDirty = useMemo(() => {
     if (!caseModalOpen) return false;
     if (editingCase) {
+      const sameIdList = (a: string[], b?: string[]) => {
+        const left = [...a].sort().join(',');
+        const right = [...(b ?? [])].sort().join(',');
+        return left === right;
+      };
       return (
         caseNumber.trim() !== (editingCase.caseNumber ?? '') ||
         title.trim() !== (editingCase.title ?? '') ||
+        caseType !== editingCase.caseType ||
+        courtLevel !== editingCase.courtLevel ||
+        courtName !== editingCase.courtName ||
         chamberName.trim() !== (editingCase.chamberName ?? '') ||
         clientId !== editingCase.clientId ||
+        clientRole !== editingCase.clientRole ||
+        !sameIdList(selectedAdditionalClientIds, editingCase.additionalClientIds) ||
+        !sameIdList(selectedOpponentIds, editingCase.opponentIds) ||
+        assignedLawyerId !== editingCase.assignedLawyerId ||
+        poaId !== (editingCase.poaId ?? '') ||
+        registrationDate !== (editingCase.registrationDate ?? '') ||
+        status !== editingCase.status ||
+        confidentialityLevel !== editingCase.confidentialityLevel ||
         factsSummary.trim() !== (editingCase.factsSummary ?? '') ||
         claimAmountJod !== (editingCase.claimAmountJod != null ? String(editingCase.claimAmountJod) : '') ||
         agreedFeesJod !== (editingCase.agreedFeesJod != null ? String(editingCase.agreedFeesJod) : '')
@@ -301,15 +319,34 @@ export const CasesView: React.FC<CasesViewProps> = ({
     editingCase,
     caseNumber,
     title,
+    caseType,
+    courtLevel,
+    courtName,
     chamberName,
     clientId,
+    clientRole,
+    selectedAdditionalClientIds,
+    selectedOpponentIds,
+    assignedLawyerId,
+    poaId,
+    registrationDate,
+    status,
+    confidentialityLevel,
     factsSummary,
     claimAmountJod,
     agreedFeesJod,
-    selectedOpponentIds.length,
-    selectedAdditionalClientIds.length,
-    poaId,
   ]);
+
+  const lastDiscardNonceRef = React.useRef(discardDraftNonce);
+  React.useEffect(() => {
+    if (discardDraftNonce !== lastDiscardNonceRef.current) {
+      lastDiscardNonceRef.current = discardDraftNonce;
+      setConfirmDiscardOpen(false);
+      setCaseModalOpen(false);
+      setEditingCase(null);
+      setQuickModal(null);
+    }
+  }, [discardDraftNonce]);
 
   React.useEffect(() => {
     onUnsavedDraftChange?.(isCaseFormDirty);
@@ -1233,7 +1270,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
       <Modal
         open={caseModalOpen}
         onClose={closeCaseModal}
-        closeDisabled={saving || quickModal !== null}
+        closeDisabled={saving || quickModal !== null || confirmDiscardOpen}
         title={editingCase ? 'تعديل ملف القضية' : 'فتح ملف قضية جديد'}
         maxWidthClass="max-w-3xl"
       >
@@ -2083,7 +2120,10 @@ export const CasesView: React.FC<CasesViewProps> = ({
           <div className="clay-card p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold">الأحكام والقرارات القضائية</h3>
-              {['owner', 'senior_lawyer', 'second_lawyer', 'associate_lawyer'].includes(user.role) && (
+              {(user.role === 'owner' ||
+                (user.role === 'senior_lawyer' && user.scope === 'all_office') ||
+                user.role === 'second_lawyer' ||
+                user.role === 'associate_lawyer') && (
                 <button type="button" onClick={openNewJudgment} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium clay-btn-primary rounded-lg cursor-pointer">
                   <Plus className="w-3.5 h-3.5" /> تسجيل حكم
                 </button>
@@ -2137,7 +2177,11 @@ export const CasesView: React.FC<CasesViewProps> = ({
         {activeTab === 'notes' && (
           <div className="clay-card p-5 space-y-4">
             <h3 className="text-sm font-bold">الملاحظات الداخلية والسرية</h3>
-            {user.role !== 'accountant' && (
+            {(user.role === 'owner' ||
+              (user.role === 'senior_lawyer' && user.scope === 'all_office') ||
+              user.role === 'second_lawyer' ||
+              user.role === 'associate_lawyer' ||
+              (user.role === 'secretary' && user.scope === 'all_office')) && (
               <form onSubmit={handleSaveNote} className="space-y-3 pb-4 border-b border-slate-100 dark:border-slate-800">
                 {editingNote && (
                   <div className="flex items-center justify-between text-xs text-[#9E4735] dark:text-[#DF8671] bg-[#EFE4D8]/65 dark:bg-[#1A161C] px-3 py-1.5 rounded-lg">
@@ -2166,8 +2210,10 @@ export const CasesView: React.FC<CasesViewProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <select
                     value={noteVisibility}
+                    disabled={Boolean(editingNote) && user.role !== 'owner'}
                     onChange={(e) => setNoteVisibility(e.target.value as NoteVisibility)}
-                    className={`${inputClass} w-auto text-xs`}
+                    className={`${inputClass} w-auto text-xs disabled:opacity-60`}
+                    title={Boolean(editingNote) && user.role !== 'owner' ? 'لا يمكن تغيير مستوى سرية الملاحظة بعد إنشائها إلا من قبل المالك' : undefined}
                   >
                     <option value="case_team">مرئية لفريق القضية</option>
                     {user.role !== 'secretary' && <option value="lawyers_only">المحامون فقط</option>}

@@ -235,7 +235,16 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
       }
     }
 
-    return hits.slice(0, 30);
+    const perGroupCount = new Map<string, number>();
+    const balanced: SearchHit[] = [];
+    for (const hit of hits) {
+      const count = perGroupCount.get(hit.group) ?? 0;
+      if (count >= 6) continue;
+      perGroupCount.set(hit.group, count + 1);
+      balanced.push(hit);
+      if (balanced.length >= 30) break;
+    }
+    return balanced;
   }, [query, user, data, onOpenCase, onSelectModule, onClose]);
 
   if (!open) return null;

@@ -339,6 +339,7 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({
             type="button"
             onClick={openNew}
             disabled={activeCases.length === 0}
+            title={activeCases.length === 0 ? 'يُرجى إضافة قضية أولاً لتسجيل إجراء قانوني مرتبط بها' : undefined}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer disabled:opacity-50 whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />

@@ -75,11 +75,32 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
         </select>
         <select value={resourceFilter} onChange={(e) => setResourceFilter(e.target.value)} className={inputClass}>
           <option value="all">جميع الكيانات</option>
-          {resourceTypes.map((r) => (
-            <option key={r} value={r}>
-              {r}
-            </option>
-          ))}
+          {resourceTypes.map((r) => {
+            const labelMap: Record<string, string> = {
+              clients: 'الموكلون',
+              opponents: 'الخصوم',
+              cases: 'القضايا',
+              hearings: 'الجلسات',
+              procedures: 'الإجراءات والمدد',
+              documents: 'المستندات والمرفقات',
+              judgments: 'الأحكام القضائية',
+              case_notes: 'ملاحظات القضايا',
+              power_of_attorneys: 'الوكالات العدلية',
+              tasks: 'المهام',
+              financial_entries: 'القيود المالية والأتعاب',
+              users: 'فريق المكتب',
+              user_invites: 'دعوات الفريق',
+              office_settings: 'إعدادات المكتب',
+              ai_interactions: 'المساعد الذكي',
+              office_backup_status: 'حالة النسخ الاحتياطي',
+              backups: 'النسخ الاحتياطي',
+            };
+            return (
+              <option key={r} value={r}>
+                {labelMap[r] ?? r}
+              </option>
+            );
+          })}
         </select>
       </div>
 
@@ -97,12 +118,32 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                   <th className="py-3 px-4 font-medium">التوقيت</th>
                   <th className="py-3 px-4 font-medium">المستخدم والدور</th>
                   <th className="py-3 px-4 font-medium">العملية</th>
-                  <th className="py-3 px-4 font-medium">الكيان</th>
+                  <th className="py-3 px-4 font-medium">القسم</th>
                   <th className="py-3 px-4 font-medium">التفاصيل</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
-                {logsPagination.pageItems.map((log) => (
+                {logsPagination.pageItems.map((log) => {
+                  const resourceLabelMap: Record<string, string> = {
+                    clients: 'الموكلون',
+                    opponents: 'الخصوم',
+                    cases: 'القضايا',
+                    hearings: 'الجلسات',
+                    procedures: 'الإجراءات والمدد',
+                    documents: 'المستندات والمرفقات',
+                    judgments: 'الأحكام القضائية',
+                    case_notes: 'ملاحظات القضايا',
+                    power_of_attorneys: 'الوكالات العدلية',
+                    tasks: 'المهام',
+                    financial_entries: 'القيود المالية',
+                    users: 'فريق المكتب',
+                    user_invites: 'دعوات الفريق',
+                    office_settings: 'إعدادات المكتب',
+                    ai_interactions: 'المساعد الذكي',
+                    office_backup_status: 'النسخ الاحتياطي',
+                    backups: 'النسخ الاحتياطي',
+                  };
+                  return (
                   <tr key={log.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
                     <td className="py-3 px-4 whitespace-nowrap tabular-nums text-slate-500">
                       {formatTimestamp(log.timestamp)}
@@ -129,14 +170,15 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                         text={AUDIT_ACTION_LABELS[log.action] ?? log.action}
                       />
                     </td>
-                    <td className="py-3 px-4 font-mono text-[11px] text-slate-600 dark:text-slate-400">
-                      {log.resourceType}
+                    <td className="py-3 px-4 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                      {resourceLabelMap[log.resourceType] ?? log.resourceType}
                     </td>
                     <td className="py-3 px-4 text-slate-700 dark:text-slate-300 leading-relaxed">
                       {log.summaryAr}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

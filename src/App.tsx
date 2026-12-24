@@ -103,6 +103,7 @@ function AppContent() {
   const [hasUnsavedDraft, setHasUnsavedDraft] = useState(false);
   const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
   const [isScreenLocked, setIsScreenLocked] = useState(false);
+  const [discardDraftNonce, setDiscardDraftNonce] = useState(0);
 
   // Activity-triggered automatic daily backup banner (Owner-only, strictly non-blocking)
   const [autoBackupBanner, setAutoBackupBanner] = useState<AutoBackupBannerState | null>(null);
@@ -113,8 +114,10 @@ function AppContent() {
   const approvedAmmanDateRef = useRef<string | null>(null);
   const scheduledBackupTimerRef = useRef<number | null>(null);
 
-  // Track which deferred heavy slices (auditLogs, aiInteractions, invites, backupStatus) have been loaded
+  // Track which deferred heavy slices (documents, caseNotes, auditLogs, aiInteractions, invites, backupStatus) have been loaded
   const loadedDeferredRef = useRef<Set<OfficeDataSlice>>(new Set());
+  const timelineStaleRef = useRef(false);
+  const lastManualRefreshMsRef = useRef(0);
   const [auditLogsLimit, setAuditLogsLimit] = useState(DEFAULT_AUDIT_LOGS_LIMIT);
   const auditLogsLimitRef = useRef(auditLogsLimit);
   auditLogsLimitRef.current = auditLogsLimit;
@@ -150,9 +153,10 @@ function AppContent() {
   const refreshOfficeData = useCallback(async (profile: UserProfile) => {
     setLoadingData(true);
     try {
-      // Load core operational collections immediately; defer heavy audit/AI/invites/backupStatus until opened
+      // Load core operational collections immediately; defer documents, caseNotes, audit/AI/invites/backupStatus until opened
       const bundle = await loadOfficeData(profile, { includeDeferred: false });
       loadedDeferredRef.current.clear();
+      timelineStaleRef.current = false;
       setAuditLogsLimit(DEFAULT_AUDIT_LOGS_LIMIT);
       setData(bundle);
     } finally {
@@ -173,9 +177,26 @@ function AppContent() {
         });
         setData((prev) => ({ ...prev, ...partial }));
         for (const s of slices) {
-          if (s === 'auditLogs' || s === 'aiInteractions' || s === 'invites' || s === 'backupStatus') {
+          if (
+            s === 'documents' ||
+            s === 'caseNotes' ||
+            s === 'auditLogs' ||
+            s === 'aiInteractions' ||
+            s === 'invites' ||
+            s === 'backupStatus'
+          ) {
             loadedDeferredRef.current.add(s);
           }
+        }
+        if (slices.includes('timeline')) {
+          timelineStaleRef.current = false;
+        } else if (
+          slices.some((s) =>
+            ['cases', 'hearings', 'procedures', 'documents', 'poas', 'financialEntries', 'judgments', 'caseNotes'].includes(s)
+          )
+        ) {
+          // Mark timeline stale instead of re-reading 80 timeline docs on every mutation
+          timelineStaleRef.current = true;
         }
         // Any non-audit mutation writes a new audit entry, so mark auditLogs stale until Owner opens that tab
         if (!slices.includes('auditLogs')) {
@@ -190,8 +211,29 @@ function AppContent() {
 
   // Lazily fetch heavy deferred collections ONLY when the user navigates to their screen
   useEffect(() => {
-    if (!userProfile) return;
+    if (!userProfile || isScreenLocked) return;
     const needed: OfficeDataSlice[] = [];
+    if (
+      (activeModule === 'cases' ||
+        activeModule === 'documents' ||
+        activeModule === 'ai_assistant' ||
+        activeModule === 'settings') &&
+      !loadedDeferredRef.current.has('documents')
+    ) {
+      needed.push('documents');
+    }
+    if (
+      (activeModule === 'cases' || activeModule === 'settings') &&
+      !loadedDeferredRef.current.has('caseNotes')
+    ) {
+      needed.push('caseNotes');
+    }
+    if (
+      (activeModule === 'dashboard' || (activeModule === 'cases' && Boolean(selectedCaseId))) &&
+      timelineStaleRef.current
+    ) {
+      needed.push('timeline');
+    }
     if (
       activeModule === 'audit_logs' &&
       userProfile.role === 'owner' &&
@@ -227,7 +269,13 @@ function AppContent() {
     void loadOfficeDataSlices(userProfile, needed, { auditLogsLimit })
       .then((partial) => {
         if (cancelled) return;
-        for (const s of needed) loadedDeferredRef.current.add(s);
+        for (const s of needed) {
+          if (s === 'timeline') {
+            timelineStaleRef.current = false;
+          } else {
+            loadedDeferredRef.current.add(s);
+          }
+        }
         setData((prev) => ({ ...prev, ...partial }));
       })
       .catch(() => {})
@@ -238,7 +286,7 @@ function AppContent() {
     return () => {
       cancelled = true;
     };
-  }, [userProfile, activeModule, auditLogsLimit]);
+  }, [userProfile, activeModule, selectedCaseId, auditLogsLimit, isScreenLocked]);
 
   const executeBackgroundDailyBackup = useCallback(
     async (profile: UserProfile, forceRetry = false) => {
@@ -394,9 +442,13 @@ function AppContent() {
         setUserProfile(null);
         setData(EMPTY_BUNDLE);
         setAutoBackupBanner(null);
+        setIsScreenLocked(false);
+        setHasUnsavedDraft(false);
+        setPendingNavAction(null);
         autoBackupCheckedUidRef.current = null;
         approvedAmmanDateRef.current = null;
         loadedDeferredRef.current.clear();
+        timelineStaleRef.current = false;
         setAuthReady(true);
         return;
       }
@@ -491,13 +543,18 @@ function AppContent() {
     }
   };
 
-  const handleLogout = async () => {
+  const performLogout = async () => {
     await signOut(auth);
     setUserProfile(null);
     setData(EMPTY_BUNDLE);
     setActiveModule('dashboard');
     setSelectedCaseId(null);
     setAutoBackupBanner(null);
+    setIsScreenLocked(false);
+    setHasUnsavedDraft(false);
+    setPendingNavAction(null);
+    loadedDeferredRef.current.clear();
+    timelineStaleRef.current = false;
     autoBackupCheckedUidRef.current = null;
   };
 
@@ -507,6 +564,12 @@ function AppContent() {
       return;
     }
     action();
+  };
+
+  const handleLogout = () => {
+    runWithUnsavedGuard(() => {
+      void performLogout();
+    });
   };
 
   const handleSelectModule = (mod: ModuleId, options?: ModuleNavigationOptions) => {
@@ -618,6 +681,9 @@ function AppContent() {
   };
 
   const handleTopBarRefresh = async () => {
+    const now = Date.now();
+    if (now - lastManualRefreshMsRef.current < 2000) return;
+    lastManualRefreshMsRef.current = now;
     // Refresh active module's minimal slices (or core operational slices on dashboard/reports)
     const activeSlices = MODULE_REFRESH_SLICES[effectiveModule] ?? CORE_OFFICE_DATA_SLICES;
     await refreshOfficeSlices(userProfile, activeSlices);
@@ -628,6 +694,54 @@ function AppContent() {
     setAuditLogsLimit(nextLimit);
     await refreshOfficeSlices(userProfile, ['auditLogs'], { auditLogsLimit: nextLimit });
   };
+
+  // When Privacy Auto-Lock is active, unmount the entire AppShell so no sensitive DOM,
+  // Ctrl+K search, Tab focus, screen-reader content, or Ctrl+P print can expose client data.
+  if (isScreenLocked) {
+    return (
+      <div
+        className="min-h-screen w-full bg-[#1E1918] flex items-center justify-center p-4"
+        dir="rtl"
+        role="dialog"
+        aria-modal="true"
+        aria-label="قفل الشاشة التلقائي لحماية الخصوصية"
+      >
+        <div className="clay-card max-w-md w-full p-6 text-center space-y-4">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-[#9E4735]/15 text-[#9E4735] dark:text-[#DF8671] flex items-center justify-center">
+            <Lock className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-lg font-bold text-[#2C2422] dark:text-[#F5EDE4]">
+              تم قفل الشاشة تلقائياً لحماية سرية الملفات
+            </h2>
+            <p className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] leading-relaxed">
+              لم يُسجّل أي نشاط لمدة 15 دقيقة. حفاظاً على خصوصية الموكلين والقضايا، تم إخفاء محتوى الشاشة بالكامل ومنع الطباعة أو البحث مؤقتاً.
+            </p>
+            <p className="text-xs font-semibold text-[#9E4735] dark:text-[#DF8671]">
+              المستخدم الحالي: {userProfile.fullName}
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2 pt-2">
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setIsScreenLocked(false)}
+              className="w-full sm:w-auto px-5 py-2.5 text-xs font-semibold clay-btn-primary rounded-xl cursor-pointer"
+            >
+              متابعة العمل (إلغاء القفل)
+            </button>
+            <button
+              type="button"
+              onClick={() => void performLogout()}
+              className="w-full sm:w-auto px-4 py-2.5 text-xs font-semibold clay-btn-secondary rounded-xl cursor-pointer"
+            >
+              تسجيل الخروج
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <AppShell
@@ -643,7 +757,7 @@ function AppContent() {
       onToggleDark={() => setDarkMode((d) => !d)}
       onRefresh={() => void handleTopBarRefresh()}
       refreshing={loadingData || loadingDeferred}
-      onLogout={() => void handleLogout()}
+      onLogout={() => handleLogout()}
     >
       {canManageBackups(userProfile) && autoBackupBanner && !autoBackupDismissed && (
         <div
@@ -724,7 +838,7 @@ function AppContent() {
           <ClientsView
             user={userProfile}
             data={data}
-            onRefresh={() => handleModuleRefresh('clients')}
+            onRefresh={(slices) => handleModuleRefresh('clients', slices)}
             onOpenCase={handleOpenCase}
             navIntent={navIntent}
             navIntentNonce={navIntentNonce}
@@ -740,6 +854,7 @@ function AppContent() {
             onOpenAiForCase={handleOpenAiForCase}
             onOpenMojForCase={handleOpenMojForCase}
             onUnsavedDraftChange={setHasUnsavedDraft}
+            discardDraftNonce={discardDraftNonce}
             navIntent={navIntent}
             navIntentNonce={navIntentNonce}
           />
@@ -860,60 +975,15 @@ function AppContent() {
           const action = pendingNavAction;
           setPendingNavAction(null);
           setHasUnsavedDraft(false);
+          setDiscardDraftNonce((n) => n + 1);
           action?.();
         }}
         title="تنبيه: بيانات غير محفوظة"
-        description="لديك بيانات قمت بتعبئتها في نموذج القضية ولم تُحفظ بعد. هل أنت متأكد من الانتقال إلى قسم آخر وتجاهل هذه البيانات؟"
+        description="لديك بيانات قمت بتعبئتها في نموذج القضية ولم تُحفظ بعد. هل أنت متأكد من الانتقال وتجاهل هذه البيانات؟"
         confirmLabel="نعم، الانتقال بدون حفظ"
         cancelLabel="البقاء وإكمال التعبئة"
         danger
       />
-
-      {isScreenLocked && (
-        <div
-          className="fixed inset-0 z-[100] bg-[#1E1918]/90 backdrop-blur-md flex items-center justify-center p-4"
-          dir="rtl"
-          role="dialog"
-          aria-modal="true"
-          aria-label="قفل الشاشة التلقائي لحماية الخصوصية"
-        >
-          <div className="clay-card max-w-md w-full p-6 text-center space-y-4">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-[#9E4735]/15 text-[#9E4735] dark:text-[#DF8671] flex items-center justify-center">
-              <Lock className="w-7 h-7" />
-            </div>
-            <div className="space-y-1.5">
-              <h2 className="text-lg font-bold text-[#2C2422] dark:text-[#F5EDE4]">
-                تم قفل الشاشة تلقائياً لحماية سرية الملفات
-              </h2>
-              <p className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] leading-relaxed">
-                لم يُسجّل أي نشاط لمدة 15 دقيقة. حفاظاً على خصوصية الموكلين والقضايا، تم إخفاء محتوى الشاشة مؤقتاً.
-              </p>
-              <p className="text-xs font-semibold text-[#9E4735] dark:text-[#DF8671]">
-                المستخدم الحالي: {userProfile.fullName}
-              </p>
-            </div>
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setIsScreenLocked(false)}
-                className="w-full sm:w-auto px-5 py-2.5 text-xs font-semibold clay-btn-primary rounded-xl cursor-pointer"
-              >
-                متابعة العمل (إلغاء القفل)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsScreenLocked(false);
-                  void handleLogout();
-                }}
-                className="w-full sm:w-auto px-4 py-2.5 text-xs font-semibold clay-btn-secondary rounded-xl cursor-pointer"
-              >
-                تسجيل الخروج
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </AppShell>
   );
 }

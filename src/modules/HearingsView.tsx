@@ -79,6 +79,10 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
   const [qcNextPurpose, setQcNextPurpose] = useState('متابعة الدعوى');
   const [qcSaving, setQcSaving] = useState(false);
   const [qcError, setQcError] = useState<string | null>(null);
+  const [calendarDayModalDate, setCalendarDayModalDate] = useState<string | null>(null);
+
+  const canManageHearings =
+    user.role !== 'accountant' && !(user.role === 'secretary' && user.scope !== 'all_office');
 
   const activeCases = useMemo(() => data.cases.filter((c) => !c.isDeleted), [data.cases]);
 
@@ -235,6 +239,12 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
           qcNextDate,
           data.hearings.filter((h) => h.id !== quickCourtHearing.id)
         );
+      } else {
+        await syncCaseNextHearingDate(
+          quickCourtHearing.caseId,
+          qcNextDate && qcNextDate > quickCourtHearing.hearingDate ? qcNextDate : '',
+          data.hearings.filter((h) => h.id !== quickCourtHearing.id)
+        );
       }
 
       setQuickCourtHearing(null);
@@ -350,6 +360,12 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
           hearingDate,
           data.hearings.filter((h) => h.id !== editingHearing?.id)
         );
+      } else {
+        await syncCaseNextHearingDate(
+          legalCase.id,
+          '',
+          data.hearings.filter((h) => h.id !== editingHearing?.id)
+        );
       }
 
       setModalOpen(false);
@@ -371,6 +387,11 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
         'hearings',
         deleteTarget.id,
         `جلسة ${deleteTarget.hearingDate} (${deleteTarget.caseNumberSnapshot || ''})`
+      );
+      await syncCaseNextHearingDate(
+        deleteTarget.caseId,
+        '',
+        data.hearings.filter((h) => h.id !== deleteTarget.id)
       );
       setDeleteTarget(null);
       await onRefresh();
@@ -496,15 +517,17 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
               استيراد من رسالة محكمة
             </button>
           )}
-          <button
-            type="button"
-            onClick={openNew}
-            disabled={activeCases.length === 0}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer disabled:opacity-50 whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            جدولة جلسة
-          </button>
+          {canManageHearings && (
+            <button
+              type="button"
+              onClick={openNew}
+              disabled={activeCases.length === 0}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              جدولة جلسة
+            </button>
+          )}
         </div>
       </div>
 
@@ -670,7 +693,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          {h.status === 'scheduled' && (
+                          {canManageHearings && h.status === 'scheduled' && (
                             <button
                               type="button"
                               onClick={() => openQuickCourtUpdate(h)}
@@ -681,14 +704,16 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
                               تحديث بالمحكمة
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => openEdit(h)}
-                            className="inline-flex items-center gap-1 text-xs text-[#9E4735] dark:text-[#DF8671] hover:underline cursor-pointer whitespace-nowrap"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            المحضر / التحديث
-                          </button>
+                          {canManageHearings && (
+                            <button
+                              type="button"
+                              onClick={() => openEdit(h)}
+                              className="inline-flex items-center gap-1 text-xs text-[#9E4735] dark:text-[#DF8671] hover:underline cursor-pointer whitespace-nowrap"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              المحضر / التحديث
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() =>
@@ -804,13 +829,21 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
                       <button
                         key={h.id}
                         type="button"
-                        onClick={() => openEdit(h)}
+                        onClick={() => (canManageHearings ? openEdit(h) : onOpenCase(h.caseId))}
                         className="w-full text-right text-[11px] px-1.5 py-0.5 rounded clay-btn-primary truncate block cursor-pointer"
                       >
                         {h.hearingTime} {h.caseNumberSnapshot}
                       </button>
                     ))}
-                    {dayHearings.length > 2 && <div className="text-[10px] text-slate-500">+{dayHearings.length - 2} أخرى</div>}
+                    {dayHearings.length > 2 && cell.dateIso && (
+                      <button
+                        type="button"
+                        onClick={() => setCalendarDayModalDate(cell.dateIso)}
+                        className="w-full text-right text-[10px] font-semibold text-[#9E4735] dark:text-[#DF8671] hover:underline cursor-pointer"
+                      >
+                        +{dayHearings.length - 2} أخرى (عرض الكل)
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -818,6 +851,61 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
           </div>
         </div>
       )}
+
+      <Modal
+        open={Boolean(calendarDayModalDate)}
+        onClose={() => setCalendarDayModalDate(null)}
+        title={`جميع جلسات يوم ${calendarDayModalDate ?? ''}`}
+        maxWidthClass="max-w-lg"
+      >
+        {calendarDayModalDate && (
+          <div className="space-y-2.5">
+            {hearings
+              .filter((h) => h.hearingDate === calendarDayModalDate)
+              .map((h) => (
+                <div
+                  key={h.id}
+                  className="p-3 rounded-xl border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/12 bg-[#FAF5EF] dark:bg-[#1E1918] flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#2C2422] dark:text-[#F5EDE4]">
+                      {h.hearingTime} — قضية {h.caseNumberSnapshot} ({h.clientNameSnapshot})
+                    </div>
+                    <div className="text-[11px] text-[#6E5F5A] dark:text-[#B6A69E] truncate">
+                      {h.courtNameSnapshot || '—'} · {h.purpose}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {canManageHearings && h.status === 'scheduled' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCalendarDayModalDate(null);
+                          openQuickCourtUpdate(h);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 cursor-pointer"
+                      >
+                        <Zap className="w-3 h-3" /> تحديث بالمحكمة
+                      </button>
+                    )}
+                    {canManageHearings && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCalendarDayModalDate(null);
+                          openEdit(h);
+                        }}
+                        className="px-2.5 py-1 text-[11px] font-semibold clay-btn-primary rounded-md cursor-pointer"
+                      >
+                        المحضر / التعديل
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+          </div>
+        )}
+      </Modal>
 
       <Modal
         open={modalOpen}

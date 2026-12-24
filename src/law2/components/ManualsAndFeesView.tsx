@@ -4,6 +4,7 @@ import {
   JORDAN_STATUTORY_DEADLINES,
   calculateJordanDeadline,
   formatJod,
+  normalizeArabic,
   todayIso,
 } from '../../lib/jordanCatalog';
 import { inputClass, labelClass } from '../../components/UiPrimitives';
@@ -33,12 +34,12 @@ export function ManualsAndFeesView({ onStartFiling }: ManualsAndFeesViewProps) {
   const [deadlineStart, setDeadlineStart] = useState(todayIso());
 
   const filteredSources = MOJ_OFFICIAL_SOURCES.filter((src) => {
-    const q = query.trim().toLowerCase();
+    const q = normalizeArabic(query);
     if (!q) return true;
     return (
-      src.title.toLowerCase().includes(q) ||
-      src.summary.toLowerCase().includes(q) ||
-      src.keywords.some((kw) => kw.toLowerCase().includes(q))
+      normalizeArabic(src.title).includes(q) ||
+      normalizeArabic(src.summary).includes(q) ||
+      src.keywords.some((kw) => normalizeArabic(kw).includes(q))
     );
   });
 
@@ -193,6 +194,9 @@ export function ManualsAndFeesView({ onStartFiling }: ManualsAndFeesViewProps) {
                   ? ' (تم ترحيل التاريخ ليوم الأحد لأن نهاية المدة صادفت عطلة نهاية الأسبوع).'
                   : ''}
               </p>
+              <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                تنبيه قانوني: تُرحَّل عطلة الجمعة والسبت تلقائياً فقط، ولا تشمل الحاسبة العطل والأعياد الرسمية الأردنية؛ يُرجى التحقق من تقويم المحكمة دائماً.
+              </p>
             </div>
           )}
         </div>
@@ -217,6 +221,11 @@ export function ManualsAndFeesView({ onStartFiling }: ManualsAndFeesViewProps) {
         </div>
 
         <div className="clay-card divide-y divide-[#8E5C4A]/12 dark:divide-[#EBD0C0]/10 overflow-hidden">
+          {filteredSources.length === 0 && (
+            <div className="p-8 text-center text-xs text-[#6E5F5A] dark:text-[#B6A69E]">
+              لا توجد مراجع مطابقة لعبارة البحث «{query}». جرّب كلمات مفتاحية أخرى أو امسح البحث لعرض جميع المراجع العشرة.
+            </div>
+          )}
           {filteredSources.map((src) => {
             const isExpanded = expandedId === src.id;
             const canLaunchFiling =

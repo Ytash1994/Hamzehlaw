@@ -9,6 +9,7 @@ export const Modal: React.FC<{
   maxWidthClass?: string;
   zIndexClass?: string;
   closeDisabled?: boolean;
+  closeOnBackdropClick?: boolean;
   children: React.ReactNode;
 }> = ({
   open,
@@ -18,6 +19,7 @@ export const Modal: React.FC<{
   maxWidthClass = 'max-w-2xl',
   zIndexClass = 'z-50',
   closeDisabled = false,
+  closeOnBackdropClick = false,
   children,
 }) => {
   const titleId = useId();
@@ -39,7 +41,7 @@ export const Modal: React.FC<{
     <div
       className={`fixed inset-0 ${zIndexClass} flex items-center justify-center bg-[#1F1715]/55 backdrop-blur-[2px] p-4 overflow-y-auto`}
       onClick={() => {
-        if (!closeDisabled) onClose();
+        if (closeOnBackdropClick && !closeDisabled) onClose();
       }}
     >
       <div

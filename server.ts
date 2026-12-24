@@ -195,6 +195,7 @@ export interface VerifiedUser {
   canUseAi: boolean;
   officeAiEnabled: boolean;
   officeRequirePiiRedaction: boolean;
+  officeAllowLegislationWebSearch?: boolean;
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -874,6 +875,10 @@ async function defaultVerifyFirebaseAuth(req: AuthenticatedRequest, res: Respons
       settingsDoc?.fields?.aiRequirePiiRedaction?.booleanValue === undefined
         ? true
         : Boolean(settingsDoc.fields.aiRequirePiiRedaction.booleanValue);
+    const officeAllowLegislationWebSearch =
+      settingsDoc?.fields?.aiAllowLegislationWebSearch?.booleanValue === undefined
+        ? true
+        : Boolean(settingsDoc.fields.aiAllowLegislationWebSearch.booleanValue);
 
     if (!isActive || role === 'none') {
       res.status(403).json({ error: 'حسابك غير فعّال أو غير مُدرج ضمن فريق المكتب المصرّح له.' });
@@ -891,6 +896,7 @@ async function defaultVerifyFirebaseAuth(req: AuthenticatedRequest, res: Respons
       canUseAi,
       officeAiEnabled,
       officeRequirePiiRedaction,
+      officeAllowLegislationWebSearch,
     };
     authSessionCache.set(tokenHash, verifiedObj);
     req.verifiedUser = verifiedObj;
@@ -1410,7 +1416,10 @@ export function createApiApp(deps: ApiAppDependencies = {}): Express {
       }
       parts.push({ text: combinedPrompt });
 
-      const useSearchGrounding = taskType === 'jordan_legislation' && Boolean(allowWebSearch);
+      const useSearchGrounding =
+        taskType === 'jordan_legislation' &&
+        Boolean(allowWebSearch) &&
+        verifiedUser.officeAllowLegislationWebSearch !== false;
 
       // AI Response Cache (strictly AFTER Auth, RBAC, consent, rate limit, and server-side PII checks)
       // General redacted questions with no case context/attachments can safely share cache;

@@ -145,10 +145,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     const todayMs = Date.UTC(ty || new Date().getUTCFullYear(), (tm || 1) - 1, td || 1);
     const parseIsoDayDiff = (isoDate: string): number | null => {
-      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec((isoDate || '').trim());
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((isoDate || '').trim());
       if (!m) return null;
-      const targetMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-      return Math.round((targetMs - todayMs) / (1000 * 60 * 60 * 24));
+      const y = Number(m[1]);
+      const mo = Number(m[2]);
+      const d = Number(m[3]);
+      const dt = new Date(Date.UTC(y, mo - 1, d));
+      if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) {
+        return null;
+      }
+      return Math.round((dt.getTime() - todayMs) / (1000 * 60 * 60 * 24));
     };
 
     const statutoryDeadlineAlerts: Array<{
@@ -208,6 +214,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       .sort((a, b) => a.daysLeft - b.daysLeft);
 
     const todayHearings = upcomingHearings.filter((h) => h.hearingDate === today);
+    const urgentMorningTasks = openTasks.filter(
+      (t) => (t.dueDate && t.dueDate <= today) || t.priority === 'urgent'
+    );
 
     return {
       activeCasesCount: activeCases.length,
@@ -222,6 +231,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       expiringPoas,
       totalOpenTasksCount: openTasks.length,
       openTasks: openTasks.slice(0, 6),
+      urgentMorningTasks,
       totalPaid: finTotals.netCollected,
       outstandingFees: finTotals.outstanding,
       monthlyActivity: months,
@@ -352,9 +362,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     });
     const criticalDeadlines = metrics.statutoryDeadlineAlerts.filter((a) => a.daysLeft <= 3);
     const urgentPoas = metrics.expiringPoas.filter((p) => p.daysLeft <= 7);
-    const urgentTasks = metrics.openTasks.filter(
-      (t) => (t.dueDate && t.dueDate <= today) || t.priority === 'urgent'
-    );
+    const urgentTasks = metrics.urgentMorningTasks;
 
     const lines: string[] = [
       `📋 *ملخص الصباح اليومي*`,
@@ -577,12 +585,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     : 'bg-amber-500 text-white';
               const badgeLabel =
                 daysLeft < 0
-                  ? `منتهية منذ ${Math.abs(daysLeft)} يوم`
+                  ? `منتهية منذ ${Math.abs(daysLeft)} ${Math.abs(daysLeft) <= 10 ? 'أيام' : 'يوماً'}`
                   : daysLeft === 0
                     ? 'تنتهي اليوم!'
                     : daysLeft === 1
                       ? 'تنتهي غداً'
-                      : `متبقي ${daysLeft} يوم`;
+                      : daysLeft === 2
+                        ? 'متبقي يومان'
+                        : `متبقي ${daysLeft} ${daysLeft <= 10 ? 'أيام' : 'يوماً'}`;
               return (
                 <button
                   key={poa.id}
@@ -687,7 +697,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       )}
 
       {/* 4-Column Sculpted Marble Clay KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${user.role === 'accountant' ? 'lg:grid-cols-2' : 'lg:grid-cols-4'} gap-4`}>
         <div className="clay-card p-5 flex flex-col items-center text-center">
           <div className="w-11 h-11 rounded-full clay-seal-badge flex items-center justify-center mb-3">
             <Briefcase className="w-5 h-5" />
@@ -701,31 +711,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        <div className="clay-card p-5 flex flex-col items-center text-center">
-          <div className="w-11 h-11 rounded-full clay-bronze-badge flex items-center justify-center mb-3">
-            <Calendar className="w-5 h-5" />
+        {user.role !== 'accountant' && (
+          <div className="clay-card p-5 flex flex-col items-center text-center">
+            <div className="w-11 h-11 rounded-full clay-bronze-badge flex items-center justify-center mb-3">
+              <Calendar className="w-5 h-5" />
+            </div>
+            <div className="text-xs font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">جلسات الأسبوع القادم</div>
+            <div className="mt-1.5 text-3xl font-bold font-mono tabular-nums text-[#2C2422] dark:text-[#F5EDE4]">
+              {metrics.weekHearingsCount}
+            </div>
+            <div className="mt-1.5 text-[11px] text-[#7E6D67] dark:text-[#B6A69E]">
+              إجمالي المجدولة: <span className="font-mono tabular-nums font-semibold">{metrics.totalScheduledHearingsCount}</span>
+            </div>
           </div>
-          <div className="text-xs font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">جلسات الأسبوع القادم</div>
-          <div className="mt-1.5 text-3xl font-bold font-mono tabular-nums text-[#2C2422] dark:text-[#F5EDE4]">
-            {metrics.weekHearingsCount}
-          </div>
-          <div className="mt-1.5 text-[11px] text-[#7E6D67] dark:text-[#B6A69E]">
-            إجمالي المجدولة: <span className="font-mono tabular-nums font-semibold">{metrics.totalScheduledHearingsCount}</span>
-          </div>
-        </div>
+        )}
 
-        <div className="clay-card p-5 flex flex-col items-center text-center">
-          <div className="w-11 h-11 rounded-full clay-seal-badge flex items-center justify-center mb-3">
-            <AlertTriangle className="w-5 h-5" />
+        {user.role !== 'accountant' && (
+          <div className="clay-card p-5 flex flex-col items-center text-center">
+            <div className="w-11 h-11 rounded-full clay-seal-badge flex items-center justify-center mb-3">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div className="text-xs font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">إجراءات ومواعيد حرجة</div>
+            <div className="mt-1.5 text-3xl font-bold font-mono tabular-nums text-[#9E4735] dark:text-[#E5937F]">
+              {metrics.criticalProceduresCount}
+            </div>
+            <div className="mt-1.5 text-[11px] text-[#7E6D67] dark:text-[#B6A69E]">
+              مدد طعن أو مواعيد متأخرة
+            </div>
           </div>
-          <div className="text-xs font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">إجراءات ومواعيد حرجة</div>
-          <div className="mt-1.5 text-3xl font-bold font-mono tabular-nums text-[#9E4735] dark:text-[#E5937F]">
-            {metrics.criticalProceduresCount}
-          </div>
-          <div className="mt-1.5 text-[11px] text-[#7E6D67] dark:text-[#B6A69E]">
-            مدد طعن أو مواعيد متأخرة
-          </div>
-        </div>
+        )}
 
         <div className="clay-card p-5 flex flex-col items-center text-center">
           <div className="w-11 h-11 rounded-full clay-bronze-badge flex items-center justify-center mb-3">

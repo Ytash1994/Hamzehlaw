@@ -26,16 +26,18 @@ describe('Firestore Read Quota Efficiency — Scoped Slices & Deferred Heavy Log
     );
   });
 
-  it('maps day-to-day modules to minimal 1-2 slice refreshes instead of reloading all 18 slices', () => {
+  it('maps day-to-day modules to minimal 1-2 slice refreshes instead of reloading heavy logs/timelines', () => {
     assert.deepEqual(MODULE_REFRESH_SLICES.tasks, ['tasks']);
     assert.deepEqual(MODULE_REFRESH_SLICES.ai_assistant, ['aiInteractions']);
     assert.deepEqual(MODULE_REFRESH_SLICES.audit_logs, ['auditLogs']);
     assert.deepEqual(MODULE_REFRESH_SLICES.clients, ['clients', 'opponents']);
-    assert.deepEqual(MODULE_REFRESH_SLICES.hearings, ['hearings', 'timeline']);
-    assert.deepEqual(MODULE_REFRESH_SLICES.procedures, ['procedures', 'timeline']);
-    assert.deepEqual(MODULE_REFRESH_SLICES.documents, ['documents', 'timeline']);
-    assert.deepEqual(MODULE_REFRESH_SLICES.poa, ['poas', 'timeline']);
-    assert.deepEqual(MODULE_REFRESH_SLICES.finances, ['financialEntries', 'timeline']);
+    assert.deepEqual(MODULE_REFRESH_SLICES.hearings, ['hearings', 'cases']);
+    assert.deepEqual(MODULE_REFRESH_SLICES.procedures, ['procedures']);
+    assert.deepEqual(MODULE_REFRESH_SLICES.documents, ['documents']);
+    assert.deepEqual(MODULE_REFRESH_SLICES.poa, ['poas']);
+    assert.deepEqual(MODULE_REFRESH_SLICES.finances, ['financialEntries']);
+    assert.deepEqual(MODULE_REFRESH_SLICES.moj_studio, ['hearings', 'procedures', 'cases']);
+    assert.deepEqual(MODULE_REFRESH_SLICES.settings, ['settings', 'backupStatus']);
     assert.deepEqual(MODULE_REFRESH_SLICES.users, ['users', 'invites']);
 
     // No operational module refresh should ever needlessly pull auditLogs or aiInteractions
@@ -64,9 +66,9 @@ describe('Firestore Read Quota Efficiency — Scoped Slices & Deferred Heavy Log
     }
   });
 
-  it('applies bounded positive limits on growing log/timeline collections', () => {
-    assert.ok(DEFAULT_AUDIT_LOGS_LIMIT > 0 && DEFAULT_AUDIT_LOGS_LIMIT <= 250);
-    assert.ok(DEFAULT_AI_INTERACTIONS_LIMIT > 0 && DEFAULT_AI_INTERACTIONS_LIMIT <= 250);
-    assert.ok(DEFAULT_TIMELINE_LIMIT > 0 && DEFAULT_TIMELINE_LIMIT <= 300);
+  it('applies tight bounded positive limits on growing log/timeline collections', () => {
+    assert.ok(DEFAULT_AUDIT_LOGS_LIMIT > 0 && DEFAULT_AUDIT_LOGS_LIMIT <= 100);
+    assert.ok(DEFAULT_AI_INTERACTIONS_LIMIT > 0 && DEFAULT_AI_INTERACTIONS_LIMIT <= 100);
+    assert.ok(DEFAULT_TIMELINE_LIMIT > 0 && DEFAULT_TIMELINE_LIMIT <= 100);
   });
 });

@@ -167,7 +167,8 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
   const [offboardingMode, setOffboardingMode] = useState<OffboardingMode>('transfer');
   const [recipientUid, setRecipientUid] = useState('');
   const [transferScopes, setTransferScopes] = useState<TransferScopes>({ ...DEFAULT_TRANSFER_SCOPES });
-  const [autoBackupBeforeDelete, setAutoBackupBeforeDelete] = useState(true);
+  const [autoBackupBeforeDelete, setAutoBackupBeforeDelete] = useState(false);
+  const [archivePassphrase, setArchivePassphrase] = useState('');
   const [backupDownloadedName, setBackupDownloadedName] = useState<string | null>(null);
   const [backupDownloading, setBackupDownloading] = useState(false);
 
@@ -416,16 +417,25 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
 
   const handleDownloadUserBackup = async (): Promise<boolean> => {
     if (!deletingUser || !offboardingInventory) return false;
+    if (archivePassphrase.trim().length < 12) {
+      setDeleteError('لحماية سرية بيانات الموكلين، يُرجى إدخال كلمة مرور للتشفير لا تقل عن 12 حرفاً قبل تنزيل الأرشيف.');
+      return false;
+    }
     setDeleteError(null);
     setBackupDownloading(true);
     try {
-      const archive = await exportUserOffboardingArchive(user, deletingUser, offboardingInventory);
+      const archive = await exportUserOffboardingArchive(
+        user,
+        deletingUser,
+        offboardingInventory,
+        archivePassphrase
+      );
       triggerJsonDownload(archive.fileName, archive.content);
       setBackupDownloadedName(archive.fileName);
       return true;
     } catch (err) {
       setDeleteError(
-        formatUserFriendlyError(err, 'تعذّر إنشاء وتنزيل النسخة الاحتياطية لبيانات العضو.')
+        formatUserFriendlyError(err, 'تعذّر إنشاء وتنزيل النسخة الاحتياطية المشفّرة لبيانات العضو.')
       );
       return false;
     } finally {
@@ -456,10 +466,20 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
       }
     }
 
+    if (hasData && autoBackupBeforeDelete && !backupDownloadedName && archivePassphrase.trim().length < 12) {
+      setDeleteError('يُرجى إدخال كلمة مرور لتشفير أرشيف العضو (12 حرفاً على الأقل) أو إلغاء خيار تنزيل الأرشيف.');
+      return;
+    }
+
     setBusy(true);
     try {
       if (hasData && autoBackupBeforeDelete && !backupDownloadedName) {
-        const archive = await exportUserOffboardingArchive(user, deletingUser, offboardingInventory);
+        const archive = await exportUserOffboardingArchive(
+          user,
+          deletingUser,
+          offboardingInventory,
+          archivePassphrase
+        );
         triggerJsonDownload(archive.fileName, archive.content);
         setBackupDownloadedName(archive.fileName);
       }
@@ -1179,8 +1199,18 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
                       checked={autoBackupBeforeDelete}
                       onChange={(e) => setAutoBackupBeforeDelete(e.target.checked)}
                     />
-                    حفظ وتنزيل نسخة احتياطية تلقائياً قبل تنفيذ النقل أو الحذف (يشمل المرفقات المحلية)
+                    حفظ وتنزيل نسخة احتياطية مشفّرة قبل تنفيذ النقل أو الحذف (يشمل المرفقات المحلية)
                   </label>
+                  <div className="pt-1">
+                    <label className={labelClass}>كلمة مرور تشفير الأرشيف (12 حرفاً على الأقل لحماية سرية الملفات)</label>
+                    <input
+                      type="password"
+                      value={archivePassphrase}
+                      onChange={(e) => setArchivePassphrase(e.target.value)}
+                      placeholder="أدخل كلمة مرور قوية (12 حرفاً فأكثر) قبل تنزيل الأرشيف..."
+                      className={inputClass}
+                    />
+                  </div>
                 </div>
 
                 {/* Step 2: Ownership Transfer vs Permanent Deletion */}

@@ -248,7 +248,14 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10 text-sm">
-                {tasks.map((t) => (
+                {tasks.map((t) => {
+                  const canEditThisTask =
+                    user.role === 'owner' ||
+                    ((['senior_lawyer', 'second_lawyer', 'secretary'].includes(user.role)) &&
+                      user.scope === 'all_office') ||
+                    t.assignedToUserId === user.uid ||
+                    t.assignedByUserId === user.uid;
+                  return (
                   <tr key={t.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
                     <td className="py-3 px-4">
                       <div className="font-semibold text-slate-900 dark:text-white">{t.title}</div>
@@ -266,25 +273,27 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
                     <td className="py-3 px-4">
                       <select
                         value={t.status}
-                        disabled={saving}
+                        disabled={saving || !canEditThisTask}
                         aria-label={`تغيير حالة المهمة ${t.title}`}
                         onChange={(e) => void updateTaskStatus(t, e.target.value as TaskStatus)}
-                        className="text-xs px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        className="text-xs px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-60"
                       >
                         {Object.entries(TASK_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                       </select>
                     </td>
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditTask(t)}
-                          className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                          title="تعديل المهمة"
-                          aria-label={`تعديل المهمة ${t.title}`}
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
+                        {canEditThisTask && (
+                          <button
+                            type="button"
+                            onClick={() => openEditTask(t)}
+                            className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            title="تعديل المهمة"
+                            aria-label={`تعديل المهمة ${t.title}`}
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         {canSoftDelete(user) && (
                           <button
                             type="button"
@@ -299,7 +308,8 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -329,7 +339,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
                 if (typeof approved.title === 'string') setTitle(approved.title);
                 if (typeof approved.dueDate === 'string') setDueDate(approved.dueDate);
                 if (typeof approved.priority === 'string') setPriority(approved.priority as TaskPriority);
-                if (typeof approved.caseId === 'string') setCaseId(approved.caseId);
+                if (typeof approved.caseId === 'string' && user.role !== 'accountant') setCaseId(approved.caseId);
                 if (typeof approved.description === 'string') {
                   const incoming = approved.description;
                   setDescription((prev) => (prev.trim() ? `${prev.trim()}\n\n${incoming}` : incoming).slice(0, 2000));
@@ -354,9 +364,15 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
             </div>
             <div>
               <label className={labelClass}>القضية المرتبطة (اختياري)</label>
-              <select value={caseId} disabled={restrictedEditMode} onChange={(e) => setCaseId(e.target.value)} className={inputClass}>
+              <select
+                value={user.role === 'accountant' ? '' : caseId}
+                disabled={restrictedEditMode || user.role === 'accountant'}
+                onChange={(e) => setCaseId(e.target.value)}
+                className={`${inputClass} disabled:opacity-60`}
+              >
                 <option value="">مهمة إدارية عامة</option>
-                {activeCases.map((c) => <option key={c.id} value={c.id}>{c.caseNumber} — {c.title}</option>)}
+                {user.role !== 'accountant' &&
+                  activeCases.map((c) => <option key={c.id} value={c.id}>{c.caseNumber} — {c.title}</option>)}
               </select>
             </div>
             <div>

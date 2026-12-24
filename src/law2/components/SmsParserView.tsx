@@ -36,7 +36,7 @@ export function SmsParserView({
   onOfficeDataMutated,
   onSendToStudio,
 }: SmsParserViewProps) {
-  const [rawText, setRawText] = useState(MOJ_SMS_EXAMPLES[0].text);
+  const [rawText, setRawText] = useState('');
   const [selectedCaseId, setSelectedCaseId] = useState('');
   const [savingToOffice, setSavingToOffice] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);

@@ -193,7 +193,7 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({ clie
 
             {/* Signature Footer */}
             <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
-              <div>صادر عن النظام المحاسبي لمكتب {data.settings?.officeName || 'المحامي حمزه الشرعة'}</div>
+              <div>صادر عن النظام المحاسبي — {data.settings?.officeName || 'مكتب المحاماة'}</div>
               <div>توقيع وختم المكتب: _______________________</div>
             </div>
           </div>
