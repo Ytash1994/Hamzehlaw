@@ -613,7 +613,7 @@ export interface ModuleNavigationOptions {
   openCreate?: boolean;
   openCalculator?: boolean;
   submenuKey?: string;
-  mojTab?: 'overview' | 'studio' | 'parser' | 'manuals';
+  mojTab?: 'overview' | 'studio' | 'contracts' | 'parser' | 'manuals';
   mojPreloadCaseId?: string;
   mojTrack?: import('../law2/types').MojServiceTrack;
 }

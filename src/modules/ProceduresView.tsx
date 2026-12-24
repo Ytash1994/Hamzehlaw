@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { deleteField } from 'firebase/firestore';
-import { Plus, CheckCircle2, Edit2, Trash2, Calculator, AlertCircle, MessageSquareText } from 'lucide-react';
+import { Plus, CheckCircle2, Edit2, Trash2, Calculator, AlertCircle, MessageSquareText, CalendarPlus, MessageCircle } from 'lucide-react';
 import type {
   LegalProcedure,
   ModuleNavigationOptions,
@@ -16,6 +16,11 @@ import {
   PROCEDURE_TYPE_LABELS,
   todayIso,
 } from '../lib/jordanCatalog';
+import {
+  buildProcedureReminderMessage,
+  buildWhatsappReminderUrl,
+  downloadEventIcs,
+} from '../lib/calendarAndWhatsapp';
 import {
   addTimelineEvent,
   cleanText,
@@ -394,6 +399,41 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({
                               تم الإنجاز
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              downloadEventIcs({
+                                title: `${p.isStatutoryDeadline ? 'مهلة حتمية: ' : 'إجراء: '}${p.title}`,
+                                description: `${p.description || ''}${p.caseNumberSnapshot ? `\nقضية: ${p.caseNumberSnapshot}` : ''}`.trim(),
+                                dateIso: p.dueDate,
+                                timeHm: '09:00',
+                                filenamePrefix: `إجراء-${p.caseNumberSnapshot || 'موعد'}`.replace(/[^\u0600-\u06FFa-zA-Z0-9_-]+/g, '-'),
+                              })
+                            }
+                            className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:bg-[#EFE4D8] dark:hover:bg-slate-800 cursor-pointer"
+                            title="إضافة الموعد للتقويم (.ics)"
+                            aria-label={`إضافة الإجراء ${p.title} للتقويم`}
+                          >
+                            <CalendarPlus className="w-3.5 h-3.5" />
+                          </button>
+                          <a
+                            href={buildWhatsappReminderUrl({
+                              message: buildProcedureReminderMessage({
+                                officeName: data.settings?.officeName,
+                                title: p.title,
+                                caseNumber: p.caseNumberSnapshot,
+                                dueDate: p.dueDate,
+                                isStatutory: p.isStatutoryDeadline,
+                              }),
+                            })}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="p-1.5 rounded-md text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 cursor-pointer"
+                            title="مشاركة تذكير واتساب جاهز (مجاني)"
+                            aria-label={`تذكير واتساب للإجراء ${p.title}`}
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                          </a>
                           <button
                             type="button"
                             onClick={() => openEdit(p)}

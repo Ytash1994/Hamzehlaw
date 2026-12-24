@@ -152,6 +152,11 @@ const NAV_GROUPS: NavGroup[] = [
             options: { mojTab: 'studio', submenuKey: 'moj:studio' },
           },
           {
+            key: 'moj:contracts',
+            label: 'قوالب العقود والإنذارات',
+            options: { mojTab: 'contracts', submenuKey: 'moj:contracts' },
+          },
+          {
             key: 'moj:parser',
             label: 'محوّل رسائل المحاكم',
             options: { mojTab: 'parser', submenuKey: 'moj:parser' },
