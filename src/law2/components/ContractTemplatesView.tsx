@@ -134,14 +134,14 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({ us
           ...prev,
           secondPartyName: client.fullName,
           secondPartyId: client.nationalOrCommercialId || '',
-          secondPartyAddress: addr || prev.secondPartyAddress,
+          secondPartyAddress: addr,
         };
       }
       return {
         ...prev,
         firstPartyName: client.fullName,
         firstPartyId: client.nationalOrCommercialId || '',
-        firstPartyAddress: addr || prev.firstPartyAddress,
+        firstPartyAddress: addr,
       };
     });
     setManualEdited(false);
@@ -155,29 +155,41 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({ us
     const opponent = found.opponentIds?.[0]
       ? data.opponents.find((op) => op.id === found.opponentIds?.[0])
       : undefined;
+    const clientAddr = [client?.address, client?.city].filter(Boolean).join(' — ');
+    const opponentAddr = opponent?.address || '';
 
-    setInput((prev) => ({
-      ...prev,
-      caseNumber: found.caseNumber,
-      subjectTitle: found.title || prev.subjectTitle,
-      amountJod: found.claimAmountJod ?? prev.amountJod,
-      firstPartyName:
-        prev.templateId === 'fee_agreement'
-          ? prev.firstPartyName
-          : client?.fullName || found.clientNameSnapshot || prev.firstPartyName,
-      firstPartyId:
-        prev.templateId === 'fee_agreement'
-          ? prev.firstPartyId
-          : client?.nationalOrCommercialId || prev.firstPartyId,
-      secondPartyName:
-        prev.templateId === 'fee_agreement'
-          ? client?.fullName || found.clientNameSnapshot || prev.secondPartyName
-          : opponent?.fullName || found.opponentNamesSnapshot?.[0] || prev.secondPartyName,
-      secondPartyId:
-        prev.templateId === 'fee_agreement'
-          ? client?.nationalOrCommercialId || prev.secondPartyId
-          : opponent?.nationalOrCommercialId || prev.secondPartyId,
-    }));
+    setInput((prev) => {
+      const fresh = createEmptyContractDraft(prev.templateId);
+      const officeName = data.settings?.officeName || fresh.officeName;
+      const officeAddress = data.settings?.address || fresh.officeAddress;
+      const isFeeAgreement = prev.templateId === 'fee_agreement';
+      return {
+        ...fresh,
+        officeName,
+        city: data.settings?.city || fresh.city,
+        lawyerName: user.fullName || fresh.lawyerName,
+        barNumber: data.settings?.barAssociationNumber || '',
+        officePhone: data.settings?.phone || '',
+        officeAddress,
+        caseNumber: found.caseNumber,
+        subjectTitle: found.title || '',
+        amountJod: found.claimAmountJod ?? fresh.amountJod,
+        firstPartyName: isFeeAgreement
+          ? officeName
+          : client?.fullName || found.clientNameSnapshot || '',
+        firstPartyId: isFeeAgreement
+          ? ''
+          : client?.nationalOrCommercialId || '',
+        firstPartyAddress: isFeeAgreement ? officeAddress : clientAddr,
+        secondPartyName: isFeeAgreement
+          ? client?.fullName || found.clientNameSnapshot || ''
+          : opponent?.fullName || found.opponentNamesSnapshot?.[0] || '',
+        secondPartyId: isFeeAgreement
+          ? client?.nationalOrCommercialId || ''
+          : opponent?.nationalOrCommercialId || '',
+        secondPartyAddress: isFeeAgreement ? clientAddr : opponentAddr,
+      };
+    });
     setManualEdited(false);
   };
 

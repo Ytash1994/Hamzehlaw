@@ -11,6 +11,7 @@ import {
   Scale,
   FileSignature,
   MessageCircle,
+  Printer,
 } from 'lucide-react';
 import type { ModuleId, ModuleNavigationOptions, OfficeDataBundle, UserProfile } from '../types/legal';
 import {
@@ -22,7 +23,7 @@ import {
   timestampToMillis,
   todayIso,
 } from '../lib/jordanCatalog';
-import { computeUnifiedFinancialTotals } from '../lib/exportUtils';
+import { computeUnifiedFinancialTotals, triggerIsolatedPrint } from '../lib/exportUtils';
 import { buildWhatsappReminderUrl } from '../lib/calendarAndWhatsapp';
 import {
   canAccessModule,
@@ -768,18 +769,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {/* Upcoming Hearings */}
         {user.role !== 'accountant' && (
           <section className="clay-card overflow-hidden">
-            <div className="px-5 py-4 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-center justify-between">
+            <div className="px-5 py-4 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Scale className="w-4 h-4 text-[#9E4735] dark:text-[#DF8671]" />
                 <h2 className="text-sm font-bold text-[#2C2422] dark:text-[#F5EDE4]">جدول الجلسات القادمة</h2>
               </div>
-              <button
-                type="button"
-                onClick={() => onNavigate('hearings')}
-                className="text-xs font-semibold text-[#9E4735] dark:text-[#DF8671] hover:underline flex items-center gap-1 cursor-pointer"
-              >
-                عرض التقويم <ArrowLeft className="w-3.5 h-3.5" />
-              </button>
+              <div className="flex items-center gap-2.5">
+                {metrics.todayHearings.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={triggerIsolatedPrint}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-[#8E5C4A]/25 dark:border-[#EBD0C0]/20 text-[#2C2422] dark:text-[#F5EDE4] hover:bg-[#EFE4D8] dark:hover:bg-[#2F2731] cursor-pointer"
+                    title="طباعة برنامج جلسات اليوم فقط"
+                  >
+                    <Printer className="w-3 h-3" />
+                    طباعة جلسات اليوم ({metrics.todayHearings.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onNavigate('hearings')}
+                  className="text-xs font-semibold text-[#9E4735] dark:text-[#DF8671] hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  عرض التقويم <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
             <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
               {metrics.upcomingHearings.length === 0 ? (
@@ -1017,6 +1031,48 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </section>
       </div>
+
+      {/* Isolated Printable Today's Court Roll Sheet */}
+      {user.role !== 'accountant' && metrics.todayHearings.length > 0 && (
+        <div className="hidden print:block print-sheet-target p-6 bg-white text-slate-900 text-right" dir="rtl">
+          <div className="border-b-2 border-slate-900 pb-3 mb-4 flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-bold">برنامج جلسات المحاكم ليوم {today}</h2>
+              <p className="text-xs text-slate-600">
+                {data.settings?.officeName || 'مكتب المحاماة'} · إجمالي جلسات اليوم: {metrics.todayHearings.length}
+              </p>
+            </div>
+            <div className="text-xs font-mono text-slate-600">{today}</div>
+          </div>
+          <table className="w-full text-right border-collapse text-xs">
+            <thead>
+              <tr className="border-b-2 border-slate-400 bg-slate-100">
+                <th className="py-2 px-2">الساعة</th>
+                <th className="py-2 px-2">رقم القضية</th>
+                <th className="py-2 px-2">الموكل</th>
+                <th className="py-2 px-2">المحكمة / القاعة</th>
+                <th className="py-2 px-2">الغرض من الجلسة</th>
+                <th className="py-2 px-2">ملاحظات المحكمة</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-300">
+              {metrics.todayHearings.map((h) => (
+                <tr key={h.id}>
+                  <td className="py-2 px-2 font-mono font-bold whitespace-nowrap">{h.hearingTime}</td>
+                  <td className="py-2 px-2 font-mono font-semibold whitespace-nowrap">{h.caseNumberSnapshot || '—'}</td>
+                  <td className="py-2 px-2">{h.clientNameSnapshot || '—'}</td>
+                  <td className="py-2 px-2">
+                    {h.courtNameSnapshot || '—'}
+                    {h.hallOrJudge ? ` (${h.hallOrJudge})` : ''}
+                  </td>
+                  <td className="py-2 px-2">{h.purpose}</td>
+                  <td className="py-2 px-2 text-slate-400">__________________</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 };

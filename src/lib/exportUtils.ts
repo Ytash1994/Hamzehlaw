@@ -318,5 +318,5 @@ export function triggerIsolatedPrint(): void {
   window.addEventListener('afterprint', cleanup);
   window.print();
   // Fallback cleanup in case afterprint doesn't fire in some iframe environments
-  setTimeout(cleanup, 3000);
+  setTimeout(cleanup, 60000);
 }
