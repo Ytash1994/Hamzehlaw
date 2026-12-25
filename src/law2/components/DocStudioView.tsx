@@ -10,12 +10,16 @@ import {
   RefreshCw,
   ShieldAlert,
   Sparkles,
+  Undo2,
 } from 'lucide-react';
-import { auth } from '../../lib/firebase';
+import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { auth, db } from '../../lib/firebase';
+import { cleanText, logAudit, makeSafeId } from '../../lib/firestoreService';
+import { canUseAiTask } from '../../lib/permissions';
 import { triggerIsolatedPrint } from '../../lib/exportUtils';
 import { JORDAN_CITIES, JORDAN_COURTS, formatJod } from '../../lib/jordanCatalog';
 import { redactPiiText } from '../../lib/piiRedactor';
-import { inputClass, labelClass } from '../../components/UiPrimitives';
+import { inputClass, labelClass, Modal } from '../../components/UiPrimitives';
 import type { OfficeDataBundle, UserProfile } from '../../types/legal';
 import {
   APPEAL_TRACK_LABELS,
@@ -40,6 +44,8 @@ import type {
   PleadingKind,
 } from '../types';
 
+const DOC_STUDIO_DRAFT_STORAGE_KEY = 'hamzehlaw_moj_doc_studio_draft_v1';
+
 interface DocStudioViewProps {
   officeUser: UserProfile | null;
   officeData: OfficeDataBundle | null;
@@ -59,6 +65,32 @@ const TRACK_KEYS: MojServiceTrack[] = [
   'notary_notifications',
 ];
 
+function loadSavedDocStudioDraft(): {
+  input: Law2DraftInput;
+  draftText: string;
+  manualEdited: boolean;
+} | null {
+  try {
+    const raw = window.localStorage.getItem(DOC_STUDIO_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      input?: Law2DraftInput;
+      draftText?: string;
+      manualEdited?: boolean;
+    };
+    if (parsed && parsed.input && typeof parsed.draftText === 'string') {
+      return {
+        input: { ...createEmptyDraftInput(parsed.input.track || 'civil_lawsuit'), ...parsed.input },
+        draftText: parsed.draftText,
+        manualEdited: Boolean(parsed.manualEdited),
+      };
+    }
+  } catch {
+    // Ignore corrupted storage
+  }
+  return null;
+}
+
 export function DocStudioView({
   officeUser,
   officeData,
@@ -67,12 +99,29 @@ export function DocStudioView({
   preloadedCaseId,
   onClearPreloadedCaseId,
 }: DocStudioViewProps) {
-  const [input, setInput] = useState<Law2DraftInput>(() => createEmptyDraftInput('civil_lawsuit'));
-  const [draftText, setDraftText] = useState<string>(() =>
-    generateOfficialJordanianDraft(createEmptyDraftInput('civil_lawsuit'))
+  const initialSaved = useMemo(() => loadSavedDocStudioDraft(), []);
+  const [input, setInput] = useState<Law2DraftInput>(
+    () => initialSaved?.input ?? createEmptyDraftInput('civil_lawsuit')
   );
-  const [manualEdited, setManualEdited] = useState(false);
+  const [draftText, setDraftText] = useState<string>(
+    () => initialSaved?.draftText ?? generateOfficialJordanianDraft(createEmptyDraftInput('civil_lawsuit'))
+  );
+  const [manualEdited, setManualEdited] = useState<boolean>(() => initialSaved?.manualEdited ?? false);
+  const [previousDraftText, setPreviousDraftText] = useState<string | null>(null);
+  const [aiConsentOpen, setAiConsentOpen] = useState(false);
+  const [aiConsentPreview, setAiConsentPreview] = useState<{ redactedText: string; redactionCount: number } | null>(null);
   const [selectedOfficeCaseId, setSelectedOfficeCaseId] = useState('');
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        DOC_STUDIO_DRAFT_STORAGE_KEY,
+        JSON.stringify({ input, draftText, manualEdited })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [input, draftText, manualEdited]);
   const [copied, setCopied] = useState(false);
   const [aiPolishing, setAiPolishing] = useState(false);
   const [aiAssisted, setAiAssisted] = useState(false);
@@ -234,52 +283,70 @@ export function DocStudioView({
     });
   };
 
-  const handleAiPolish = async () => {
+  const buildRedactedDraftForAi = () => {
+    const extraClients = [
+      ...(officeData?.clients ?? []),
+      ...(input.primaryPartyName.trim()
+        ? [
+            {
+              id: 'tmp-c',
+              clientCode: 'TMP',
+              clientType: 'individual' as const,
+              fullName: input.primaryPartyName.trim(),
+              nationalOrCommercialId: input.primaryPartyId.trim() || undefined,
+              phone: '',
+              status: 'active' as const,
+              isDeleted: false,
+              createdBy: officeUser?.uid || 'local',
+            },
+          ]
+        : []),
+    ];
+    const extraOpponents = [
+      ...(officeData?.opponents ?? []),
+      ...(input.opposingPartyName.trim()
+        ? [
+            {
+              id: 'tmp-o',
+              opponentType: 'individual' as const,
+              fullName: input.opposingPartyName.trim(),
+              nationalOrCommercialId: input.opposingPartyId.trim() || undefined,
+              isDeleted: false,
+              createdBy: officeUser?.uid || 'local',
+            },
+          ]
+        : []),
+    ];
+    return redactPiiText(draftText, extraClients, extraOpponents);
+  };
+
+  const openAiPolishConsent = () => {
     const fbUser = auth.currentUser;
     if (!fbUser || !officeUser) {
       setAiError('سجّل الدخول في النظام الرئيسي أولاً لتفعيل تحسين الصياغة بالذكاء الاصطناعي.');
       return;
     }
+    if (!canUseAiTask(officeUser, 'draft_memo') || officeData?.settings?.aiEnabled === false) {
+      setAiError('ميزة تحسين الصياغة بالذكاء الاصطناعي غير متاحة لصلاحياتك أو تم إيقافها من إعدادات المكتب.');
+      return;
+    }
+    setAiError(null);
+    const redacted = buildRedactedDraftForAi();
+    setAiConsentPreview({
+      redactedText: redacted.redactedText,
+      redactionCount: redacted.redactionCount,
+    });
+    setAiConsentOpen(true);
+  };
+
+  const handleConfirmAiPolish = async () => {
+    const fbUser = auth.currentUser;
+    if (!fbUser || !officeUser || !aiConsentPreview) return;
+    setAiConsentOpen(false);
     setAiPolishing(true);
     setAiError(null);
     try {
       const idToken = await fbUser.getIdToken();
-      const extraClients = [
-        ...(officeData?.clients ?? []),
-        ...(input.primaryPartyName.trim()
-          ? [
-              {
-                id: 'tmp-c',
-                clientCode: 'TMP',
-                clientType: 'individual' as const,
-                fullName: input.primaryPartyName.trim(),
-                nationalOrCommercialId: input.primaryPartyId.trim() || undefined,
-                phone: '',
-                status: 'active' as const,
-                isDeleted: false,
-                createdBy: officeUser.uid,
-              },
-            ]
-          : []),
-      ];
-      const extraOpponents = [
-        ...(officeData?.opponents ?? []),
-        ...(input.opposingPartyName.trim()
-          ? [
-              {
-                id: 'tmp-o',
-                opponentType: 'individual' as const,
-                fullName: input.opposingPartyName.trim(),
-                nationalOrCommercialId: input.opposingPartyId.trim() || undefined,
-                isDeleted: false,
-                createdBy: officeUser.uid,
-              },
-            ]
-          : []),
-      ];
-
-      const redacted = redactPiiText(draftText, extraClients, extraOpponents);
-
       const res = await fetch('/api/ai/assist', {
         method: 'POST',
         headers: {
@@ -288,22 +355,48 @@ export function DocStudioView({
         },
         body: JSON.stringify({
           taskType: 'draft_memo',
-          prompt:
-            `قم بتحسين الصياغة القانونية الأردنية لمسودة "${activeMeta.title}" التالية لتكون محكمة الصياغة ومناسبة للرفع على بوابة وزارة العدل الأردنية، دون اختلاق أي أرقام مواد قانونية، واحتفظ بالرموز المستعارة كما هي.`,
-          contextText: redacted.redactedText,
+          prompt: `قم بتحسين الصياغة القانونية الأردنية لمسودة "${activeMeta.title}" التالية لتكون محكمة الصياغة ومناسبة للرفع على بوابة وزارة العدل الأردنية، دون اختلاق أي أرقام مواد قانونية، واحتفظ بالرموز المستعارة كما هي.`,
+          contextText: aiConsentPreview.redactedText,
           explicitConsentConfirmed: true,
           piiRedacted: true,
         }),
       });
-      const data = (await res.json()) as { text?: string; error?: string };
+      const data = (await res.json()) as { text?: string; error?: string; piiRedacted?: boolean };
       if (!res.ok || !data.text) {
         setAiError(data.error || 'تعذّر تحسين الصياغة عبر المساعد الذكي حالياً.');
         return;
       }
 
+      setPreviousDraftText(draftText);
       setDraftText(data.text);
       setManualEdited(true);
       setAiAssisted(true);
+
+      const interactionId = makeSafeId('ai');
+      try {
+        await setDoc(doc(db, 'ai_interactions', interactionId), {
+          userId: officeUser.uid,
+          userName: cleanText(officeUser.fullName, 120),
+          userRole: officeUser.role,
+          taskType: 'draft_memo',
+          piiRedacted: Boolean(data.piiRedacted ?? true),
+          explicitConsentConfirmed: true,
+          promptSummary: cleanText(`تحسين صياغة لائحة (${activeMeta.title})`, 500),
+          responseDraftMarkdown: cleanText(data.text, 16000),
+          isUnverifiedDraft: true,
+          ...(selectedOfficeCaseId ? { caseId: cleanText(selectedOfficeCaseId, 128) } : {}),
+          createdAt: serverTimestamp(),
+        });
+        await logAudit(
+          officeUser,
+          'ai_send',
+          'ai_interactions',
+          interactionId,
+          `تحسين صياغة لائحة عبر بوابة العدل (${activeMeta.title}) — إخفاء الهوية: مفعّل`
+        );
+      } catch {
+        // Non-blocking audit write
+      }
     } catch {
       setAiError('تعذّر الاتصال بخادم المساعد الذكي. تحقق من الاتصال وحاول مجدداً.');
     } finally {
@@ -778,10 +871,27 @@ export function DocStudioView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {previousDraftText !== null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftText(previousDraftText);
+                    setPreviousDraftText(null);
+                    setAiAssisted(false);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 rounded-xl cursor-pointer"
+                  title="استعادة النص السابق قبل التحسين بالذكاء الاصطناعي"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                  تراجع عن التحسين
+                </button>
+              )}
+
               {manualEdited && (
                 <button
                   type="button"
                   onClick={() => {
+                    setPreviousDraftText(draftText);
                     setManualEdited(false);
                     setAiAssisted(false);
                     setDraftText(generateOfficialJordanianDraft(input));
@@ -794,17 +904,19 @@ export function DocStudioView({
                 </button>
               )}
 
-              {officeUser && officeUser.canUseAi !== false && officeUser.role !== 'accountant' && (
-                <button
-                  type="button"
-                  disabled={aiPolishing}
-                  onClick={() => void handleAiPolish()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#8A5D21] dark:text-[#E2B976] border border-[#B6833A]/40 bg-[#B6833A]/12 hover:bg-[#B6833A]/20 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  {aiPolishing ? 'جارٍ التحسين...' : 'تحسين الصياغة بالذكاء الاصطناعي'}
-                </button>
-              )}
+              {officeUser &&
+                canUseAiTask(officeUser, 'draft_memo') &&
+                officeData?.settings?.aiEnabled !== false && (
+                  <button
+                    type="button"
+                    disabled={aiPolishing}
+                    onClick={openAiPolishConsent}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#8A5D21] dark:text-[#E2B976] border border-[#B6833A]/40 bg-[#B6833A]/12 hover:bg-[#B6833A]/20 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {aiPolishing ? 'جارٍ التحسين...' : 'تحسين الصياغة بالذكاء الاصطناعي'}
+                  </button>
+                )}
 
               <button
                 type="button"
@@ -842,8 +954,23 @@ export function DocStudioView({
           )}
 
           {aiAssisted && (
-            <div className="px-5 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-300">
-              تم تحسين الصياغة مع إخفاء الهويات تلقائياً قبل الإرسال — يُرجى مراجعة المسودة واعتمادها قانونياً قبل الرفع.
+            <div className="px-5 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-300 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                تم تحسين الصياغة مع إخفاء الهويات تلقائياً قبل الإرسال — يُرجى مراجعة المسودة واعتمادها قانونياً قبل الرفع.
+              </span>
+              {previousDraftText !== null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftText(previousDraftText);
+                    setPreviousDraftText(null);
+                    setAiAssisted(false);
+                  }}
+                  className="underline font-bold cursor-pointer"
+                >
+                  استعادة النص الأصلي
+                </button>
+              )}
             </div>
           )}
 
@@ -871,6 +998,51 @@ export function DocStudioView({
         </div>
         <div className="whitespace-pre-wrap text-[14pt] leading-9">{draftText}</div>
       </div>
+
+      {/* Explicit PDPL Consent Modal before AI Polish */}
+      <Modal
+        open={aiConsentOpen}
+        onClose={() => setAiConsentOpen(false)}
+        title="الموافقة الصريحة قبل تحسين الصياغة بالذكاء الاصطناعي"
+        subtitle="التزاماً بقانون حماية البيانات الشخصية الأردني رقم 24 لسنة 2023"
+      >
+        <div className="space-y-4">
+          <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+            سيُرسل النص التالي بعد إخفاء الأسماء والأرقام الشخصية تلقائياً إلى مزود الذكاء الاصطناعي لتحسين الصياغة القانونية. يمكنك التراجع عن النتيجة في أي وقت بضغطة واحدة.
+          </div>
+          {aiConsentPreview && (
+            <div>
+              <div className="flex items-center justify-between text-xs mb-1.5">
+                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                  معاينة النص بعد إخفاء الهوية:
+                </span>
+                <span className="text-emerald-700 dark:text-emerald-400">
+                  تم حجب {aiConsentPreview.redactionCount} عنصر شخصي
+                </span>
+              </div>
+              <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 text-xs text-slate-700 dark:text-slate-300 max-h-48 overflow-y-auto whitespace-pre-wrap">
+                {aiConsentPreview.redactedText}
+              </div>
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setAiConsentOpen(false)}
+              className="px-4 py-2 text-xs rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 cursor-pointer"
+            >
+              إلغاء
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleConfirmAiPolish()}
+              className="px-4 py-2 text-xs font-semibold clay-btn-primary rounded-lg cursor-pointer"
+            >
+              موافق، تحسين الصياغة الآن
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

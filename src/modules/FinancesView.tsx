@@ -393,11 +393,13 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
         </div>
         <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className={inputClass}>
           <option value="all">جميع أنواع القيود</option>
-          {(Object.keys(FINANCIAL_TYPE_LABELS) as FinancialEntryType[]).map((t) => (
-            <option key={t} value={t}>
-              {FINANCIAL_TYPE_LABELS[t]}
-            </option>
-          ))}
+          {(Object.keys(FINANCIAL_TYPE_LABELS) as FinancialEntryType[])
+            .filter((t) => (user.role === 'secretary' ? t === 'court_expense' : true))
+            .map((t) => (
+              <option key={t} value={t}>
+                {FINANCIAL_TYPE_LABELS[t]}
+              </option>
+            ))}
         </select>
         <select value={clientFilter} onChange={(e) => setClientFilter(e.target.value)} className={inputClass}>
           <option value="all">جميع الموكلين</option>

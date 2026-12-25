@@ -679,11 +679,13 @@ export const QuickAddPoaModal: React.FC<QuickAddPoaModalProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const activeClients = React.useMemo(() => clients.filter((c) => !c.isDeleted), [clients]);
+
   useEffect(() => {
     if (!open) return;
     setPoaNumber('');
     setPoaType('special_case');
-    setClientId(defaultClientId || clients[0]?.id || '');
+    setClientId(defaultClientId || activeClients[0]?.id || '');
     setNotaryOffice('كاتب عدل عمان');
     setIssueDate(todayIso());
     setExpiryDate('');
@@ -695,7 +697,7 @@ export const QuickAddPoaModal: React.FC<QuickAddPoaModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    const client = clients.find((c) => c.id === clientId);
+    const client = activeClients.find((c) => c.id === clientId);
     if (!poaNumber.trim() || !client || !notaryOffice.trim() || !issueDate) {
       setFormError('يُرجى إدخال رقم الوكالة والموكل ودائرة كاتب العدل وتاريخ الإصدار بشكل صحيح.');
       return;
@@ -787,7 +789,7 @@ export const QuickAddPoaModal: React.FC<QuickAddPoaModalProps> = ({
             <label className={labelClass}>الموكل *</label>
             <select required value={clientId} onChange={(e) => setClientId(e.target.value)} className={inputClass}>
               <option value="">اختر الموكل...</option>
-              {clients.map((c) => (
+              {activeClients.map((c) => (
                 <option key={c.id} value={c.id}>{c.fullName}</option>
               ))}
             </select>

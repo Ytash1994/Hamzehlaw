@@ -455,9 +455,10 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
       };
       setResult(apiResult);
 
+      const effectiveAttachments = taskType === 'admin_report' ? [] : attachments;
       const interactionId = makeSafeId('ai');
       const attSummary =
-        attachments.length > 0 ? ` [${attachments.length} مرفقات]` : '';
+        effectiveAttachments.length > 0 ? ` [${effectiveAttachments.length} مرفقات]` : '';
       const interactionDoc: Record<string, unknown> = {
         userId: user.uid,
         userName: cleanText(user.fullName, 120),
@@ -466,14 +467,14 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         piiRedacted: apiResult.piiRedacted,
         explicitConsentConfirmed: true,
         promptSummary: cleanText(
-          `${AI_TASK_LABELS[taskType].title}${attSummary}: ${redactionPreview.redactedPrompt || attachments.map((a) => a.name).join('، ') || 'تحليل سياق'}`,
+          `${AI_TASK_LABELS[taskType].title}${attSummary}: ${redactionPreview.redactedPrompt || (effectiveAttachments.length > 0 ? `تحليل ${effectiveAttachments.length} مرفقات` : 'تحليل سياق')}`,
           500
         ),
         responseDraftMarkdown: cleanText(apiResult.text, 16000),
         isUnverifiedDraft: true,
         createdAt: serverTimestamp(),
       };
-      if (selectedCaseId) {
+      if (selectedCaseId && taskType !== 'admin_report' && taskType !== 'jordan_legislation') {
         interactionDoc.caseId = cleanText(selectedCaseId, 128);
       }
 
@@ -483,7 +484,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         'ai_send',
         'ai_interactions',
         interactionId,
-        `استخدام المساعد الذكي (${AI_TASK_LABELS[taskType].title} — ${attachments.length} مرفقات) — إخفاء الهوية (تحقق الخادم): ${apiResult.piiRedacted ? 'مفعّل' : 'غير مفعّل'}`
+        `استخدام المساعد الذكي (${AI_TASK_LABELS[taskType].title} — ${effectiveAttachments.length} مرفقات) — إخفاء الهوية (تحقق الخادم): ${apiResult.piiRedacted ? 'مفعّل' : 'غير مفعّل'}`
       );
       await onRefresh();
     } catch (err) {
@@ -994,7 +995,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
             </p>
           </div>
 
-          {attachments.length > 0 && (
+          {taskType !== 'admin_report' && attachments.length > 0 && (
             <div className="space-y-1.5">
               <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                 <Paperclip className="w-3.5 h-3.5" />

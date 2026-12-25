@@ -74,28 +74,27 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
       .filter((f) => (!fromDate || f.entryDate >= fromDate) && (!toDate || f.entryDate <= toDate))
       .sort((a, b) => b.entryDate.localeCompare(a.entryDate));
 
-    if (!fromDate && !toDate) {
-      const unified = computeUnifiedFinancialTotals(data.financialEntries, data.cases);
-      return {
-        rows,
-        totals: {
-          agreed: unified.agreed,
-          collected: unified.collected,
-          court: unified.courtExpenses,
-          office: unified.officeExpenses,
-          refunds: unified.refunds,
-        },
-      };
-    }
+    const scopedCases =
+      !fromDate && !toDate
+        ? data.cases
+        : data.cases.filter(
+            (c) =>
+              !c.isDeleted &&
+              (!fromDate || (c.registrationDate || '') >= fromDate) &&
+              (!toDate || (c.registrationDate || '') <= toDate)
+          );
 
-    const totals = {
-      agreed: rows.filter((r) => r.entryType === 'fee_agreement').reduce((s, r) => s + r.amountJod, 0),
-      collected: rows.filter((r) => r.entryType === 'fee_payment').reduce((s, r) => s + r.amountJod, 0),
-      court: rows.filter((r) => r.entryType === 'court_expense').reduce((s, r) => s + r.amountJod, 0),
-      office: rows.filter((r) => r.entryType === 'office_expense').reduce((s, r) => s + r.amountJod, 0),
-      refunds: rows.filter((r) => r.entryType === 'refund').reduce((s, r) => s + r.amountJod, 0),
+    const unified = computeUnifiedFinancialTotals(rows, scopedCases);
+    return {
+      rows,
+      totals: {
+        agreed: unified.agreed,
+        collected: unified.collected,
+        court: unified.courtExpenses,
+        office: unified.officeExpenses,
+        refunds: unified.refunds,
+      },
     };
-    return { rows, totals };
   }, [data.financialEntries, data.cases, fromDate, toDate]);
 
   const workloadReport = useMemo(() => {

@@ -185,18 +185,34 @@
   .no-print {
     display: none !important;
   }
+  html,
   body {
     background: #ffffff !important;
     color: #0f172a !important;
+    height: auto !important;
+    overflow: visible !important;
   }
   .clay-card,
   .clay-card-sm,
   .clay-recessed {
     background: #ffffff !important;
+    color: #0f172a !important;
     box-shadow: none !important;
     border-color: #cbd5e1 !important;
   }
-  /* Isolated modal/voucher/statement print mode */
+  /* Force dark-mode text to crisp printable black ink */
+  .dark body,
+  .dark .clay-card *,
+  .dark .print-sheet-target,
+  .dark .print-sheet-target * {
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+  }
+  .dark .print-sheet-target,
+  .dark .print-sheet-target [class*="dark:bg-"] {
+    background-color: #ffffff !important;
+  }
+  /* Isolated modal/voucher/statement print mode (multi-page safe) */
   body.printing-sheet * {
     visibility: hidden !important;
   }
@@ -205,10 +221,14 @@
     visibility: visible !important;
   }
   body.printing-sheet .print-sheet-target {
-    position: fixed !important;
-    inset: 0 !important;
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
     width: 100% !important;
     max-width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
     margin: 0 !important;
     padding: 20px !important;
     background: #ffffff !important;

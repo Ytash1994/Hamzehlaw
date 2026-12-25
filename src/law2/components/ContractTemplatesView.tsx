@@ -26,8 +26,38 @@ interface ContractTemplatesViewProps {
   data: OfficeDataBundle;
 }
 
+const CONTRACT_DRAFT_STORAGE_KEY = 'hamzehlaw_moj_contract_draft_v1';
+
+function loadSavedContractDraft(): {
+  input: ContractDraftInput;
+  draftText: string;
+  manualEdited: boolean;
+} | null {
+  try {
+    const raw = window.localStorage.getItem(CONTRACT_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      input?: ContractDraftInput;
+      draftText?: string;
+      manualEdited?: boolean;
+    };
+    if (parsed && parsed.input && typeof parsed.draftText === 'string') {
+      return {
+        input: { ...createEmptyContractDraft(parsed.input.templateId || 'fee_agreement'), ...parsed.input },
+        draftText: parsed.draftText,
+        manualEdited: Boolean(parsed.manualEdited),
+      };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
 export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({ user, data }) => {
+  const initialSaved = useMemo(() => loadSavedContractDraft(), []);
   const [input, setInput] = useState<ContractDraftInput>(() => {
+    if (initialSaved) return initialSaved.input;
     const base = createEmptyContractDraft('fee_agreement');
     const officeName = data.settings?.officeName || base.officeName;
     const city = data.settings?.city || base.city;
@@ -44,10 +74,21 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({ us
     };
   });
 
-  const [draftText, setDraftText] = useState<string>(() =>
-    generateJordanianContractDraft(createEmptyContractDraft('fee_agreement'))
+  const [draftText, setDraftText] = useState<string>(
+    () => initialSaved?.draftText ?? generateJordanianContractDraft(createEmptyContractDraft('fee_agreement'))
   );
-  const [manualEdited, setManualEdited] = useState(false);
+  const [manualEdited, setManualEdited] = useState<boolean>(() => initialSaved?.manualEdited ?? false);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        CONTRACT_DRAFT_STORAGE_KEY,
+        JSON.stringify({ input, draftText, manualEdited })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [input, draftText, manualEdited]);
   const [selectedClientId, setSelectedClientId] = useState('');
   const [selectedCaseId, setSelectedCaseId] = useState('');
   const [copied, setCopied] = useState(false);

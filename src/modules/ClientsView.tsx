@@ -43,10 +43,12 @@ import {
   usePagination,
 } from '../components/UiPrimitives';
 
+import type { OfficeDataSlice } from '../lib/firestoreService';
+
 interface ClientsViewProps {
   user: UserProfile;
   data: OfficeDataBundle;
-  onRefresh: () => Promise<void>;
+  onRefresh: (slices?: readonly OfficeDataSlice[]) => Promise<void>;
   onOpenCase: (caseId: string) => void;
   navIntent?: ModuleNavigationOptions | null;
   navIntentNonce?: number;
@@ -254,7 +256,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         isNew ? `إضافة موكل جديد: ${resolvedFullName}` : `تحديث بيانات الموكل: ${resolvedFullName}`
       );
       setClientModalOpen(false);
-      await onRefresh();
+      await onRefresh(['clients']);
     } catch (err) {
       setClientFormError(formatUserFriendlyError(err, 'تعذّر حفظ بيانات الموكل. يرجى المحاولة مجدداً.'));
     } finally {
@@ -323,7 +325,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       );
       setOppModalOpen(false);
       setEditingOpponent(null);
-      await onRefresh();
+      await onRefresh(['opponents']);
     } catch (err) {
       setOppFormError(formatUserFriendlyError(err, 'تعذّر حفظ بيانات الخصم. يرجى المحاولة مجدداً.'));
     } finally {
@@ -338,7 +340,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     try {
       await softDeleteEntity(user, 'opponents', deleteOpponentTarget.id, deleteOpponentTarget.fullName);
       setDeleteOpponentTarget(null);
-      await onRefresh();
+      await onRefresh(['opponents']);
     } catch (err) {
       setDeleteOpponentTarget(null);
       setPageError(formatUserFriendlyError(err, 'تعذّر نقل الخصم إلى سلة المحذوفات.'));
@@ -379,7 +381,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
     try {
       await softDeleteEntity(user, 'clients', deleteTarget.id, deleteTarget.fullName);
       setDeleteTarget(null);
-      await onRefresh();
+      await onRefresh(['clients']);
     } catch (err) {
       setDeleteTarget(null);
       setPageError(formatUserFriendlyError(err, 'تعذّر نقل الموكل إلى سلة المحذوفات.'));

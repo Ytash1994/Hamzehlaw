@@ -132,8 +132,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     s?.aiCrossBorderNoticeAccepted ?? false
   );
 
+  const settingsHydratedRef = React.useRef(false);
   useEffect(() => {
-    if (!s) return;
+    if (!s || settingsHydratedRef.current) return;
+    settingsHydratedRef.current = true;
     setOfficeName(s.officeName || 'مكتب المحامي حمزه الشرعة');
     setBarNumber(s.barAssociationNumber || '');
     setPhone(s.phone || '');
@@ -153,6 +155,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [savingSettings, setSavingSettings] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [showAdvancedBackup, setShowAdvancedBackup] = useState(false);
 
   // Trash actions
   const [purgeTarget, setPurgeTarget] = useState<TrashItem | null>(null);
@@ -1356,10 +1359,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <HardDriveDownload className="w-5 h-5 text-[#9E4735] dark:text-[#DF8671]" />
                     <div>
                       <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                        النسخة الاحتياطية الكاملة المشفّرة (V3)
+                        حفظ نسخة احتياطية كاملة للمكتب
                       </h2>
                       <p className="text-xs text-slate-500">
-                        ملف واحد مشفّر (AES-256-GCM + SHA-256) يشمل جميع مجموعات Firestore + المرفقات الثنائية (IndexedDB)
+                        ملف واحد مشفّر وآمن يشمل جميع القضايا والموكلين والجلسات والمالية والمرفقات
                       </p>
                     </div>
                   </div>
@@ -1690,7 +1693,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
+            <div className="flex justify-start">
+              <button
+                type="button"
+                onClick={() => setShowAdvancedBackup((v) => !v)}
+                className="text-xs font-semibold text-[#9E4735] dark:text-[#DF8671] hover:underline cursor-pointer"
+              >
+                {showAdvancedBackup ? 'إخفاء الخيارات المتقدمة (خزنة المرفقات المحلية)' : 'إظهار الخيارات المتقدمة (خزنة المرفقات المحلية)'}
+              </button>
+            </div>
+
             {/* CARD 3: Owner-Only Encrypted IndexedDB Binary Attachments Vault */}
+            {showAdvancedBackup && (
             <div className="clay-card p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
                 <div className="flex items-center gap-2.5">
@@ -1887,6 +1901,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
             </div>
+            )}
 
             {/* CARD 4: Separate Owner-Only Guided Restore */}
             <div className="clay-card p-5 space-y-4">
@@ -1896,7 +1911,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div>
                     <h2 className="text-sm font-bold text-slate-900 dark:text-white">استعادة نسخة احتياطية</h2>
                     <p className="text-xs text-slate-500">
-                      فحص كامل للمخطط وبصمة SHA-256 واستعادة مرحلية متماسكة تمنع السجلات اليتيمة — محصورة بالمالك
+                      فحص آمن ومعاينة كاملة للبيانات قبل الاستعادة — محصورة بمدير المكتب
                     </p>
                   </div>
                 </div>

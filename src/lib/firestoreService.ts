@@ -645,9 +645,7 @@ export const CORE_OFFICE_DATA_SLICES: readonly OfficeDataSlice[] = [
   'cases',
   'hearings',
   'procedures',
-  'documents',
   'judgments',
-  'caseNotes',
   'timeline',
   'poas',
   'tasks',
@@ -655,6 +653,8 @@ export const CORE_OFFICE_DATA_SLICES: readonly OfficeDataSlice[] = [
 ] as const;
 
 export const DEFERRED_OFFICE_DATA_SLICES: readonly OfficeDataSlice[] = [
+  'documents',
+  'caseNotes',
   'backupStatus',
   'invites',
   'aiInteractions',
@@ -666,13 +666,13 @@ export const ALL_OFFICE_DATA_SLICES: readonly OfficeDataSlice[] = [
   ...DEFERRED_OFFICE_DATA_SLICES,
 ] as const;
 
-export const DEFAULT_AUDIT_LOGS_LIMIT = 200;
-export const DEFAULT_AI_INTERACTIONS_LIMIT = 150;
-export const DEFAULT_TIMELINE_LIMIT = 250;
+export const DEFAULT_AUDIT_LOGS_LIMIT = 80;
+export const DEFAULT_AI_INTERACTIONS_LIMIT = 50;
+export const DEFAULT_TIMELINE_LIMIT = 80;
 
 /**
  * Minimal per-module slice map so mutations inside a single screen only re-read
- * the 1-2 affected Firestore collections instead of re-reading all 16 collections.
+ * the 1-2 directly affected Firestore collections instead of re-reading heavy logs/timelines.
  */
 export const MODULE_REFRESH_SLICES: Record<string, readonly OfficeDataSlice[]> = {
   dashboard: CORE_OFFICE_DATA_SLICES,
@@ -691,32 +691,18 @@ export const MODULE_REFRESH_SLICES: Record<string, readonly OfficeDataSlice[]> =
     'tasks',
     'financialEntries',
   ],
-  hearings: ['hearings', 'timeline'],
-  procedures: ['procedures', 'timeline'],
-  documents: ['documents', 'timeline'],
-  poa: ['poas', 'timeline'],
-  moj_studio: ['settings', 'cases', 'clients', 'opponents', 'poas', 'judgments', 'hearings', 'procedures'],
+  hearings: ['hearings', 'cases'],
+  procedures: ['procedures'],
+  documents: ['documents'],
+  poa: ['poas'],
+  moj_studio: ['hearings', 'procedures', 'cases'],
   tasks: ['tasks'],
-  finances: ['financialEntries', 'timeline'],
+  finances: ['financialEntries'],
   reports: ['cases', 'hearings', 'procedures', 'tasks', 'financialEntries', 'users'],
   users: ['users', 'invites'],
   ai_assistant: ['aiInteractions'],
   audit_logs: ['auditLogs'],
-  settings: [
-    'settings',
-    'backupStatus',
-    'clients',
-    'opponents',
-    'cases',
-    'hearings',
-    'procedures',
-    'documents',
-    'judgments',
-    'caseNotes',
-    'poas',
-    'tasks',
-    'financialEntries',
-  ],
+  settings: ['settings', 'backupStatus'],
 };
 
 export interface LoadOfficeDataOptions {
@@ -4253,7 +4239,8 @@ export async function loadUserOffboardingInventory(
 export async function exportUserOffboardingArchive(
   actor: UserProfile,
   departingUser: UserProfile,
-  inventory: UserOffboardingInventory
+  inventory: UserOffboardingInventory,
+  passphrase: string
 ): Promise<{
   fileName: string;
   content: string;
@@ -4262,6 +4249,10 @@ export async function exportUserOffboardingArchive(
 }> {
   if (!actor || !actor.isActive || actor.role !== 'owner') {
     throw new Error('تصدير أرشيف إنهاء خدمة العضو محصور بمدير النظام (Owner) فقط.');
+  }
+  const cleanPassphrase = passphrase.trim();
+  if (cleanPassphrase.length < 12) {
+    throw new Error('لحماية سرية بيانات الموكلين، يجب إدخال كلمة مرور للتشفير لا تقل عن 12 حرفاً.');
   }
   const localAttachments: ExportedAttachmentBlob[] = [];
   const seenAttachmentIds = new Set<string>();
@@ -4297,17 +4288,49 @@ export async function exportUserOffboardingArchive(
     inventory,
     localAttachments,
   });
-  const content = JSON.stringify(payload, null, 2);
+  const plainBytes = new TextEncoder().encode(JSON.stringify(payload));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(cleanPassphrase),
+    'PBKDF2',
+    false,
+    ['deriveKey']
+  );
+  const aesKey = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: 210000, hash: 'SHA-256' },
+    keyMaterial,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt']
+  );
+  const cipherBuffer = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, plainBytes);
+  const encryptedEnvelope = {
+    schema: 'hamzehlaw_offboarding_archive_v2_encrypted',
+    algorithm: 'AES-256-GCM',
+    kdf: 'PBKDF2-SHA256',
+    iterations: 210000,
+    exportedAt: new Date().toISOString(),
+    departingUserName: departingUser.fullName,
+    totalRecords: inventory.totalRecords,
+    attachmentsCount: localAttachments.length,
+    saltBase64: bytesToBase64(salt),
+    ivBase64: bytesToBase64(iv),
+    ciphertextBase64: bytesToBase64(new Uint8Array(cipherBuffer)),
+  };
+
+  const content = JSON.stringify(encryptedEnvelope, null, 2);
   const dateStamp = todayIso();
   const safeEmailPart = departingUser.email.split('@')[0].replace(/[^a-zA-Z0-9_-]/g, '_') || 'member';
-  const fileName = `archive_${safeEmailPart}_${dateStamp}.json`;
+  const fileName = `archive_${safeEmailPart}_${dateStamp}.enc.json`;
 
   await logAudit(
     actor,
     'export',
     'users',
     departingUser.uid,
-    `حفظ نسخة احتياطية قبل حذف العضو ${departingUser.fullName} (${inventory.totalRecords} سجل، ${localAttachments.length} مرفق محلي)`
+    `حفظ أرشيف مشفّر قبل حذف العضو ${departingUser.fullName} (${inventory.totalRecords} سجل، ${localAttachments.length} مرفق محلي)`
   );
 
   return {

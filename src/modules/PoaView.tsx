@@ -57,13 +57,18 @@ export const PoaView: React.FC<PoaViewProps> = ({
 
   const canCreateOrEdit = canManagePoas(user);
   const activeClients = useMemo(() => data.clients.filter((c) => !c.isDeleted), [data.clients]);
-  const poas = useMemo(
-    () =>
-      data.poas
-        .filter((p) => !p.isDeleted)
-        .filter((p) => (statusFilter === 'all' ? true : p.status === statusFilter)),
-    [data.poas, statusFilter]
-  );
+  const poas = useMemo(() => {
+    const today = todayIso();
+    return data.poas
+      .filter((p) => !p.isDeleted)
+      .filter((p) => {
+        if (statusFilter === 'all') return true;
+        if (statusFilter === 'expired') {
+          return p.status === 'expired' || (p.status === 'active' && Boolean(p.expiryDate) && p.expiryDate! < today);
+        }
+        return p.status === statusFilter;
+      });
+  }, [data.poas, statusFilter]);
 
   const openNew = () => {
     setFormError(null);
