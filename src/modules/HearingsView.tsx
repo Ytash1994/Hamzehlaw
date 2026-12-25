@@ -87,22 +87,26 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
 
   const activeCases = useMemo(() => data.cases.filter((c) => !c.isDeleted), [data.cases]);
 
+  const statusFilteredHearings = useMemo(
+    () =>
+      data.hearings
+        .filter((h) => !h.isDeleted)
+        .filter((h) => (statusFilter === 'all' ? true : h.status === statusFilter))
+        .sort((a, b) => `${a.hearingDate} ${a.hearingTime}`.localeCompare(`${b.hearingDate} ${b.hearingTime}`)),
+    [data.hearings, statusFilter]
+  );
+
   const hearings = useMemo(() => {
+    if (dateScope === 'all') return statusFilteredHearings;
     const today = todayIso();
     const [ty, tm, td] = today.split('-').map(Number);
     const weekEnd = new Date(Date.UTC(ty || new Date().getUTCFullYear(), (tm || 1) - 1, (td || 1) + 7))
       .toISOString()
       .slice(0, 10);
-    return data.hearings
-      .filter((h) => !h.isDeleted)
-      .filter((h) => (statusFilter === 'all' ? true : h.status === statusFilter))
-      .filter((h) => {
-        if (dateScope === 'today') return h.hearingDate === today;
-        if (dateScope === 'week') return h.hearingDate >= today && h.hearingDate <= weekEnd;
-        return true;
-      })
-      .sort((a, b) => `${a.hearingDate} ${a.hearingTime}`.localeCompare(`${b.hearingDate} ${b.hearingTime}`));
-  }, [data.hearings, statusFilter, dateScope]);
+    return statusFilteredHearings.filter((h) =>
+      dateScope === 'today' ? h.hearingDate === today : h.hearingDate >= today && h.hearingDate <= weekEnd
+    );
+  }, [statusFilteredHearings, dateScope]);
 
   const openNew = () => {
     setEditingHearing(null);
@@ -514,28 +518,30 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
             {Object.entries(HEARING_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
 
-          <div className="inline-flex rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 bg-[#EFE4D8]/65 dark:bg-[#1A161C] p-0.5 text-xs">
-            {(
-              [
-                { id: 'all', label: 'الكل' },
-                { id: 'today', label: 'اليوم' },
-                { id: 'week', label: 'هذا الأسبوع' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setDateScope(opt.id)}
-                className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
-                  dateScope === opt.id
-                    ? 'bg-white dark:bg-slate-800 text-[#9E4735] dark:text-[#DF8671] shadow-sm font-semibold'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          {viewMode === 'list' && (
+            <div className="inline-flex rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 bg-[#EFE4D8]/65 dark:bg-[#1A161C] p-0.5 text-xs">
+              {(
+                [
+                  { id: 'all', label: 'الكل' },
+                  { id: 'today', label: 'اليوم' },
+                  { id: 'week', label: 'هذا الأسبوع' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setDateScope(opt.id)}
+                  className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
+                    dateScope === opt.id
+                      ? 'bg-white dark:bg-slate-800 text-[#9E4735] dark:text-[#DF8671] shadow-sm font-semibold'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -843,7 +849,9 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
           </div>
           <div className="grid grid-cols-7 gap-1">
             {calendarDays.map((cell, idx) => {
-              const dayHearings = cell.dateIso ? hearings.filter((h) => h.hearingDate === cell.dateIso) : [];
+              const dayHearings = cell.dateIso
+                ? statusFilteredHearings.filter((h) => h.hearingDate === cell.dateIso)
+                : [];
               const isToday = cell.dateIso === todayIso();
               return (
                 <div
@@ -893,7 +901,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
       >
         {calendarDayModalDate && (
           <div className="space-y-2.5">
-            {hearings
+            {statusFilteredHearings
               .filter((h) => h.hearingDate === calendarDayModalDate)
               .map((h) => (
                 <div

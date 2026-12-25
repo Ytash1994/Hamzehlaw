@@ -101,9 +101,8 @@ export function ManualsAndFeesView({
         {
           caseId: selectedCase.id,
           caseNumberSnapshot: selectedCase.caseNumber,
-          caseTitleSnapshot: selectedCase.title,
           assignedLawyerId: selectedCase.assignedLawyerId,
-          procedureType: 'appeal_submission',
+          procedureType: 'appeal_deadline',
           title,
           description: cleanText(
             `${activePreset.basisAr} (تاريخ البدء/التبليغ: ${deadlineStart} — المدة: ${activePreset.days} يوماً)`,
