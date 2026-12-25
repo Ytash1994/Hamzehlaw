@@ -51,6 +51,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
 }) => {
   const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [dateScope, setDateScope] = useState<'all' | 'today' | 'week'>('all');
   const [monthCursor, setMonthCursor] = useState(() => {
     const now = new Date();
     return { year: now.getFullYear(), month: now.getMonth() };
@@ -86,14 +87,22 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
 
   const activeCases = useMemo(() => data.cases.filter((c) => !c.isDeleted), [data.cases]);
 
-  const hearings = useMemo(
-    () =>
-      data.hearings
-        .filter((h) => !h.isDeleted)
-        .filter((h) => (statusFilter === 'all' ? true : h.status === statusFilter))
-        .sort((a, b) => `${a.hearingDate} ${a.hearingTime}`.localeCompare(`${b.hearingDate} ${b.hearingTime}`)),
-    [data.hearings, statusFilter]
-  );
+  const hearings = useMemo(() => {
+    const today = todayIso();
+    const [ty, tm, td] = today.split('-').map(Number);
+    const weekEnd = new Date(Date.UTC(ty || new Date().getUTCFullYear(), (tm || 1) - 1, (td || 1) + 7))
+      .toISOString()
+      .slice(0, 10);
+    return data.hearings
+      .filter((h) => !h.isDeleted)
+      .filter((h) => (statusFilter === 'all' ? true : h.status === statusFilter))
+      .filter((h) => {
+        if (dateScope === 'today') return h.hearingDate === today;
+        if (dateScope === 'week') return h.hearingDate >= today && h.hearingDate <= weekEnd;
+        return true;
+      })
+      .sort((a, b) => `${a.hearingDate} ${a.hearingTime}`.localeCompare(`${b.hearingDate} ${b.hearingTime}`));
+  }, [data.hearings, statusFilter, dateScope]);
 
   const openNew = () => {
     setEditingHearing(null);
@@ -504,6 +513,29 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
             <option value="all">جميع الحالات</option>
             {Object.entries(HEARING_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
+
+          <div className="inline-flex rounded-lg border border-[#8E5C4A]/20 dark:border-[#EBD0C0]/15 bg-[#EFE4D8]/65 dark:bg-[#1A161C] p-0.5 text-xs">
+            {(
+              [
+                { id: 'all', label: 'الكل' },
+                { id: 'today', label: 'اليوم' },
+                { id: 'week', label: 'هذا الأسبوع' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setDateScope(opt.id)}
+                className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
+                  dateScope === opt.id
+                    ? 'bg-white dark:bg-slate-800 text-[#9E4735] dark:text-[#DF8671] shadow-sm font-semibold'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -522,6 +554,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
               type="button"
               onClick={openNew}
               disabled={activeCases.length === 0}
+              title={activeCases.length === 0 ? 'يُرجى إضافة قضية أولاً لجدولة جلسة' : undefined}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium clay-btn-primary rounded-xl cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
@@ -653,8 +686,8 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
           <EmptyState
             title="لا توجد جلسات مسجّلة"
             description="جدول جلسات المحاكم مع المحضر والترحيل التلقائي للجلسة المؤجلة."
-            actionLabel={activeCases.length > 0 ? 'جدولة أول جلسة' : undefined}
-            onAction={activeCases.length > 0 ? openNew : undefined}
+            actionLabel={canManageHearings && activeCases.length > 0 ? 'جدولة أول جلسة' : undefined}
+            onAction={canManageHearings && activeCases.length > 0 ? openNew : undefined}
           />
         ) : (
           <div className="clay-card overflow-hidden">

@@ -125,7 +125,7 @@ export function SmsParserView({
           true,
           `جدولة جلسة (${effectiveTargetDate}) للقضية ${matchedOfficeCase.caseNumber} من محوّل رسائل المحاكم`
         );
-        await syncCaseNextHearingDate(matchedOfficeCase.id, effectiveTargetDate);
+        await syncCaseNextHearingDate(matchedOfficeCase.id, effectiveTargetDate, officeData?.hearings);
         await addTimelineEvent(
           officeUser,
           matchedOfficeCase.id,
