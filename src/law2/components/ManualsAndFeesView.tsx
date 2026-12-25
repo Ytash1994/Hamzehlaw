@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Calculator, ExternalLink, Search } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Calculator, CalendarPlus, CheckCircle2, ExternalLink, Search } from 'lucide-react';
 import {
   JORDAN_STATUTORY_DEADLINES,
   calculateJordanDeadline,
@@ -7,7 +7,15 @@ import {
   normalizeArabic,
   todayIso,
 } from '../../lib/jordanCatalog';
+import {
+  addTimelineEvent,
+  cleanText,
+  formatUserFriendlyError,
+  makeSafeId,
+  saveEntity,
+} from '../../lib/firestoreService';
 import { inputClass, labelClass } from '../../components/UiPrimitives';
+import type { OfficeDataBundle, UserProfile } from '../../types/legal';
 import {
   APPEAL_TRACK_LABELS,
   MOJ_OFFICIAL_SOURCES,
@@ -18,9 +26,17 @@ import type { AppealTrackType, MojServiceTrack } from '../types';
 
 interface ManualsAndFeesViewProps {
   onStartFiling: (track: MojServiceTrack) => void;
+  officeUser?: UserProfile | null;
+  officeData?: OfficeDataBundle | null;
+  onOfficeDataMutated?: () => Promise<void>;
 }
 
-export function ManualsAndFeesView({ onStartFiling }: ManualsAndFeesViewProps) {
+export function ManualsAndFeesView({
+  onStartFiling,
+  officeUser,
+  officeData,
+  onOfficeDataMutated,
+}: ManualsAndFeesViewProps) {
   const [query, setQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(MOJ_OFFICIAL_SOURCES[0].id);
 
@@ -32,6 +48,22 @@ export function ManualsAndFeesView({ onStartFiling }: ManualsAndFeesViewProps) {
   // Interactive deadline estimator state
   const [deadlinePresetId, setDeadlinePresetId] = useState(JORDAN_STATUTORY_DEADLINES[0].id);
   const [deadlineStart, setDeadlineStart] = useState(todayIso());
+  const [targetCaseId, setTargetCaseId] = useState('');
+  const [savingDeadline, setSavingDeadline] = useState(false);
+  const [saveDeadlineMsg, setSaveDeadlineMsg] = useState<string | null>(null);
+  const [saveDeadlineErr, setSaveDeadlineErr] = useState<string | null>(null);
+
+  const activeCases = useMemo(
+    () => (officeData?.cases ?? []).filter((c) => !c.isDeleted),
+    [officeData?.cases]
+  );
+
+  const canSaveDeadline = Boolean(
+    officeUser &&
+      officeUser.role !== 'accountant' &&
+      !(officeUser.role === 'secretary' && officeUser.scope !== 'all_office') &&
+      activeCases.length > 0
+  );
 
   const filteredSources = MOJ_OFFICIAL_SOURCES.filter((src) => {
     const q = normalizeArabic(query);
@@ -48,6 +80,64 @@ export function ManualsAndFeesView({ onStartFiling }: ManualsAndFeesViewProps) {
     JORDAN_STATUTORY_DEADLINES.find((p) => p.id === deadlinePresetId) ??
     JORDAN_STATUTORY_DEADLINES[0];
   const calculatedDeadline = calculateJordanDeadline(deadlineStart, activePreset.days);
+
+  const handleSaveDeadlineToCase = async () => {
+    if (!officeUser || !calculatedDeadline) return;
+    const selectedCase = activeCases.find((c) => c.id === targetCaseId);
+    if (!selectedCase) {
+      setSaveDeadlineErr('يُرجى اختيار القضية أولاً لحفظ الموعد الحتمي عليها.');
+      return;
+    }
+    setSavingDeadline(true);
+    setSaveDeadlineErr(null);
+    setSaveDeadlineMsg(null);
+    try {
+      const id = makeSafeId('prc');
+      const title = cleanText(activePreset.labelAr, 200);
+      await saveEntity(
+        officeUser,
+        'procedures',
+        id,
+        {
+          caseId: selectedCase.id,
+          caseNumberSnapshot: selectedCase.caseNumber,
+          caseTitleSnapshot: selectedCase.title,
+          assignedLawyerId: selectedCase.assignedLawyerId,
+          procedureType: 'appeal_submission',
+          title,
+          description: cleanText(
+            `${activePreset.basisAr} (تاريخ البدء/التبليغ: ${deadlineStart} — المدة: ${activePreset.days} يوماً)`,
+            2000
+          ),
+          dueDate: calculatedDeadline.dueDateIso,
+          isStatutoryDeadline: true,
+          status: 'pending',
+          isDeleted: false,
+          createdBy: officeUser.uid,
+        },
+        true,
+        `حفظ موعد قانوني حتمي (${title}) بتاريخ ${calculatedDeadline.dueDateIso} للقضية ${selectedCase.caseNumber}`
+      );
+      await addTimelineEvent(
+        officeUser,
+        selectedCase.id,
+        selectedCase.assignedLawyerId,
+        'procedure_added',
+        `إضافة موعد قانوني حتمي: ${title} (ينتهي بتاريخ ${calculatedDeadline.dueDateIso})`,
+        id
+      );
+      setSaveDeadlineMsg(
+        `تم حفظ الموعد الحتمي (${calculatedDeadline.dueDateIso}) على القضية ${selectedCase.caseNumber} بنجاح، وسيتم تنبيهك تلقائياً قبل 7 و3 أيام.`
+      );
+      if (onOfficeDataMutated) {
+        await onOfficeDataMutated();
+      }
+    } catch (err) {
+      setSaveDeadlineErr(formatUserFriendlyError(err, 'تعذّر حفظ الموعد القانوني على القضية.'));
+    } finally {
+      setSavingDeadline(false);
+    }
+  };
 
   return (
     <div className="space-y-8">
@@ -197,6 +287,47 @@ export function ManualsAndFeesView({ onStartFiling }: ManualsAndFeesViewProps) {
               <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
                 تنبيه قانوني: تُرحَّل عطلة الجمعة والسبت تلقائياً فقط، ولا تشمل الحاسبة العطل والأعياد الرسمية الأردنية؛ يُرجى التحقق من تقويم المحكمة دائماً.
               </p>
+
+              {canSaveDeadline && (
+                <div className="pt-2.5 mt-2 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 space-y-2">
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <select
+                      value={targetCaseId}
+                      onChange={(e) => {
+                        setTargetCaseId(e.target.value);
+                        setSaveDeadlineErr(null);
+                        setSaveDeadlineMsg(null);
+                      }}
+                      className={`${inputClass} text-xs flex-1`}
+                    >
+                      <option value="">اختر قضية لحفظ هذا الموعد الحتمي عليها...</option>
+                      {activeCases.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.caseNumber} — {c.title}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!targetCaseId || savingDeadline}
+                      onClick={() => void handleSaveDeadlineToCase()}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold clay-btn-primary rounded-xl cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                    >
+                      <CalendarPlus className="w-3.5 h-3.5" />
+                      {savingDeadline ? 'جارٍ الحفظ...' : 'حفظ كموعد حتمي في القضية'}
+                    </button>
+                  </div>
+                  {saveDeadlineErr && (
+                    <div className="text-[11px] text-red-700 dark:text-red-300">{saveDeadlineErr}</div>
+                  )}
+                  {saveDeadlineMsg && (
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{saveDeadlineMsg}</span>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

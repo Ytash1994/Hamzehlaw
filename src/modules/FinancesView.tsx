@@ -127,6 +127,19 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
     [activeClients, clientFilter]
   );
 
+  const [showCollectionPanel, setShowCollectionPanel] = useState(false);
+
+  const outstandingClients = useMemo(() => {
+    if (!canFullFinance) return [];
+    return activeClients
+      .map((client) => {
+        const totals = computeUnifiedFinancialTotals(data.financialEntries, data.cases, client.id);
+        return { client, totals };
+      })
+      .filter((item) => item.totals.outstanding > 0.005)
+      .sort((a, b) => b.totals.outstanding - a.totals.outstanding);
+  }, [canFullFinance, activeClients, data.financialEntries, data.cases]);
+
   const openNew = () => {
     setEditing(null);
     setEntryType(user.role === 'secretary' ? 'court_expense' : 'fee_payment');
@@ -377,6 +390,99 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Outstanding Fees Collection Panel (Zero extra DB reads) */}
+      {canFullFinance && outstandingClients.length > 0 && (
+        <div className="clay-card p-4 space-y-3 no-print">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-amber-900 dark:text-amber-300">
+                قائمة الأتعاب المستحقة للتحصيل ({outstandingClients.length} موكل)
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                مرتبة من الأعلى رصيداً مع إمكانية فتح كشف الحساب أو إرسال تذكير ودي عبر واتساب
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCollectionPanel((v) => !v)}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 text-amber-900 dark:text-amber-300 hover:bg-amber-100 cursor-pointer"
+            >
+              {showCollectionPanel ? 'إخفاء القائمة' : 'عرض قائمة التحصيل'}
+            </button>
+          </div>
+
+          {showCollectionPanel && (
+            <div className="overflow-x-auto border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 rounded-xl">
+              <table className="w-full text-right border-collapse text-xs">
+                <thead>
+                  <tr className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-slate-500">
+                    <th className="py-2.5 px-3 font-medium">الموكل</th>
+                    <th className="py-2.5 px-3 font-medium">المتفق عليه / المستحق</th>
+                    <th className="py-2.5 px-3 font-medium">المحصّل</th>
+                    <th className="py-2.5 px-3 font-medium">الرصيد المتبقي</th>
+                    <th className="py-2.5 px-3 font-medium">إجراء</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
+                  {outstandingClients.map(({ client, totals }) => {
+                    const reminderMsg = [
+                      `السلام عليكم ${client.fullName}،`,
+                      'نأمل أن تكونوا بخير وعافية.',
+                      `نود التذكير بلطف بوجود رصيد أتعاب مستحق بقيمة (${formatJod(totals.outstanding)}) ضمن حسابكم القانوني.`,
+                      'يسعدنا تواصلكم لتنسيق الدفع في الوقت المناسب لكم، ولكم جزيل الشكر والتقدير.',
+                    ].join('\n');
+                    return (
+                      <tr key={client.id} className="hover:bg-[#EFE4D8]/40 dark:hover:bg-[#2F2731]/40">
+                        <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-white">
+                          {client.fullName}
+                          {client.phone && (
+                            <div className="text-[11px] font-mono text-slate-500" dir="ltr">
+                              {client.phone}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums">
+                          {formatJod(totals.agreed + totals.reimbursableExpenses)}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                          {formatJod(totals.netCollected)}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono tabular-nums font-bold text-amber-700 dark:text-amber-400">
+                          {formatJod(totals.outstanding)}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setStatementClient(client)}
+                              className="px-2.5 py-1 text-[11px] font-semibold rounded-md clay-btn-secondary cursor-pointer"
+                            >
+                              كشف الحساب
+                            </button>
+                            <a
+                              href={buildWhatsappReminderUrl({
+                                phone: client.phone,
+                                message: reminderMsg,
+                              })}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer"
+                            >
+                              <MessageCircle className="w-3 h-3" />
+                              تذكير ودي (واتساب)
+                            </a>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 

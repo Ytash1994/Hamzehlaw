@@ -367,7 +367,14 @@ export const MojPortalView: React.FC<MojPortalViewProps> = ({
         />
       )}
 
-      {activeTab === 'manuals' && <ManualsAndFeesView onStartFiling={handleStartTrack} />}
+      {activeTab === 'manuals' && (
+        <ManualsAndFeesView
+          onStartFiling={handleStartTrack}
+          officeUser={user}
+          officeData={data}
+          onOfficeDataMutated={onRefresh}
+        />
+      )}
     </div>
   );
 };

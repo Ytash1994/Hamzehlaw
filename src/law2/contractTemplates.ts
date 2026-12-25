@@ -431,16 +431,20 @@ export function printContractDraft(params: {
   iframe.style.border = '0';
   iframe.setAttribute('aria-hidden', 'true');
   document.body.appendChild(iframe);
+  let cleaned = false;
   const cleanup = () => {
-    setTimeout(() => iframe.remove(), 1000);
+    if (cleaned) return;
+    cleaned = true;
+    iframe.remove();
   };
   iframe.onload = () => {
-    try {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-    } finally {
-      cleanup();
+    const win = iframe.contentWindow;
+    if (win) {
+      win.addEventListener('afterprint', cleanup, { once: true });
+      win.focus();
+      win.print();
     }
+    setTimeout(cleanup, 60000);
   };
   iframe.srcdoc = html;
 }

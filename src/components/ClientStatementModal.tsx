@@ -118,7 +118,7 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({ clie
             {statement.cases.length > 0 && (
               <div className="space-y-2">
                 <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300">القضايا والملفات المشمولة ({statement.cases.length})</h4>
-                <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+                <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-x-auto print:overflow-visible">
                   <table className="w-full text-right border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-500">
@@ -153,7 +153,7 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({ clie
                   لا توجد قيود مالية مسجّلة في دفتر الحركات لهذا الموكل بعد.
                 </p>
               ) : (
-                <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+                <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-x-auto print:overflow-visible">
                   <table className="w-full text-right border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-slate-500">
