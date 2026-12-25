@@ -919,6 +919,32 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
               {formError}
             </div>
           )}
+          {(() => {
+            const selectedCase = activeCases.find((c) => c.id === caseId);
+            if (!selectedCase || !hearingDate || status !== 'scheduled') return null;
+            const conflicts = data.hearings.filter(
+              (h) =>
+                !h.isDeleted &&
+                h.status === 'scheduled' &&
+                h.id !== editingHearing?.id &&
+                h.hearingDate === hearingDate &&
+                h.assignedLawyerId === selectedCase.assignedLawyerId
+            );
+            if (conflicts.length === 0) return null;
+            return (
+              <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/35 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+                <div className="font-bold">
+                  تنبيه تعارض مواعيد ({conflicts.length}) للمحامي المسؤول في نفس اليوم ({hearingDate}):
+                </div>
+                {conflicts.slice(0, 3).map((c) => (
+                  <div key={c.id} className="text-[11px]">
+                    • الساعة <strong className="font-mono">{c.hearingTime}</strong> — قضية {c.caseNumberSnapshot} ({c.courtNameSnapshot || 'محكمة أخرى'})
+                    {c.hearingTime === hearingTime ? ' — ⚠️ نفس الساعة بالضبط!' : ''}
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
           <FileAutofillPanel
             hint="اقرأ محضر جلسة أو مذكرة تبليغ (PDF أو صور) لتعبئة القضية والتاريخ والوقت والغرض والملخص تلقائياً."
             parseText={(text) => parseHearingAutofill({ text, cases: activeCases })}
