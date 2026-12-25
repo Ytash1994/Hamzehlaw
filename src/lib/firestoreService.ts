@@ -4208,11 +4208,43 @@ async function commitBatchedOperations(
 export async function loadUserOffboardingInventory(
   actor: UserProfile,
   targetUid: string,
-  firestoreInstance: Firestore = db
+  firestoreInstance: Firestore = db,
+  existingBundle?: OfficeDataBundle
 ): Promise<UserOffboardingInventory> {
   if (!actor || !actor.isActive || actor.role !== 'owner') {
     throw new Error('عملية جرد وإنهاء خدمة الأعضاء محصورة بمدير النظام (Owner) فقط.');
   }
+
+  // Reuse already-loaded slices from the active session bundle to avoid reading all 15+ collections again
+  if (existingBundle) {
+    const missingSlices: OfficeDataSlice[] = [];
+    if (existingBundle.documents.length === 0) missingSlices.push('documents');
+    if (existingBundle.caseNotes.length === 0) missingSlices.push('caseNotes');
+    const [extra, aiInteractions] = await Promise.all([
+      missingSlices.length > 0
+        ? loadOfficeDataSlices(actor, missingSlices, { dbInstance: firestoreInstance })
+        : Promise.resolve({} as Partial<OfficeDataBundle>),
+      fetchCollectionFromDb<AiInteraction>(firestoreInstance, 'ai_interactions', [
+        where('userId', '==', targetUid),
+      ]).catch(() => [] as AiInteraction[]),
+    ]);
+
+    return collectUserOffboardingInventory(targetUid, {
+      cases: existingBundle.cases,
+      clients: existingBundle.clients,
+      opponents: existingBundle.opponents,
+      poas: existingBundle.poas,
+      documents: extra.documents ?? existingBundle.documents,
+      hearings: existingBundle.hearings,
+      procedures: existingBundle.procedures,
+      judgments: existingBundle.judgments,
+      caseNotes: extra.caseNotes ?? existingBundle.caseNotes,
+      tasks: existingBundle.tasks,
+      financialEntries: existingBundle.financialEntries,
+      aiInteractions,
+    });
+  }
+
   const [source, aiInteractions] = await Promise.all([
     exportFreshBackupSourceFromDb(actor, firestoreInstance),
     fetchCollectionFromDb<AiInteraction>(firestoreInstance, 'ai_interactions', [
@@ -4339,6 +4371,80 @@ export async function exportUserOffboardingArchive(
     totalRecords: inventory.totalRecords,
     attachmentsCount: localAttachments.length,
   };
+}
+
+export async function decryptUserOffboardingArchive(
+  rawJsonText: string,
+  passphrase: string
+): Promise<{
+  departingUserName: string;
+  exportedAt: string;
+  totalRecords: number;
+  attachmentsCount: number;
+  payload: Record<string, unknown>;
+  prettyJson: string;
+}> {
+  const cleanPass = passphrase.trim();
+  if (cleanPass.length < 12) {
+    throw new Error('كلمة مرور فك التشفير يجب أن لا تقل عن 12 حرفاً.');
+  }
+  let envelope: Record<string, unknown>;
+  try {
+    envelope = JSON.parse(rawJsonText) as Record<string, unknown>;
+  } catch {
+    throw new Error('ملف الأرشيف غير صالح (تنسيق JSON تالف).');
+  }
+  if (envelope.schema !== 'hamzehlaw_offboarding_archive_v2_encrypted') {
+    throw new Error('هذا الملف ليس أرشيف عضو مشفّراً بصيغة النظام المعتمدة.');
+  }
+  const saltB64 = String(envelope.saltBase64 || '');
+  const ivB64 = String(envelope.ivBase64 || '');
+  const cipherB64 = String(envelope.ciphertextBase64 || '');
+  const iterations = Number(envelope.iterations) || 210000;
+  if (!saltB64 || !ivB64 || !cipherB64) {
+    throw new Error('بيانات التشفير داخل الملف غير مكتملة.');
+  }
+
+  const fromB64 = (b64: string) => {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  };
+
+  try {
+    const keyMaterial = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(cleanPass),
+      'PBKDF2',
+      false,
+      ['deriveKey']
+    );
+    const aesKey = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt: fromB64(saltB64), iterations, hash: 'SHA-256' },
+      keyMaterial,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['decrypt']
+    );
+    const plainBuffer = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: fromB64(ivB64) },
+      aesKey,
+      fromB64(cipherB64)
+    );
+    const plainText = new TextDecoder().decode(plainBuffer);
+    const payload = JSON.parse(plainText) as Record<string, unknown>;
+    return {
+      departingUserName: String(envelope.departingUserName || 'عضو سابق'),
+      exportedAt: String(envelope.exportedAt || ''),
+      totalRecords: Number(envelope.totalRecords || 0),
+      attachmentsCount: Number(envelope.attachmentsCount || 0),
+      payload,
+      prettyJson: JSON.stringify(payload, null, 2),
+    };
+  } catch {
+    throw new Error('تعذّر فك التشفير — تأكد من صحة كلمة المرور المستخدمة عند تصدير هذا الأرشيف.');
+  }
 }
 
 export async function executeUserOffboarding(params: {

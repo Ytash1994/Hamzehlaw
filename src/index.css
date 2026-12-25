@@ -203,43 +203,45 @@
   /* Force dark-mode text to crisp printable black ink */
   .dark body,
   .dark .clay-card *,
+  .dark #isolated-print-root,
+  .dark #isolated-print-root *,
   .dark .print-sheet-target,
   .dark .print-sheet-target * {
     color: #0f172a !important;
     border-color: #cbd5e1 !important;
   }
+  .dark #isolated-print-root,
+  .dark #isolated-print-root [class*="dark:bg-"],
   .dark .print-sheet-target,
   .dark .print-sheet-target [class*="dark:bg-"] {
     background-color: #ffffff !important;
   }
-  /* Isolated modal/voucher/statement print mode (multi-page safe) */
-  body.printing-sheet * {
-    visibility: hidden !important;
+  /* Isolated modal/voucher/statement print mode (100% multi-page safe via body-level clone) */
+  body.printing-sheet > *:not(#isolated-print-root) {
+    display: none !important;
   }
-  body.printing-sheet .print-sheet-target,
-  body.printing-sheet .print-sheet-target * {
-    visibility: visible !important;
-  }
-  body.printing-sheet .print-sheet-target {
-    position: absolute !important;
-    top: 0 !important;
-    left: 0 !important;
-    right: 0 !important;
+  body.printing-sheet > #isolated-print-root {
+    display: block !important;
+    position: static !important;
     width: 100% !important;
     max-width: 100% !important;
     height: auto !important;
     max-height: none !important;
     margin: 0 !important;
-    padding: 20px !important;
+    padding: 16px !important;
     background: #ffffff !important;
     color: #0f172a !important;
+    overflow: visible !important;
+  }
+  body.printing-sheet > #isolated-print-root .print-sheet-target {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
     border: none !important;
     box-shadow: none !important;
     overflow: visible !important;
-    z-index: 99999 !important;
-  }
-  body.printing-sheet .print-sheet-target .no-print {
-    display: none !important;
-    visibility: hidden !important;
   }
 }

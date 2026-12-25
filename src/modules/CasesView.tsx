@@ -22,7 +22,9 @@ import {
   Calculator,
   X,
   AlertTriangle,
+  MessageCircle,
 } from 'lucide-react';
+import { buildWhatsappReminderUrl } from '../lib/calendarAndWhatsapp';
 import type {
   CaseNote,
   CaseStatus,
@@ -665,8 +667,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
       setCaseModalOpen(false);
       await onRefresh(
         isNew && parsedAgreedFees > 0
-          ? ['cases', 'clients', 'opponents', 'poas', 'financialEntries', 'timeline']
-          : ['cases', 'clients', 'opponents', 'poas', 'timeline']
+          ? ['cases', 'financialEntries']
+          : ['cases']
       );
       if (isNew) {
         onSelectCase(id);
@@ -735,8 +737,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
       setHMinutes('');
       await onRefresh(
         hStatus === 'scheduled' && hDate >= todayIso()
-          ? ['hearings', 'cases', 'timeline']
-          : ['hearings', 'timeline']
+          ? ['hearings', 'cases']
+          : ['hearings']
       );
     } catch (err) {
       setSubFormError(formatUserFriendlyError(err, 'تعذّر حفظ الجلسة. يرجى المحاولة مجدداً.'));
@@ -787,7 +789,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
       setProcModalOpen(false);
       setPTitle('');
       setPDesc('');
-      await onRefresh(['procedures', 'timeline']);
+      await onRefresh(['procedures']);
     } catch (err) {
       setSubFormError(formatUserFriendlyError(err, 'تعذّر حفظ الإجراء القانوني. يرجى المحاولة مجدداً.'));
     } finally {
@@ -940,7 +942,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
       setDStorageRef('');
       setDSummary('');
       setDPendingFiles([]);
-      await onRefresh(['documents', 'timeline']);
+      await onRefresh(['documents']);
     } catch (err) {
       for (const upId of uploadedIds) {
         await deleteLocalAttachment(upId).catch(() => {});
@@ -1075,10 +1077,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
       setJSummary('');
       setJDeadline('');
       await onRefresh(
-        isNew
-          ? jAppealable && jDeadline && jAutoCreateProc
-            ? ['judgments', 'procedures', 'timeline']
-            : ['judgments', 'timeline']
+        isNew && jAppealable && jDeadline && jAutoCreateProc
+          ? ['judgments', 'procedures']
           : ['judgments']
       );
     } catch (err) {
@@ -1131,7 +1131,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
       }
       setNoteText('');
       setEditingNote(null);
-      await onRefresh(isNew ? ['caseNotes', 'timeline'] : ['caseNotes']);
+      await onRefresh(['caseNotes']);
     } catch (err) {
       setDetailActionError(formatUserFriendlyError(err, 'تعذّر حفظ الملاحظة. يرجى المحاولة مجدداً.'));
     } finally {
@@ -1214,7 +1214,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
       setFAmount('');
       setFReceipt('');
       setFDesc('');
-      await onRefresh(['financialEntries', 'timeline']);
+      await onRefresh(['financialEntries']);
     } catch (err) {
       setSubFormError(formatUserFriendlyError(err, 'تعذّر حفظ القيد المالي. يرجى المحاولة مجدداً.'));
     } finally {
@@ -1711,6 +1711,46 @@ export const CasesView: React.FC<CasesViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {user.role !== 'accountant' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const primaryClient = data.clients.find((c) => c.id === currentCase.clientId);
+                    const nextHearing = caseRelated.hearings
+                      .filter((h) => h.status === 'scheduled' && h.hearingDate >= todayIso())
+                      .sort((a, b) => a.hearingDate.localeCompare(b.hearingDate))[0];
+                    const latestProc = caseRelated.procedures[0];
+                    const lines: string[] = [
+                      `السلام عليكم ${primaryClient?.fullName || currentCase.clientNameSnapshot || 'موكلنا الكريم'}،`,
+                      `نحيطكم علماً بآخر مستجدات ملفكم القانوني:`,
+                      `• رقم القضية: ${currentCase.caseNumber}`,
+                      `• المحكمة: ${currentCase.courtName}`,
+                      `• حالة الملف: ${CASE_STATUS_LABELS[currentCase.status]}`,
+                    ];
+                    if (nextHearing) {
+                      lines.push(
+                        `• موعد الجلسة القادمة: ${nextHearing.hearingDate} الساعة ${nextHearing.hearingTime}${nextHearing.purpose ? ` (${nextHearing.purpose})` : ''}`
+                      );
+                    } else if (currentCase.nextHearingDate) {
+                      lines.push(`• موعد الجلسة القادمة: ${currentCase.nextHearingDate}`);
+                    }
+                    if (latestProc) {
+                      lines.push(`• آخر إجراء مسجّل: ${latestProc.title}`);
+                    }
+                    lines.push('', 'مع خالص التحية والتقدير.');
+                    const url = buildWhatsappReminderUrl({
+                      phone: primaryClient?.phone,
+                      message: lines.join('\n'),
+                    });
+                    window.open(url, '_blank', 'noopener,noreferrer');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors cursor-pointer"
+                  title="إرسال ملخص آمن بحالة القضية للموكل عبر واتساب (بدون ملاحظات سرية)"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  تحديث الموكل (واتساب)
+                </button>
+              )}
               {user.role !== 'accountant' && onOpenMojForCase && (
                 <button
                   type="button"
@@ -2736,7 +2776,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                   'تعذّر نقل القضية إلى سلة المحذوفات وتحديث صلاحيات الوصول على السجلات المرتبطة.'
               );
             }
-            await onRefresh(['cases', 'clients', 'opponents', 'poas']);
+            await onRefresh(['cases']);
           } catch {
             setDeleteTarget(null);
             setPageSyncError('تعذّر إتمام نقل القضية أو تحديث صلاحيات الوصول المرتبطة بها.');

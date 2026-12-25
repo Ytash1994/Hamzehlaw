@@ -277,6 +277,8 @@ interface AppShellProps {
   onRefresh: () => void;
   refreshing: boolean;
   onLogout: () => void;
+  isScreenLocked?: boolean;
+  onEnsureDocumentsLoaded?: () => void;
   children: React.ReactNode;
 }
 
@@ -294,6 +296,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   onRefresh,
   refreshing,
   onLogout,
+  isScreenLocked = false,
+  onEnsureDocumentsLoaded,
   children,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -335,6 +339,19 @@ export const AppShell: React.FC<AppShellProps> = ({
   };
 
   useEffect(() => {
+    if (isScreenLocked) {
+      setSearchOpen(false);
+    }
+  }, [isScreenLocked]);
+
+  useEffect(() => {
+    if (searchOpen && !isScreenLocked) {
+      onEnsureDocumentsLoaded?.();
+    }
+  }, [searchOpen, isScreenLocked, onEnsureDocumentsLoaded]);
+
+  useEffect(() => {
+    if (isScreenLocked) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -346,7 +363,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showIosGuide, mobileMenuOpen]);
+  }, [showIosGuide, mobileMenuOpen, isScreenLocked]);
 
   const toggleSubmenuGroup = (modId: ModuleId) => {
     setExpandedMenus((prev) => ({ ...prev, [modId]: !prev[modId] }));

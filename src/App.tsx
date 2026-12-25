@@ -116,6 +116,7 @@ function AppContent() {
 
   // Track which deferred heavy slices (documents, caseNotes, auditLogs, aiInteractions, invites, backupStatus) have been loaded
   const loadedDeferredRef = useRef<Set<OfficeDataSlice>>(new Set());
+  const sliceSeqRef = useRef<Partial<Record<OfficeDataSlice, number>>>({});
   const timelineStaleRef = useRef(false);
   const lastManualRefreshMsRef = useRef(0);
   const [auditLogsLimit, setAuditLogsLimit] = useState(DEFAULT_AUDIT_LOGS_LIMIT);
@@ -156,6 +157,7 @@ function AppContent() {
       // Load core operational collections immediately; defer documents, caseNotes, audit/AI/invites/backupStatus until opened
       const bundle = await loadOfficeData(profile, { includeDeferred: false });
       loadedDeferredRef.current.clear();
+      sliceSeqRef.current = {};
       timelineStaleRef.current = false;
       setAuditLogsLimit(DEFAULT_AUDIT_LOGS_LIMIT);
       setData(bundle);
@@ -170,12 +172,27 @@ function AppContent() {
       slices: readonly OfficeDataSlice[],
       options?: { auditLogsLimit?: number; silent?: boolean }
     ) => {
+      const seqBySlice: Partial<Record<OfficeDataSlice, number>> = {};
+      for (const s of slices) {
+        const nextSeq = (sliceSeqRef.current[s] ?? 0) + 1;
+        sliceSeqRef.current[s] = nextSeq;
+        seqBySlice[s] = nextSeq;
+      }
       if (!options?.silent) setLoadingData(true);
       try {
         const partial = await loadOfficeDataSlices(profile, slices, {
           auditLogsLimit: options?.auditLogsLimit ?? auditLogsLimitRef.current,
         });
-        setData((prev) => ({ ...prev, ...partial }));
+        // Merge only slices whose sequence number is still the latest (prevents stale overwrites)
+        setData((prev) => {
+          const next = { ...prev };
+          for (const s of slices) {
+            if (sliceSeqRef.current[s] === seqBySlice[s] && s in partial) {
+              (next as Record<string, unknown>)[s] = (partial as Record<string, unknown>)[s];
+            }
+          }
+          return next;
+        });
         for (const s of slices) {
           if (
             s === 'documents' ||
@@ -208,6 +225,11 @@ function AppContent() {
     },
     []
   );
+
+  const handleEnsureDocumentsLoaded = useCallback(() => {
+    if (!userProfile || loadedDeferredRef.current.has('documents')) return;
+    void refreshOfficeSlices(userProfile, ['documents'], { silent: true }).catch(() => {});
+  }, [userProfile, refreshOfficeSlices]);
 
   // Lazily fetch heavy deferred collections ONLY when the user navigates to their screen
   useEffect(() => {
@@ -264,19 +286,35 @@ function AppContent() {
     }
     if (needed.length === 0) return;
 
+    const seqBySlice: Partial<Record<OfficeDataSlice, number>> = {};
+    for (const s of needed) {
+      const nextSeq = (sliceSeqRef.current[s] ?? 0) + 1;
+      sliceSeqRef.current[s] = nextSeq;
+      seqBySlice[s] = nextSeq;
+    }
+
     let cancelled = false;
     setLoadingDeferred(true);
     void loadOfficeDataSlices(userProfile, needed, { auditLogsLimit })
       .then((partial) => {
         if (cancelled) return;
         for (const s of needed) {
+          if (sliceSeqRef.current[s] !== seqBySlice[s]) continue;
           if (s === 'timeline') {
             timelineStaleRef.current = false;
           } else {
             loadedDeferredRef.current.add(s);
           }
         }
-        setData((prev) => ({ ...prev, ...partial }));
+        setData((prev) => {
+          const next = { ...prev };
+          for (const s of needed) {
+            if (sliceSeqRef.current[s] === seqBySlice[s] && s in partial) {
+              (next as Record<string, unknown>)[s] = (partial as Record<string, unknown>)[s];
+            }
+          }
+          return next;
+        });
       })
       .catch(() => {})
       .finally(() => {
@@ -439,6 +477,12 @@ function AppContent() {
   const handleAuthenticatedUser = useCallback(
     async (fbUser: User | null) => {
       if (!fbUser) {
+        try {
+          window.localStorage.removeItem('hamzehlaw_moj_doc_studio_draft_v1');
+          window.localStorage.removeItem('hamzehlaw_moj_contract_draft_v1');
+        } catch {
+          // Ignore storage access errors
+        }
         setUserProfile(null);
         setData(EMPTY_BUNDLE);
         setAutoBackupBanner(null);
@@ -448,6 +492,7 @@ function AppContent() {
         autoBackupCheckedUidRef.current = null;
         approvedAmmanDateRef.current = null;
         loadedDeferredRef.current.clear();
+        sliceSeqRef.current = {};
         timelineStaleRef.current = false;
         setAuthReady(true);
         return;
@@ -544,6 +589,12 @@ function AppContent() {
   };
 
   const performLogout = async () => {
+    try {
+      window.localStorage.removeItem('hamzehlaw_moj_doc_studio_draft_v1');
+      window.localStorage.removeItem('hamzehlaw_moj_contract_draft_v1');
+    } catch {
+      // Ignore storage errors
+    }
     await signOut(auth);
     setUserProfile(null);
     setData(EMPTY_BUNDLE);
@@ -554,6 +605,7 @@ function AppContent() {
     setHasUnsavedDraft(false);
     setPendingNavAction(null);
     loadedDeferredRef.current.clear();
+    sliceSeqRef.current = {};
     timelineStaleRef.current = false;
     autoBackupCheckedUidRef.current = null;
   };
@@ -615,16 +667,20 @@ function AppContent() {
 
   const handleOpenAiForCase = (caseId: string) => {
     if (!canAccessModule(userProfile, 'ai_assistant')) return;
-    setAiPreloadCaseId(caseId);
-    setAiPreloadDoc(null);
-    setActiveModule('ai_assistant');
+    runWithUnsavedGuard(() => {
+      setAiPreloadCaseId(caseId);
+      setAiPreloadDoc(null);
+      setActiveModule('ai_assistant');
+    });
   };
 
   const handleSendDocumentToAi = (docItem: LegalDocument) => {
     if (!canAccessModule(userProfile, 'ai_assistant')) return;
-    setAiPreloadDoc(docItem);
-    setAiPreloadCaseId(null);
-    setActiveModule('ai_assistant');
+    runWithUnsavedGuard(() => {
+      setAiPreloadDoc(docItem);
+      setAiPreloadCaseId(null);
+      setActiveModule('ai_assistant');
+    });
   };
 
   const handleOpenMojForCase = (caseId: string) => {
@@ -695,70 +751,70 @@ function AppContent() {
     await refreshOfficeSlices(userProfile, ['auditLogs'], { auditLogsLimit: nextLimit });
   };
 
-  // When Privacy Auto-Lock is active, unmount the entire AppShell so no sensitive DOM,
-  // Ctrl+K search, Tab focus, screen-reader content, or Ctrl+P print can expose client data.
-  if (isScreenLocked) {
-    return (
-      <div
-        className="min-h-screen w-full bg-[#1E1918] flex items-center justify-center p-4"
-        dir="rtl"
-        role="dialog"
-        aria-modal="true"
-        aria-label="قفل الشاشة التلقائي لحماية الخصوصية"
-      >
-        <div className="clay-card max-w-md w-full p-6 text-center space-y-4">
-          <div className="w-14 h-14 mx-auto rounded-2xl bg-[#9E4735]/15 text-[#9E4735] dark:text-[#DF8671] flex items-center justify-center">
-            <Lock className="w-7 h-7" />
-          </div>
-          <div className="space-y-1.5">
-            <h2 className="text-lg font-bold text-[#2C2422] dark:text-[#F5EDE4]">
-              تم قفل الشاشة تلقائياً لحماية سرية الملفات
-            </h2>
-            <p className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] leading-relaxed">
-              لم يُسجّل أي نشاط لمدة 15 دقيقة. حفاظاً على خصوصية الموكلين والقضايا، تم إخفاء محتوى الشاشة بالكامل ومنع الطباعة أو البحث مؤقتاً.
-            </p>
-            <p className="text-xs font-semibold text-[#9E4735] dark:text-[#DF8671]">
-              المستخدم الحالي: {userProfile.fullName}
-            </p>
-          </div>
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-2 pt-2">
-            <button
-              type="button"
-              autoFocus
-              onClick={() => setIsScreenLocked(false)}
-              className="w-full sm:w-auto px-5 py-2.5 text-xs font-semibold clay-btn-primary rounded-xl cursor-pointer"
-            >
-              متابعة العمل (إلغاء القفل)
-            </button>
-            <button
-              type="button"
-              onClick={() => void performLogout()}
-              className="w-full sm:w-auto px-4 py-2.5 text-xs font-semibold clay-btn-secondary rounded-xl cursor-pointer"
-            >
-              تسجيل الخروج
-            </button>
+  return (
+    <>
+      {isScreenLocked && (
+        <div
+          className="fixed inset-0 z-[100] bg-[#1E1918] flex items-center justify-center p-4"
+          dir="rtl"
+          role="dialog"
+          aria-modal="true"
+          aria-label="قفل الشاشة التلقائي لحماية الخصوصية"
+        >
+          <div className="clay-card max-w-md w-full p-6 text-center space-y-4">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-[#9E4735]/15 text-[#9E4735] dark:text-[#DF8671] flex items-center justify-center">
+              <Lock className="w-7 h-7" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-lg font-bold text-[#2C2422] dark:text-[#F5EDE4]">
+                تم قفل الشاشة تلقائياً لحماية سرية الملفات
+              </h2>
+              <p className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] leading-relaxed">
+                لم يُسجّل أي نشاط لمدة 15 دقيقة. تم إخفاء محتوى الشاشة ومنع البحث والطباعة مؤقتاً مع الاحتفاظ بأي نموذج كنت تعمل عليه دون فقدان.
+              </p>
+              <p className="text-xs font-semibold text-[#9E4735] dark:text-[#DF8671]">
+                المستخدم الحالي: {userProfile.fullName}
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-2 pt-2">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setIsScreenLocked(false)}
+                className="w-full sm:w-auto px-5 py-2.5 text-xs font-semibold clay-btn-primary rounded-xl cursor-pointer"
+              >
+                متابعة العمل (إلغاء القفل)
+              </button>
+              <button
+                type="button"
+                onClick={() => void performLogout()}
+                className="w-full sm:w-auto px-4 py-2.5 text-xs font-semibold clay-btn-secondary rounded-xl cursor-pointer"
+              >
+                تسجيل الخروج
+              </button>
+            </div>
           </div>
         </div>
-      </div>
-    );
-  }
+      )}
 
-  return (
-    <AppShell
-      activeModule={effectiveModule}
-      activeSubmenuKey={activeSubmenuKey}
-      onSelectModule={handleSelectModule}
-      onOpenCase={handleOpenCase}
-      breadcrumbSub={effectiveModule === 'cases' && activeCase ? `قضية رقم ${activeCase.caseNumber}` : undefined}
-      user={userProfile}
-      data={data}
-      officeName={officeName}
-      darkMode={darkMode}
-      onToggleDark={() => setDarkMode((d) => !d)}
-      onRefresh={() => void handleTopBarRefresh()}
-      refreshing={loadingData || loadingDeferred}
-      onLogout={() => handleLogout()}
-    >
+      <div className={isScreenLocked ? 'hidden no-print' : undefined} aria-hidden={isScreenLocked || undefined}>
+        <AppShell
+          activeModule={effectiveModule}
+          activeSubmenuKey={activeSubmenuKey}
+          onSelectModule={handleSelectModule}
+          onOpenCase={handleOpenCase}
+          breadcrumbSub={effectiveModule === 'cases' && activeCase ? `قضية رقم ${activeCase.caseNumber}` : undefined}
+          user={userProfile}
+          data={data}
+          officeName={officeName}
+          darkMode={darkMode}
+          onToggleDark={() => setDarkMode((d) => !d)}
+          onRefresh={() => void handleTopBarRefresh()}
+          refreshing={loadingData || loadingDeferred}
+          onLogout={() => handleLogout()}
+          isScreenLocked={isScreenLocked}
+          onEnsureDocumentsLoaded={handleEnsureDocumentsLoaded}
+        >
       {canManageBackups(userProfile) && autoBackupBanner && !autoBackupDismissed && (
         <div
           className={`mb-4 p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2.5 ${
@@ -984,7 +1040,9 @@ function AppContent() {
         cancelLabel="البقاء وإكمال التعبئة"
         danger
       />
-    </AppShell>
+        </AppShell>
+      </div>
+    </>
   );
 }
 

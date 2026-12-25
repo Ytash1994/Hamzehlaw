@@ -283,17 +283,40 @@ export function computeUnifiedFinancialTotals(
 }
 
 /**
- * Triggers isolated printing of a single printable sheet (receipt or client account statement)
- * without printing the background page or modals.
+ * Triggers isolated multi-page printing of a single printable sheet (receipt, client statement,
+ * court roll, or legal pleading) by cloning `.print-sheet-target` directly onto `document.body`
+ * so modal `position: fixed` / `overflow: hidden` ancestors never clip Page 2+.
  */
 export function triggerIsolatedPrint(): void {
+  const existing = document.getElementById('isolated-print-root');
+  if (existing) existing.remove();
+
+  const targets = document.querySelectorAll<HTMLElement>('.print-sheet-target');
+  const source = targets.length > 0 ? targets[targets.length - 1] : null;
+  let host: HTMLDivElement | null = null;
+  if (source) {
+    host = document.createElement('div');
+    host.id = 'isolated-print-root';
+    host.setAttribute('dir', source.getAttribute('dir') || 'rtl');
+    const clone = source.cloneNode(true) as HTMLElement;
+    clone.classList.remove('hidden');
+    clone.querySelectorAll('.no-print').forEach((el) => el.remove());
+    host.appendChild(clone);
+    document.body.appendChild(host);
+  }
+
   document.body.classList.add('printing-sheet');
+  let cleaned = false;
   const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
     document.body.classList.remove('printing-sheet');
+    const node = document.getElementById('isolated-print-root');
+    if (node) node.remove();
     window.removeEventListener('afterprint', cleanup);
   };
   window.addEventListener('afterprint', cleanup);
   window.print();
   // Fallback cleanup in case afterprint doesn't fire in some iframe environments
-  setTimeout(cleanup, 1500);
+  setTimeout(cleanup, 3000);
 }

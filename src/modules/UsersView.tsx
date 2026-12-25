@@ -400,7 +400,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ user, data, onRefresh }) =
     setRecipientUid(defaultRecipient?.uid ?? '');
 
     try {
-      const inv = await loadUserOffboardingInventory(user, u.uid);
+      const inv = await loadUserOffboardingInventory(user, u.uid, undefined, data);
       if (deleteRequestSeqRef.current !== reqSeq) return;
       setOffboardingInventory(inv);
     } catch (err) {

@@ -153,27 +153,29 @@ export function DocStudioView({
       const parsedYear =
         caseParts[1] || foundCase.registrationDate?.slice(0, 4) || String(new Date().getFullYear());
 
-      setInput((prev) => ({
-        ...prev,
-        courtName: foundCase.courtName || prev.courtName,
-        caseNumber: parsedNum,
-        caseYear: parsedYear,
-        claimAmountJod: foundCase.claimAmountJod ?? prev.claimAmountJod,
-        primaryPartyName: client?.fullName || foundCase.clientNameSnapshot || prev.primaryPartyName,
-        primaryPartyId: client?.nationalOrCommercialId || prev.primaryPartyId,
-        primaryPartyAddress:
-          [client?.address, client?.city].filter(Boolean).join(' — ') || prev.primaryPartyAddress,
-        opposingPartyName:
-          opponent?.fullName || foundCase.opponentNamesSnapshot?.[0] || prev.opposingPartyName,
-        opposingPartyId: opponent?.nationalOrCommercialId || prev.opposingPartyId,
-        opposingPartyAddress: opponent?.address || prev.opposingPartyAddress,
-        lawyerName: foundCase.assignedLawyerName || officeUser?.fullName || prev.lawyerName,
-        poaNumber: poa?.poaNumber || prev.poaNumber,
-        subjectTitle: foundCase.title || prev.subjectTitle,
-        factsText: foundCase.factsSummary || prev.factsText,
-        judgmentDate: latestJudgment?.issueDate || prev.judgmentDate,
-        appealDays: foundCase.courtLevel === 'first_instance' ? 30 : 10,
-      }));
+      setInput((prev) => {
+        const fresh = createEmptyDraftInput(prev.track);
+        return {
+          ...fresh,
+          courtName: foundCase.courtName || fresh.courtName,
+          caseNumber: parsedNum,
+          caseYear: parsedYear,
+          claimAmountJod: foundCase.claimAmountJod ?? fresh.claimAmountJod,
+          primaryPartyName: client?.fullName || foundCase.clientNameSnapshot || '',
+          primaryPartyId: client?.nationalOrCommercialId || '',
+          primaryPartyAddress: [client?.address, client?.city].filter(Boolean).join(' — '),
+          opposingPartyName: opponent?.fullName || foundCase.opponentNamesSnapshot?.[0] || '',
+          opposingPartyId: opponent?.nationalOrCommercialId || '',
+          opposingPartyAddress: opponent?.address || '',
+          lawyerName: foundCase.assignedLawyerName || officeUser?.fullName || '',
+          poaNumber: poa?.poaNumber || '',
+          subjectTitle: foundCase.title || '',
+          factsText: foundCase.factsSummary || '',
+          judgmentDate: latestJudgment?.issueDate || '',
+          appealDays: foundCase.courtLevel === 'first_instance' ? 30 : 10,
+        };
+      });
+      setPreviousDraftText(null);
       setManualEdited(false);
       setAiAssisted(false);
     },
@@ -192,18 +194,35 @@ export function DocStudioView({
     if (!preloadedInput) return;
     setInput((prev) => {
       const nextTrack = preloadedInput.track ?? prev.track;
+      const fresh = createEmptyDraftInput(nextTrack);
       return {
-        ...prev,
+        ...fresh,
         ...preloadedInput,
         track: nextTrack,
         primaryPartyRole:
           preloadedInput.primaryPartyRole ?? MOJ_SERVICE_TRACK_META[nextTrack].defaultPartyRole,
       };
     });
+    setPreviousDraftText(null);
     setManualEdited(false);
     setAiAssisted(false);
     onClearPreload?.();
   }, [preloadedInput, onClearPreload]);
+
+  const handleResetDraft = () => {
+    const fresh = createEmptyDraftInput(input.track);
+    setInput(fresh);
+    setDraftText(generateOfficialJordanianDraft(fresh));
+    setSelectedOfficeCaseId('');
+    setPreviousDraftText(null);
+    setManualEdited(false);
+    setAiAssisted(false);
+    try {
+      window.localStorage.removeItem(DOC_STUDIO_DRAFT_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   // Keep draft synced automatically unless user started hand-editing the left-side document
   useEffect(() => {
@@ -886,6 +905,16 @@ export function DocStudioView({
                   تراجع عن التحسين
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={handleResetDraft}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs clay-btn-secondary rounded-xl cursor-pointer"
+                title="مسح المسودة الحالية والبدء من جديد"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                بدء جديد
+              </button>
 
               {manualEdited && (
                 <button

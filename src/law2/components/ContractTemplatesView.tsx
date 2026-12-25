@@ -459,6 +459,36 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({ us
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
+                onClick={() => {
+                  const fresh = createEmptyContractDraft(input.templateId);
+                  setInput({
+                    ...fresh,
+                    officeName: data.settings?.officeName || fresh.officeName,
+                    city: data.settings?.city || fresh.city,
+                    lawyerName: user.fullName || fresh.lawyerName,
+                    barNumber: data.settings?.barAssociationNumber || '',
+                    officePhone: data.settings?.phone || '',
+                    officeAddress: data.settings?.address || fresh.officeAddress,
+                    firstPartyName: data.settings?.officeName || fresh.officeName,
+                    firstPartyAddress: data.settings?.address || fresh.officeAddress,
+                  });
+                  setSelectedClientId('');
+                  setSelectedCaseId('');
+                  setManualEdited(false);
+                  try {
+                    window.localStorage.removeItem(CONTRACT_DRAFT_STORAGE_KEY);
+                  } catch {
+                    // Ignore storage errors
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg clay-recessed text-[#2C2422] dark:text-[#F5EDE4] cursor-pointer"
+                title="مسح المسودة الحالية والبدء من جديد"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                بدء جديد
+              </button>
+              <button
+                type="button"
                 onClick={handleCopy}
                 className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg clay-recessed text-[#2C2422] dark:text-[#F5EDE4] cursor-pointer"
               >

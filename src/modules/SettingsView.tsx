@@ -22,6 +22,8 @@ import { db } from '../lib/firebase';
 import {
   BackupRestorePartialError,
   cleanText,
+  ALL_OFFICE_DATA_SLICES,
+  decryptUserOffboardingArchive,
   formatUserFriendlyError,
   loadRecentBackupRuns,
   logAudit,
@@ -156,6 +158,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [showAdvancedBackup, setShowAdvancedBackup] = useState(false);
+  const [offboardArchiveRaw, setOffboardArchiveRaw] = useState<string | null>(null);
+  const [offboardArchiveFileName, setOffboardArchiveFileName] = useState<string | null>(null);
+  const [offboardArchivePass, setOffboardArchivePass] = useState('');
+  const [offboardArchiveBusy, setOffboardArchiveBusy] = useState(false);
+  const [offboardArchiveError, setOffboardArchiveError] = useState<string | null>(null);
+  const [offboardArchiveDecrypted, setOffboardArchiveDecrypted] = useState<{
+    departingUserName: string;
+    exportedAt: string;
+    totalRecords: number;
+    attachmentsCount: number;
+    prettyJson: string;
+  } | null>(null);
 
   // Trash actions
   const [purgeTarget, setPurgeTarget] = useState<TrashItem | null>(null);
@@ -983,7 +997,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setStatusBanner(
         `اكتملت الاستعادة الكاملة بنجاح: Firestore (${report.createdCount} إنشاء، ${report.mergedCount} دمج، ${report.skippedExistingCount} تخطي، ${report.usersRestored} مستخدمين، ${report.invitesRestored} دعوات) + المرفقات الثنائية (${report.attachmentsReport.importedCount} مستعادة، ${report.attachmentsReport.skippedExistingCount} موجودة).`
       );
-      await Promise.all([onRefresh(), refreshVaultCoverage(), refreshLocalBackupState()]);
+      await Promise.all([onRefresh(ALL_OFFICE_DATA_SLICES), refreshVaultCoverage(), refreshLocalBackupState()]);
     } catch (err) {
       setRestoreConfirmOpen(false);
       setRestorePreviewExpired(false);
@@ -1705,6 +1719,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             {/* CARD 3: Owner-Only Encrypted IndexedDB Binary Attachments Vault */}
             {showAdvancedBackup && (
+            <>
             <div className="clay-card p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
                 <div className="flex items-center gap-2.5">
@@ -1901,6 +1916,129 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* CARD 3B: Owner-Only Encrypted Offboarding Archive Decryptor */}
+            <div className="clay-card p-5 space-y-4">
+              <div className="flex items-center gap-2.5 border-b border-slate-100 dark:border-slate-800 pb-3">
+                <FolderArchive className="w-5 h-5 text-[#9E4735] dark:text-[#DF8671]" />
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                    فتح وفك تشفير أرشيف عضو سابق (.enc.json)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    لفحص واستخراج بيانات أرشيف عضو تم حذفه سابقاً باستخدام نفس كلمة مرور التشفير
+                  </p>
+                </div>
+              </div>
+
+              {offboardArchiveError && (
+                <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+                  {offboardArchiveError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className={labelClass}>ملف أرشيف العضو المشفّر (.enc.json)</label>
+                  <input
+                    type="file"
+                    accept="application/json,.json,.enc.json"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      setOffboardArchiveError(null);
+                      setOffboardArchiveDecrypted(null);
+                      if (!file) {
+                        setOffboardArchiveRaw(null);
+                        setOffboardArchiveFileName(null);
+                        return;
+                      }
+                      setOffboardArchiveFileName(file.name);
+                      void file.text().then(setOffboardArchiveRaw);
+                    }}
+                    className="block w-full text-xs text-slate-600 dark:text-slate-300 file:ml-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-200 dark:file:bg-slate-800 file:text-slate-900 dark:file:text-slate-100 cursor-pointer"
+                  />
+                  {offboardArchiveFileName && (
+                    <div className="text-[11px] text-slate-500 mt-1">الملف: {offboardArchiveFileName}</div>
+                  )}
+                </div>
+                <div>
+                  <label className={labelClass}>كلمة مرور فك التشفير</label>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={offboardArchivePass}
+                    onChange={(e) => setOffboardArchivePass(e.target.value)}
+                    placeholder="أدخل كلمة مرور الأرشيف (12 حرفاً فأكثر)..."
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!offboardArchiveRaw || offboardArchivePass.trim().length < 12 || offboardArchiveBusy}
+                  onClick={async () => {
+                    if (!offboardArchiveRaw) return;
+                    setOffboardArchiveBusy(true);
+                    setOffboardArchiveError(null);
+                    try {
+                      const res = await decryptUserOffboardingArchive(offboardArchiveRaw, offboardArchivePass);
+                      setOffboardArchiveDecrypted({
+                        departingUserName: res.departingUserName,
+                        exportedAt: res.exportedAt,
+                        totalRecords: res.totalRecords,
+                        attachmentsCount: res.attachmentsCount,
+                        prettyJson: res.prettyJson,
+                      });
+                    } catch (err) {
+                      setOffboardArchiveError(
+                        err instanceof Error ? err.message : 'تعذّر فك تشفير أرشيف العضو.'
+                      );
+                    } finally {
+                      setOffboardArchiveBusy(false);
+                    }
+                  }}
+                  className="px-4 py-2 text-xs font-semibold clay-btn-primary rounded-lg cursor-pointer disabled:opacity-40"
+                >
+                  {offboardArchiveBusy ? 'جارٍ فك التشفير...' : 'فك التشفير ومعاينة الأرشيف'}
+                </button>
+
+                {offboardArchiveDecrypted && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const blob = new Blob([offboardArchiveDecrypted.prettyJson], {
+                        type: 'application/json;charset=utf-8',
+                      });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `decrypted_${offboardArchiveFileName?.replace(/\.enc\.json$/i, '.json') || 'archive.json'}`;
+                      a.click();
+                      setTimeout(() => URL.revokeObjectURL(url), 5000);
+                    }}
+                    className="px-4 py-2 text-xs font-semibold rounded-lg border border-emerald-700 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 cursor-pointer"
+                  >
+                    تنزيل النسخة المقروءة (.json)
+                  </button>
+                )}
+              </div>
+
+              {offboardArchiveDecrypted && (
+                <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-900 text-xs space-y-1">
+                  <div className="font-bold text-emerald-900 dark:text-emerald-200">
+                    تم فك التشفير بنجاح — أرشيف العضو: {offboardArchiveDecrypted.departingUserName}
+                  </div>
+                  <div className="text-[11px] text-emerald-800 dark:text-emerald-300">
+                    إجمالي السجلات: <strong>{offboardArchiveDecrypted.totalRecords}</strong> · المرفقات المحلية:{' '}
+                    <strong>{offboardArchiveDecrypted.attachmentsCount}</strong> · تاريخ التصدير:{' '}
+                    <span className="font-mono">{offboardArchiveDecrypted.exportedAt.slice(0, 10)}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+            </>
             )}
 
             {/* CARD 4: Separate Owner-Only Guided Restore */}
