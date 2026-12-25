@@ -226,9 +226,28 @@ function AppContent() {
     []
   );
 
+  // Capture-phase keyboard guard while privacy-locked so Escape/Ctrl+K/Ctrl+P never reach hidden modals
+  useEffect(() => {
+    if (!isScreenLocked) return;
+    const blockKeysWhileLocked = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if (key === 'escape' || ((e.ctrlKey || e.metaKey) && (key === 'k' || key === 'p'))) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    };
+    window.addEventListener('keydown', blockKeysWhileLocked, true);
+    return () => window.removeEventListener('keydown', blockKeysWhileLocked, true);
+  }, [isScreenLocked]);
+
   const handleEnsureDocumentsLoaded = useCallback(() => {
     if (!userProfile || loadedDeferredRef.current.has('documents')) return;
     void refreshOfficeSlices(userProfile, ['documents'], { silent: true }).catch(() => {});
+  }, [userProfile, refreshOfficeSlices]);
+
+  const handleEnsureTimelineFresh = useCallback(() => {
+    if (!userProfile || !timelineStaleRef.current) return;
+    void refreshOfficeSlices(userProfile, ['timeline'], { silent: true }).catch(() => {});
   }, [userProfile, refreshOfficeSlices]);
 
   // Lazily fetch heavy deferred collections ONLY when the user navigates to their screen
@@ -911,6 +930,7 @@ function AppContent() {
             onOpenMojForCase={handleOpenMojForCase}
             onUnsavedDraftChange={setHasUnsavedDraft}
             discardDraftNonce={discardDraftNonce}
+            onEnsureTimelineFresh={handleEnsureTimelineFresh}
             navIntent={navIntent}
             navIntentNonce={navIntentNonce}
           />

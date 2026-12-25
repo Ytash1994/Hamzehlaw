@@ -23,6 +23,8 @@ import {
   X,
   AlertTriangle,
   MessageCircle,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { buildWhatsappReminderUrl } from '../lib/calendarAndWhatsapp';
 import type {
@@ -99,6 +101,7 @@ import {
   canAddCourtExpense,
   canCreateCase,
   canCreateClient,
+  canEditClient,
   canManageFinances,
   canManagePoas,
   canSoftDelete,
@@ -132,6 +135,7 @@ interface CasesViewProps {
   onOpenMojForCase?: (caseId: string) => void;
   onUnsavedDraftChange?: (dirty: boolean) => void;
   discardDraftNonce?: number;
+  onEnsureTimelineFresh?: () => void;
   navIntent?: ModuleNavigationOptions | null;
   navIntentNonce?: number;
 }
@@ -156,6 +160,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
   onOpenMojForCase,
   onUnsavedDraftChange,
   discardDraftNonce = 0,
+  onEnsureTimelineFresh,
   navIntent,
   navIntentNonce = 0,
 }) => {
@@ -163,6 +168,13 @@ export const CasesView: React.FC<CasesViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [activeTab, setActiveTab] = useState<CaseTab>('overview');
+  const [copiedCaseCard, setCopiedCaseCard] = useState(false);
+
+  React.useEffect(() => {
+    if (activeTab === 'timeline' && selectedCaseId) {
+      onEnsureTimelineFresh?.();
+    }
+  }, [activeTab, selectedCaseId, onEnsureTimelineFresh]);
 
   // Case Create / Edit Modal
   const [caseModalOpen, setCaseModalOpen] = useState(false);
@@ -1711,6 +1723,57 @@ export const CasesView: React.FC<CasesViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={async () => {
+                  const primaryClient = data.clients.find((c) => c.id === currentCase.clientId);
+                  const allClientNames = [
+                    primaryClient?.fullName || currentCase.clientNameSnapshot || '—',
+                    ...(currentCase.additionalClientNamesSnapshot ?? []),
+                  ].filter(Boolean);
+                  const opponentNames = currentCase.opponentNamesSnapshot?.length
+                    ? currentCase.opponentNamesSnapshot.join('، ')
+                    : '—';
+                  const nextHearing = caseRelated.hearings
+                    .filter((h) => h.status === 'scheduled' && h.hearingDate >= todayIso())
+                    .sort((a, b) => a.hearingDate.localeCompare(b.hearingDate))[0];
+                  const cardLines = [
+                    `بطاقة القضية: ${currentCase.caseNumber}`,
+                    `الموضوع: ${currentCase.title}`,
+                    `المحكمة: ${currentCase.courtName}${currentCase.chamberName ? ` (${currentCase.chamberName})` : ''}`,
+                    `الموكل: ${allClientNames.join('، ')}`,
+                    `الخصم: ${opponentNames}`,
+                    `المحامي المسؤول: ${currentCase.assignedLawyerName || '—'}`,
+                    `الحالة: ${CASE_STATUS_LABELS[currentCase.status]}`,
+                    nextHearing
+                      ? `الجلسة القادمة: ${nextHearing.hearingDate} الساعة ${nextHearing.hearingTime}`
+                      : currentCase.nextHearingDate
+                        ? `الجلسة القادمة: ${currentCase.nextHearingDate}`
+                        : null,
+                  ].filter(Boolean);
+                  try {
+                    await navigator.clipboard.writeText(cardLines.join('\n'));
+                    setCopiedCaseCard(true);
+                    setTimeout(() => setCopiedCaseCard(false), 2000);
+                  } catch {
+                    // Clipboard unavailable
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium clay-btn-secondary rounded-xl cursor-pointer"
+                title="نسخ ملخص بطاقة القضية (رقم الدعوى، المحكمة، الأطراف، الجلسة القادمة)"
+              >
+                {copiedCaseCard ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    تم النسخ
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    نسخ البطاقة
+                  </>
+                )}
+              </button>
               {user.role !== 'accountant' && (
                 <button
                   type="button"
@@ -1786,6 +1849,66 @@ export const CasesView: React.FC<CasesViewProps> = ({
               )}
             </div>
           </div>
+
+          {/* Gentle non-intrusive missing-info hints (optional fields) */}
+          {(() => {
+            if (user.role === 'accountant') return null;
+            const primaryClient = data.clients.find((c) => c.id === currentCase.clientId && !c.isDeleted);
+            const missingPoa = !currentCase.poaId;
+            const missingPhone = Boolean(primaryClient && !primaryClient.phone?.trim());
+            const missingNatId = Boolean(primaryClient && !primaryClient.nationalOrCommercialId?.trim());
+            if (!missingPoa && !missingPhone && !missingNatId) return null;
+            const canEditThisCase =
+              user.role === 'owner' ||
+              (['senior_lawyer', 'second_lawyer'].includes(user.role) && user.scope === 'all_office');
+            return (
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-amber-200/50 dark:border-amber-900/40 text-[11px] text-amber-800 dark:text-amber-300">
+                <span className="font-semibold">ملاحظات إكمال سريعة (اختيارية):</span>
+                {missingPoa && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60">
+                    لم تُربط وكالة بعد
+                    {canEditThisCase && (
+                      <button
+                        type="button"
+                        onClick={() => openEditCase(currentCase)}
+                        className="underline font-bold cursor-pointer"
+                      >
+                        ربط وكالة
+                      </button>
+                    )}
+                  </span>
+                )}
+                {missingPhone && primaryClient && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60">
+                    ينقص الموكل رقم هاتف للواتساب
+                    {canEditClient(user) && (
+                      <button
+                        type="button"
+                        onClick={() => setQuickEditClient(primaryClient)}
+                        className="underline font-bold cursor-pointer"
+                      >
+                        إضافة هاتف
+                      </button>
+                    )}
+                  </span>
+                )}
+                {missingNatId && !missingPhone && primaryClient && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60">
+                    الرقم الوطني للموكل غير مسجّل
+                    {canEditClient(user) && (
+                      <button
+                        type="button"
+                        onClick={() => setQuickEditClient(primaryClient)}
+                        className="underline font-bold cursor-pointer"
+                      >
+                        إكمال
+                      </button>
+                    )}
+                  </span>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Tabs */}
           <div className="flex items-center gap-1 overflow-x-auto pt-2 border-t border-slate-100 dark:border-slate-800">

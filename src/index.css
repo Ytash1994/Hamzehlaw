@@ -181,6 +181,10 @@
   }
 }
 
+#isolated-print-root {
+  display: none;
+}
+
 @media print {
   .no-print {
     display: none !important;
