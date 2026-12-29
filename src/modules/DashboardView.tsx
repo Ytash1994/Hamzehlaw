@@ -16,7 +16,9 @@ import {
 import type { ModuleId, ModuleNavigationOptions, OfficeDataBundle, UserProfile } from '../types/legal';
 import {
   CASE_STATUS_LABELS,
+  formatIsoDate,
   formatJod,
+  formatLongDate,
   formatTimestamp,
   PROCEDURE_TYPE_LABELS,
   TASK_PRIORITY_LABELS,
@@ -25,6 +27,7 @@ import {
 } from '../lib/jordanCatalog';
 import { computeUnifiedFinancialTotals, triggerIsolatedPrint } from '../lib/exportUtils';
 import { buildWhatsappReminderUrl } from '../lib/calendarAndWhatsapp';
+import { useCalendarMode } from '../hooks/useCalendarMode';
 import {
   canAccessModule,
   canAddCourtExpense,
@@ -86,6 +89,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenCase,
 }) => {
   const today = todayIso();
+  const [calendarMode] = useCalendarMode();
 
   const metrics = useMemo(() => {
     const activeCases = data.cases.filter(
@@ -355,12 +359,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const handleSendMorningDigestWhatsapp = () => {
     const officeName = data.settings?.officeName || 'مكتب المحاماة';
-    const todayLabel = new Date().toLocaleDateString('ar-JO', {
-      weekday: 'long',
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    });
+    const todayLabel = formatLongDate(new Date(), calendarMode);
     const criticalDeadlines = metrics.statutoryDeadlineAlerts.filter((a) => a.daysLeft <= 3);
     const urgentPoas = metrics.expiringPoas.filter((p) => p.daysLeft <= 7);
     const urgentTasks = metrics.urgentMorningTasks;
@@ -395,7 +394,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             : a.daysLeft === 0
               ? 'ينتهي اليوم'
               : `متبقي ${a.daysLeft} يوم`;
-        lines.push(`• قضية ${a.caseNumber}: ${a.title} (${timing} — ${a.dueDate})`);
+        lines.push(`• قضية ${a.caseNumber}: ${a.title} (${timing} — ${formatIsoDate(a.dueDate, calendarMode)})`);
       });
     }
 
@@ -417,7 +416,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       lines.push('');
       lines.push(`✅ *مهام عاجلة لليوم (${urgentTasks.length}):*`);
       urgentTasks.slice(0, 5).forEach((t) => {
-        lines.push(`• ${t.title}${t.dueDate ? ` (${t.dueDate})` : ''}`);
+        lines.push(`• ${t.title}${t.dueDate ? ` (${formatIsoDate(t.dueDate, calendarMode)})` : ''}`);
       });
     }
 
@@ -433,9 +432,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <h1 className="text-xl sm:text-2xl font-bold text-[#2C2422] dark:text-[#F5EDE4]">
             مرحباً، {user.fullName}
           </h1>
-          <p className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] mt-1">
+          <p className="text-xs text-[#574843] dark:text-[#C7B8B0] mt-1">
             {data.settings?.officeName || 'مكتب المحامي حمزه الشرعة'} ·{' '}
-            {new Date().toLocaleDateString('ar-JO', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+            {formatLongDate(new Date(), calendarMode)}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -526,7 +525,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   className="text-right p-3 rounded-xl bg-white/90 dark:bg-[#1E1918]/90 border border-red-200/70 dark:border-red-900/50 hover:border-red-400 transition-colors cursor-pointer flex flex-col gap-1.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-mono font-semibold text-[#6E5F5A] dark:text-[#C5B3AA]">
+                    <span className="text-[11px] font-mono font-semibold text-[#574843] dark:text-[#C7B8B0]">
                       قضية {alert.caseNumber}
                     </span>
                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${badgeClass}`}>
@@ -536,9 +535,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div className="text-xs font-semibold text-[#2C2422] dark:text-[#F5EDE4] line-clamp-1">
                     {alert.title}
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-[#7A6B65] dark:text-[#B6A69E]">
+                  <div className="flex items-center justify-between text-[11px] text-[#574843] dark:text-[#C7B8B0]">
                     <span>{alert.source === 'appeal' ? 'موعد طعن / استئناف' : 'مدة قانونية حتمية'}</span>
-                    <span className="font-mono">{alert.dueDate}</span>
+                    <span className="tabular-nums">{formatIsoDate(alert.dueDate, calendarMode)}</span>
                   </div>
                 </button>
               );
@@ -602,7 +601,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   className="text-right p-3 rounded-xl bg-white/90 dark:bg-[#1E1918]/90 border border-amber-200/70 dark:border-amber-900/50 hover:border-amber-400 transition-colors cursor-pointer flex flex-col gap-1.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-mono font-semibold text-[#6E5F5A] dark:text-[#C5B3AA]">
+                    <span className="text-[11px] font-mono font-semibold text-[#574843] dark:text-[#C7B8B0]">
                       وكالة {poa.poaNumber}
                     </span>
                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${badgeClass}`}>
@@ -612,7 +611,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div className="text-xs font-semibold text-[#2C2422] dark:text-[#F5EDE4] line-clamp-1">
                     {poa.clientNameSnapshot || 'موكل غير محدد'}
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-[#7A6B65] dark:text-[#B6A69E]">
+                  <div className="flex items-center justify-between text-[11px] text-[#574843] dark:text-[#C7B8B0]">
                     <span>
                       {poa.poaType === 'general'
                         ? 'وكالة عامة'
@@ -620,7 +619,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           ? 'وكالة خاصة بقضية'
                           : 'وكالة معاملة خاصة'}
                     </span>
-                    <span className="font-mono">{poa.expiryDate}</span>
+                    <span className="tabular-nums">{formatIsoDate(poa.expiryDate, calendarMode)}</span>
                   </div>
                 </button>
               );
@@ -636,7 +635,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <h2 className="text-xs font-bold text-[#5E4E4A] dark:text-[#D5C3B8]">
               الاختصارات السريعة
             </h2>
-            <span className="text-[11px] text-[#8A7770] dark:text-[#A9958C] hidden sm:inline">
+            <span className="text-[11px] text-[#574843] dark:text-[#C7B8B0] hidden sm:inline">
               مرّر المؤشر لمعرفة تفاصيل الاختصار واضغط للانتقال الفوري
             </span>
           </div>
@@ -703,11 +702,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="w-11 h-11 rounded-full clay-seal-badge flex items-center justify-center mb-3">
             <Briefcase className="w-5 h-5" />
           </div>
-          <div className="text-xs font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">القضايا النشطة</div>
+          <div className="text-xs font-semibold text-[#574843] dark:text-[#C7B8B0]">القضايا النشطة</div>
           <div className="mt-1.5 text-3xl font-bold font-mono tabular-nums text-[#2C2422] dark:text-[#F5EDE4]">
             {metrics.activeCasesCount}
           </div>
-          <div className="mt-1.5 text-[11px] text-[#7E6D67] dark:text-[#B6A69E]">
+          <div className="mt-1.5 text-[11px] text-[#574843] dark:text-[#C7B8B0]">
             موكلون نشطون: <span className="font-mono tabular-nums font-semibold">{metrics.activeClientsCount}</span>
           </div>
         </div>
@@ -717,11 +716,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="w-11 h-11 rounded-full clay-bronze-badge flex items-center justify-center mb-3">
               <Calendar className="w-5 h-5" />
             </div>
-            <div className="text-xs font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">جلسات الأسبوع القادم</div>
+            <div className="text-xs font-semibold text-[#574843] dark:text-[#C7B8B0]">جلسات الأسبوع القادم</div>
             <div className="mt-1.5 text-3xl font-bold font-mono tabular-nums text-[#2C2422] dark:text-[#F5EDE4]">
               {metrics.weekHearingsCount}
             </div>
-            <div className="mt-1.5 text-[11px] text-[#7E6D67] dark:text-[#B6A69E]">
+            <div className="mt-1.5 text-[11px] text-[#574843] dark:text-[#C7B8B0]">
               إجمالي المجدولة: <span className="font-mono tabular-nums font-semibold">{metrics.totalScheduledHearingsCount}</span>
             </div>
           </div>
@@ -732,11 +731,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="w-11 h-11 rounded-full clay-seal-badge flex items-center justify-center mb-3">
               <AlertTriangle className="w-5 h-5" />
             </div>
-            <div className="text-xs font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">إجراءات ومواعيد حرجة</div>
+            <div className="text-xs font-semibold text-[#574843] dark:text-[#C7B8B0]">إجراءات ومواعيد حرجة</div>
             <div className="mt-1.5 text-3xl font-bold font-mono tabular-nums text-[#9E4735] dark:text-[#E5937F]">
               {metrics.criticalProceduresCount}
             </div>
-            <div className="mt-1.5 text-[11px] text-[#7E6D67] dark:text-[#B6A69E]">
+            <div className="mt-1.5 text-[11px] text-[#574843] dark:text-[#C7B8B0]">
               مدد طعن أو مواعيد متأخرة
             </div>
           </div>
@@ -746,13 +745,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="w-11 h-11 rounded-full clay-bronze-badge flex items-center justify-center mb-3">
             {showFinancialKpi ? <Banknote className="w-5 h-5" /> : <CheckSquare className="w-5 h-5" />}
           </div>
-          <div className="text-xs font-semibold text-[#6E5F5A] dark:text-[#B6A69E]">
+          <div className="text-xs font-semibold text-[#574843] dark:text-[#C7B8B0]">
             {showFinancialKpi ? 'الأتعاب المستحقة (JOD)' : 'المهام المفتوحة'}
           </div>
           <div className="mt-1.5 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-[#2C2422] dark:text-[#F5EDE4]">
             {showFinancialKpi ? formatJod(metrics.outstandingFees) : metrics.totalOpenTasksCount}
           </div>
-          <div className="mt-1.5 text-[11px] text-[#7E6D67] dark:text-[#B6A69E]">
+          <div className="mt-1.5 text-[11px] text-[#574843] dark:text-[#C7B8B0]">
             {showFinancialKpi ? (
               <>
                 المحصّل: <span className="font-mono tabular-nums font-semibold">{formatJod(metrics.totalPaid)}</span>
@@ -797,7 +796,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
               {metrics.upcomingHearings.length === 0 ? (
-                <div className="p-6 text-center text-xs text-[#6E5F5A] dark:text-[#B6A69E]">
+                <div className="p-6 text-center text-xs text-[#574843] dark:text-[#C7B8B0]">
                   لا توجد جلسات مجدولة قادمة حالياً.
                 </div>
               ) : (
@@ -811,7 +810,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <div className="text-sm font-semibold text-[#2C2422] dark:text-[#F5EDE4] truncate">
                         {h.caseTitleSnapshot || h.purpose}
                       </div>
-                      <div className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] mt-0.5 flex flex-wrap items-center gap-x-2">
+                      <div className="text-xs text-[#574843] dark:text-[#C7B8B0] mt-0.5 flex flex-wrap items-center gap-x-2">
                         <span className="font-mono">{h.caseNumberSnapshot || '—'}</span>
                         <span>·</span>
                         <span>{h.courtNameSnapshot || 'المحكمة'}</span>
@@ -820,10 +819,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       </div>
                     </div>
                     <div className="text-left shrink-0">
-                      <div className="text-xs font-mono tabular-nums font-semibold text-[#9E4735] dark:text-[#DF8671]">
-                        {h.hearingDate}
+                      <div className="text-xs tabular-nums font-semibold text-[#9E4735] dark:text-[#DF8671]">
+                        {formatIsoDate(h.hearingDate, calendarMode)}
                       </div>
-                      <div className="text-[11px] font-mono tabular-nums text-[#6E5F5A] dark:text-[#B6A69E]">
+                      <div className="text-[11px] font-mono tabular-nums text-[#574843] dark:text-[#C7B8B0]">
                         {h.hearingTime}
                       </div>
                     </div>
@@ -841,7 +840,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <h2 className="text-sm font-bold text-[#2C2422] dark:text-[#F5EDE4]">
                 نظرة على النشاط الشهري (آخر 6 أشهر)
               </h2>
-              <p className="text-[11px] text-[#6E5F5A] dark:text-[#B6A69E] mt-0.5">
+              <p className="text-[11px] text-[#574843] dark:text-[#C7B8B0] mt-0.5">
                 توزيع القضايا المفتوحة والجلسات المجدولة فعلياً من سجلات المكتب
               </p>
             </div>
@@ -902,7 +901,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
               {metrics.urgentProcedures.length === 0 ? (
-                <div className="p-6 text-center text-xs text-[#6E5F5A] dark:text-[#B6A69E]">
+                <div className="p-6 text-center text-xs text-[#574843] dark:text-[#C7B8B0]">
                   لا توجد إجراءات قانونية مفتوحة حالياً.
                 </div>
               ) : (
@@ -918,15 +917,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <div className="text-sm font-semibold text-[#2C2422] dark:text-[#F5EDE4] truncate">
                           {p.title}
                         </div>
-                        <div className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] mt-0.5 flex items-center gap-2">
+                        <div className="text-xs text-[#574843] dark:text-[#C7B8B0] mt-0.5 flex items-center gap-2">
                           <span>{PROCEDURE_TYPE_LABELS[p.procedureType]}</span>
                           <span>·</span>
                           <span className="font-mono">{p.caseNumberSnapshot || '—'}</span>
                         </div>
                       </div>
                       <div className="text-left shrink-0 space-y-0.5">
-                        <div className="text-xs font-mono tabular-nums text-[#2C2422] dark:text-[#F5EDE4]">
-                          {p.dueDate}
+                        <div className="text-xs tabular-nums text-[#2C2422] dark:text-[#F5EDE4]">
+                          {formatIsoDate(p.dueDate, calendarMode)}
                         </div>
                         <StatusLabel
                           tone={overdue ? 'danger' : p.isStatutoryDeadline ? 'warning' : 'neutral'}
@@ -955,7 +954,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
             {metrics.openTasks.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[#6E5F5A] dark:text-[#B6A69E]">
+              <div className="p-6 text-center text-xs text-[#574843] dark:text-[#C7B8B0]">
                 لا توجد مهام معلقة حالياً.
               </div>
             ) : (
@@ -963,12 +962,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div key={t.id} className="px-5 py-3 flex items-center justify-between gap-4">
                   <div className="min-w-0">
                     <div className="text-sm font-medium text-[#2C2422] dark:text-[#F5EDE4] truncate">{t.title}</div>
-                    <div className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] mt-0.5">
+                    <div className="text-xs text-[#574843] dark:text-[#C7B8B0] mt-0.5">
                       {t.assignedToName || 'عضو المكتب'} · أولوية: {TASK_PRIORITY_LABELS[t.priority]}
                     </div>
                   </div>
-                  <div className="text-xs font-mono tabular-nums text-[#5E4E4A] dark:text-[#D9C7BE] shrink-0">
-                    {t.dueDate}
+                  <div className="text-xs tabular-nums text-[#5E4E4A] dark:text-[#D9C7BE] shrink-0">
+                    {formatIsoDate(t.dueDate, calendarMode)}
                   </div>
                 </div>
               ))
@@ -995,7 +994,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   >
                     <div className="min-w-0">
                       <div className="text-sm font-medium text-[#2C2422] dark:text-[#F5EDE4] truncate">{c.title}</div>
-                      <div className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] mt-0.5">
+                      <div className="text-xs text-[#574843] dark:text-[#C7B8B0] mt-0.5">
                         {c.caseNumber} · {c.clientNameSnapshot}
                       </div>
                     </div>
@@ -1016,15 +1015,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <div className="text-xs font-medium text-[#2C2422] dark:text-[#F5EDE4] truncate">
                         {ev.summaryAr}
                       </div>
-                      <div className="text-[11px] text-[#6E5F5A] dark:text-[#B6A69E] mt-0.5">
-                        {ev.actorName} · {formatTimestamp(ev.occurredAt)}
+                      <div className="text-[11px] text-[#574843] dark:text-[#C7B8B0] mt-0.5">
+                        {ev.actorName} · {formatTimestamp(ev.occurredAt, calendarMode)}
                       </div>
                     </div>
                   </div>
                 ))
             )}
             {data.timeline.length === 0 && data.cases.filter((c) => !c.isDeleted).length === 0 && (
-              <div className="p-6 text-center text-xs text-[#6E5F5A] dark:text-[#B6A69E]">
+              <div className="p-6 text-center text-xs text-[#574843] dark:text-[#C7B8B0]">
                 ابدأ بإضافة أول موكل وقضية لتظهر التحديثات هنا تلقائياً.
               </div>
             )}
@@ -1037,12 +1036,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="hidden print:block print-sheet-target p-6 bg-white text-slate-900 text-right" dir="rtl">
           <div className="border-b-2 border-slate-900 pb-3 mb-4 flex items-center justify-between">
             <div>
-              <h2 className="text-lg font-bold">برنامج جلسات المحاكم ليوم {today}</h2>
+              <h2 className="text-lg font-bold">برنامج جلسات المحاكم ليوم {formatIsoDate(today, calendarMode)}</h2>
               <p className="text-xs text-slate-600">
                 {data.settings?.officeName || 'مكتب المحاماة'} · إجمالي جلسات اليوم: {metrics.todayHearings.length}
               </p>
             </div>
-            <div className="text-xs font-mono text-slate-600">{today}</div>
+            <div className="text-xs tabular-nums text-slate-600">{formatIsoDate(today, calendarMode)}</div>
           </div>
           <table className="w-full text-right border-collapse text-xs">
             <thead>

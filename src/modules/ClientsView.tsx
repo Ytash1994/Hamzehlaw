@@ -524,7 +524,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
             <div className="overflow-x-auto">
               <table className="w-full text-right border-collapse">
                 <thead>
-                  <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-slate-500 dark:text-slate-400">
+                  <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-[#574843] dark:text-[#C7B8B0]">
                     <th className="py-3 px-4 font-medium">الرمز</th>
                     <th className="py-3 px-4 font-medium">اسم الموكل</th>
                     <th className="py-3 px-4 font-medium">التصنيف</th>
@@ -538,7 +538,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10 text-sm">
                   {clientsPagination.pageItems.map((c) => (
                     <tr key={c.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
-                      <td className="py-3 px-4 font-mono text-xs text-slate-500">{c.clientCode}</td>
+                      <td className="py-3 px-4 font-mono text-xs text-[#574843] dark:text-[#C7B8B0]">{c.clientCode}</td>
                       <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">{c.fullName}</td>
                       <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{CLIENT_TYPE_LABELS[c.clientType]}</td>
                       <td className="py-3 px-4 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
@@ -617,7 +617,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
             <div className="overflow-x-auto">
               <table className="w-full text-right border-collapse">
                 <thead>
-                  <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-slate-500">
+                  <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-[#574843] dark:text-[#C7B8B0]">
                     <th className="py-3 px-4 font-medium">اسم الخصم</th>
                     <th className="py-3 px-4 font-medium">التصنيف</th>
                     <th className="py-3 px-4 font-medium">الرقم الوطني / التجاري</th>

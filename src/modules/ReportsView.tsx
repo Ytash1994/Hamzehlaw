@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Printer, Download, BarChart3, Calendar, AlertTriangle, Banknote, Briefcase } from 'lucide-react';
 import type { CaseStatus, OfficeDataBundle, UserProfile } from '../types/legal';
 import {
   CASE_STATUS_LABELS,
   CASE_TYPE_LABELS,
   FINANCIAL_TYPE_LABELS,
+  formatIsoDate,
   formatJod,
   HEARING_STATUS_LABELS,
   PROCEDURE_STATUS_LABELS,
@@ -14,7 +15,8 @@ import {
 } from '../lib/jordanCatalog';
 import { logAudit } from '../lib/firestoreService';
 import { computeUnifiedFinancialTotals, downloadSafeCsv } from '../lib/exportUtils';
-import { canViewFinancials } from '../lib/permissions';
+import { canAccessModule, canViewFinancials } from '../lib/permissions';
+import { useCalendarMode } from '../hooks/useCalendarMode';
 import { inputClass, labelClass, StatusLabel } from '../components/UiPrimitives';
 
 interface ReportsViewProps {
@@ -29,10 +31,23 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [calendarMode] = useCalendarMode();
 
   const canExport = user.role === 'owner' || user.canExport === true;
   const canViewFinances = canViewFinancials(user);
+  const canViewHearings = canAccessModule(user, 'hearings');
+  const canViewProcedures = canAccessModule(user, 'procedures');
   const today = todayIso();
+
+  useEffect(() => {
+    if (
+      (reportKind === 'hearings' && !canViewHearings) ||
+      (reportKind === 'deadlines' && !canViewProcedures) ||
+      (reportKind === 'finances' && !canViewFinances)
+    ) {
+      setReportKind('cases');
+    }
+  }, [reportKind, canViewHearings, canViewProcedures, canViewFinances]);
 
   const activeCases = useMemo(
     () =>
@@ -149,16 +164,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
           c.courtName,
           c.clientNameSnapshot,
           c.assignedLawyerName,
-          c.registrationDate,
+          formatIsoDate(c.registrationDate, calendarMode),
           CASE_STATUS_LABELS[c.status],
         ])
       );
-    } else if (reportKind === 'hearings') {
+    } else if (reportKind === 'hearings' && canViewHearings) {
       downloadSafeCsv(
         `report-hearings-${stamp}.csv`,
         ['التاريخ', 'الوقت', 'رقم القضية', 'الموكل', 'المحكمة', 'الغرض', 'الحالة'],
         hearingsReport.map((h) => [
-          h.hearingDate,
+          formatIsoDate(h.hearingDate, calendarMode),
           h.hearingTime,
           h.caseNumberSnapshot ?? '',
           h.clientNameSnapshot ?? '',
@@ -167,12 +182,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
           HEARING_STATUS_LABELS[h.status],
         ])
       );
-    } else if (reportKind === 'deadlines') {
+    } else if (reportKind === 'deadlines' && canViewProcedures) {
       downloadSafeCsv(
         `report-deadlines-${stamp}.csv`,
         ['تاريخ الاستحقاق', 'رقم القضية', 'نوع الإجراء', 'العنوان', 'مدة حتمية', 'الحالة'],
         deadlinesReport.map((p) => [
-          p.dueDate,
+          formatIsoDate(p.dueDate, calendarMode),
           p.caseNumberSnapshot ?? '',
           PROCEDURE_TYPE_LABELS[p.procedureType],
           p.title,
@@ -185,7 +200,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
         `report-finances-${stamp}.csv`,
         ['التاريخ', 'النوع', 'الموكل', 'رقم القضية', 'المبلغ (د.أ)', 'رقم السند', 'البيان'],
         financeReport.rows.map((f) => [
-          f.entryDate,
+          formatIsoDate(f.entryDate, calendarMode),
           FINANCIAL_TYPE_LABELS[f.entryType],
           f.clientNameSnapshot ?? '',
           f.caseNumberSnapshot ?? '',
@@ -200,6 +215,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
         ['العضو', 'القضايا النشطة', 'الجلسات القادمة', 'المهام المفتوحة'],
         workloadReport.map((w) => [w.name, w.activeCases, w.upcomingHearings, w.openTasks])
       );
+    } else {
+      return;
     }
 
     let auditLogged = true;
@@ -218,8 +235,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
 
   const tabs: Array<{ id: ReportKind; label: string; icon: React.ComponentType<{ className?: string }>; hidden?: boolean }> = [
     { id: 'cases', label: 'تقرير القضايا', icon: Briefcase },
-    { id: 'hearings', label: 'كشف الجلسات', icon: Calendar },
-    { id: 'deadlines', label: 'المواعيد والمدد الحتمية', icon: AlertTriangle },
+    { id: 'hearings', label: 'كشف الجلسات', icon: Calendar, hidden: !canViewHearings },
+    { id: 'deadlines', label: 'المواعيد والمدد الحتمية', icon: AlertTriangle, hidden: !canViewProcedures },
     { id: 'finances', label: 'التقرير المالي (د.أ)', icon: Banknote, hidden: !canViewFinances },
     { id: 'workload', label: 'توزيع أعباء الفريق', icon: BarChart3 },
   ];
@@ -229,7 +246,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
         <div>
           <h1 className="text-lg font-bold text-slate-900 dark:text-white">التقارير الإدارية والمالية</h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-xs text-[#574843] dark:text-[#C7B8B0] mt-0.5">
             تقارير قابلة للطباعة بتنسيق عربي RTL والتصدير إلى CSV مع تسجيل كل عملية تصدير في سجل التدقيق.
           </p>
         </div>
@@ -311,7 +328,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
             </div>
           </div>
         ) : (
-          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-[#574843] dark:text-[#C7B8B0]">
             يعرض هذا التقرير الحالة الآنية للقضايا النشطة والجلسات القادمة والمهام المفتوحة لكل عضو في الفريق.
           </div>
         )}
@@ -324,15 +341,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
               {data.settings?.officeName || 'مكتب المحامي حمزه الشرعة'}
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {tabs.find((t) => t.id === reportKind)?.label} • تاريخ الإصدار: {today}
+            <p className="text-xs text-[#574843] dark:text-[#C7B8B0] mt-0.5">
+              {tabs.find((t) => t.id === reportKind)?.label} • تاريخ الإصدار: {formatIsoDate(today, calendarMode)}
             </p>
           </div>
-          <div className="text-xs text-slate-500 tabular-nums">
+          <div className="text-xs text-[#574843] dark:text-[#C7B8B0] tabular-nums">
             {reportKind === 'workload'
               ? 'اللقطة الحالية لأعباء الفريق'
               : fromDate || toDate
-                ? `الفترة: ${fromDate || 'البداية'} ← ${toDate || 'الآن'}`
+                ? `الفترة: ${fromDate ? formatIsoDate(fromDate, calendarMode) : 'البداية'} ← ${toDate ? formatIsoDate(toDate, calendarMode) : 'الآن'}`
                 : 'كامل السجل المتاح'}
           </div>
         </div>
@@ -342,7 +359,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
           <div className="space-y-4">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
-                <div className="text-[11px] text-slate-500">إجمالي القضايا</div>
+                <div className="text-[11px] text-[#574843] dark:text-[#C7B8B0]">إجمالي القضايا</div>
                 <div className="text-lg font-bold tabular-nums mt-0.5">{activeCases.length}</div>
               </div>
               {casesByStatus.slice(0, 3).map(([st, count]) => (
@@ -350,14 +367,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
                   key={st}
                   className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10"
                 >
-                  <div className="text-[11px] text-slate-500">{CASE_STATUS_LABELS[st]}</div>
+                  <div className="text-[11px] text-[#574843] dark:text-[#C7B8B0]">{CASE_STATUS_LABELS[st]}</div>
                   <div className="text-lg font-bold tabular-nums mt-0.5">{count}</div>
                 </div>
               ))}
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-right text-xs">
-                <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-y border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-slate-500">
+                <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-y border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-[#574843] dark:text-[#C7B8B0]">
                   <tr>
                     <th className="py-2.5 px-3">رقم القضية</th>
                     <th className="py-2.5 px-3">العنوان</th>
@@ -382,7 +399,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
                   ))}
                   {activeCases.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="py-6 text-center text-slate-400">
+                      <td colSpan={7} className="py-6 text-center text-[#574843] dark:text-[#C7B8B0]">
                         لا توجد قضايا في الفترة المحددة.
                       </td>
                     </tr>
@@ -394,10 +411,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
         )}
 
         {/* HEARINGS REPORT */}
-        {reportKind === 'hearings' && (
+        {reportKind === 'hearings' && canViewHearings && (
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
-              <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-y border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-slate-500">
+              <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-y border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-[#574843] dark:text-[#C7B8B0]">
                 <tr>
                   <th className="py-2.5 px-3">التاريخ والوقت</th>
                   <th className="py-2.5 px-3">رقم القضية</th>
@@ -411,7 +428,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
                 {hearingsReport.map((h) => (
                   <tr key={h.id}>
                     <td className="py-2.5 px-3 tabular-nums font-semibold">
-                      {h.hearingDate} — {h.hearingTime}
+                      {formatIsoDate(h.hearingDate, calendarMode)} — {h.hearingTime}
                     </td>
                     <td className="py-2.5 px-3 tabular-nums">{h.caseNumberSnapshot || '—'}</td>
                     <td className="py-2.5 px-3">{h.clientNameSnapshot || '—'}</td>
@@ -422,7 +439,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
                 ))}
                 {hearingsReport.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="py-6 text-center text-slate-400">
+                    <td colSpan={6} className="py-6 text-center text-[#574843] dark:text-[#C7B8B0]">
                       لا توجد جلسات مسجّلة في هذه الفترة.
                     </td>
                   </tr>
@@ -433,10 +450,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
         )}
 
         {/* DEADLINES REPORT */}
-        {reportKind === 'deadlines' && (
+        {reportKind === 'deadlines' && canViewProcedures && (
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
-              <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-y border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-slate-500">
+              <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-y border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-[#574843] dark:text-[#C7B8B0]">
                 <tr>
                   <th className="py-2.5 px-3">تاريخ الاستحقاق</th>
                   <th className="py-2.5 px-3">القضية</th>
@@ -449,7 +466,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
               <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
                 {deadlinesReport.map((p) => (
                   <tr key={p.id}>
-                    <td className="py-2.5 px-3 tabular-nums font-semibold">{p.dueDate}</td>
+                    <td className="py-2.5 px-3 tabular-nums font-semibold">{formatIsoDate(p.dueDate, calendarMode)}</td>
                     <td className="py-2.5 px-3 tabular-nums">{p.caseNumberSnapshot || '—'}</td>
                     <td className="py-2.5 px-3">{PROCEDURE_TYPE_LABELS[p.procedureType]}</td>
                     <td className="py-2.5 px-3">{p.title}</td>
@@ -464,7 +481,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
                 ))}
                 {deadlinesReport.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="py-6 text-center text-slate-400">
+                    <td colSpan={6} className="py-6 text-center text-[#574843] dark:text-[#C7B8B0]">
                       لا توجد إجراءات مفتوحة أو مدد حتمية في هذه الفترة.
                     </td>
                   </tr>
@@ -479,35 +496,35 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
           <div className="space-y-4">
             <div className={`grid grid-cols-2 ${financeReport.totals.refunds > 0 ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-3`}>
               <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
-                <div className="text-[11px] text-slate-500">اتفاقيات الأتعاب</div>
+                <div className="text-[11px] text-[#574843] dark:text-[#C7B8B0]">اتفاقيات الأتعاب</div>
                 <div className="text-base font-bold tabular-nums mt-0.5">{formatJod(financeReport.totals.agreed)}</div>
               </div>
               <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
-                <div className="text-[11px] text-slate-500">المقبوضات</div>
+                <div className="text-[11px] text-[#574843] dark:text-[#C7B8B0]">المقبوضات</div>
                 <div className="text-base font-bold text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
                   {formatJod(financeReport.totals.collected)}
                 </div>
               </div>
               {financeReport.totals.refunds > 0 && (
                 <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
-                  <div className="text-[11px] text-slate-500">المبالغ المستردة</div>
+                  <div className="text-[11px] text-[#574843] dark:text-[#C7B8B0]">المبالغ المستردة</div>
                   <div className="text-base font-bold text-red-700 dark:text-red-400 tabular-nums mt-0.5">
                     {formatJod(financeReport.totals.refunds)}
                   </div>
                 </div>
               )}
               <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
-                <div className="text-[11px] text-slate-500">رسوم المحاكم</div>
+                <div className="text-[11px] text-[#574843] dark:text-[#C7B8B0]">رسوم المحاكم</div>
                 <div className="text-base font-bold tabular-nums mt-0.5">{formatJod(financeReport.totals.court)}</div>
               </div>
               <div className="p-3 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10">
-                <div className="text-[11px] text-slate-500">مصاريف المكتب</div>
+                <div className="text-[11px] text-[#574843] dark:text-[#C7B8B0]">مصاريف المكتب</div>
                 <div className="text-base font-bold tabular-nums mt-0.5">{formatJod(financeReport.totals.office)}</div>
               </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-right text-xs">
-                <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-y border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-slate-500">
+                <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-y border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-[#574843] dark:text-[#C7B8B0]">
                   <tr>
                     <th className="py-2.5 px-3">التاريخ</th>
                     <th className="py-2.5 px-3">النوع</th>
@@ -519,7 +536,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
                 <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
                   {financeReport.rows.map((f) => (
                     <tr key={f.id}>
-                      <td className="py-2.5 px-3 tabular-nums">{f.entryDate}</td>
+                      <td className="py-2.5 px-3 tabular-nums">{formatIsoDate(f.entryDate, calendarMode)}</td>
                       <td className="py-2.5 px-3">{FINANCIAL_TYPE_LABELS[f.entryType]}</td>
                       <td className="py-2.5 px-3">{f.clientNameSnapshot || 'مكتب المحامي'}</td>
                       <td className="py-2.5 px-3">{f.description}</td>
@@ -528,7 +545,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
                   ))}
                   {financeReport.rows.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="py-6 text-center text-slate-400">
+                      <td colSpan={5} className="py-6 text-center text-[#574843] dark:text-[#C7B8B0]">
                         لا توجد قيود مالية في الفترة المحددة.
                       </td>
                     </tr>
@@ -543,7 +560,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
         {reportKind === 'workload' && (
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
-              <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-y border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-slate-500">
+              <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-y border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-[#574843] dark:text-[#C7B8B0]">
                 <tr>
                   <th className="py-2.5 px-3">عضو المكتب</th>
                   <th className="py-2.5 px-3">القضايا النشطة</th>
@@ -556,7 +573,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, data }) => {
                   <tr key={w.uid}>
                     <td className="py-2.5 px-3">
                       <div className="font-semibold">{w.name}</div>
-                      {w.rankLabel && <div className="text-[11px] text-slate-500">{w.rankLabel}</div>}
+                      {w.rankLabel && <div className="text-[11px] text-[#574843] dark:text-[#C7B8B0]">{w.rankLabel}</div>}
                     </td>
                     <td className="py-2.5 px-3 tabular-nums">{w.activeCases}</td>
                     <td className="py-2.5 px-3 tabular-nums">{w.upcomingHearings}</td>

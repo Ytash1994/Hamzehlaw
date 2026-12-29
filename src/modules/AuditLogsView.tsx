@@ -2,7 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { ShieldCheck, Search } from 'lucide-react';
 import type { AuditAction, OfficeDataBundle } from '../types/legal';
 import { AUDIT_ACTION_LABELS, formatTimestamp, normalizeArabic, timestampToMillis, USER_ROLE_LABELS } from '../lib/jordanCatalog';
-import { EmptyState, inputClass, PaginationBar, StatusLabel, usePagination } from '../components/UiPrimitives';
+import { EmptyState, inputClass, PaginationBar, StatusLabel, TableSkeleton, usePagination } from '../components/UiPrimitives';
+import { useCalendarMode } from '../hooks/useCalendarMode';
 
 interface AuditLogsViewProps {
   data: OfficeDataBundle;
@@ -17,6 +18,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
   currentLimit = 200,
   onLoadMore,
 }) => {
+  const [calendarMode] = useCalendarMode();
   const [search, setSearch] = useState('');
   const [actionFilter, setActionFilter] = useState<string>('all');
   const [resourceFilter, setResourceFilter] = useState<string>('all');
@@ -50,14 +52,14 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
           <ShieldCheck className="w-5 h-5 text-[#9E4735] dark:text-[#DF8671]" />
           سجل التدقيق الأمني والعمليات (غير قابل للتعديل)
         </h1>
-        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+        <p className="text-xs text-[#574843] dark:text-[#C7B8B0] mt-0.5">
           سجل Append-Only محمي بقواعد Firestore ضد التعديل أو الحذف لتوثيق جميع عمليات الإنشاء، التعديل، الحذف، التصدير، الصلاحيات، والذكاء الاصطناعي.
         </p>
       </div>
 
       <div className="clay-card p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-[#574843] dark:text-[#C7B8B0] absolute right-3 top-1/2 -translate-y-1/2" />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -104,7 +106,9 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
         </select>
       </div>
 
-      {filteredLogs.length === 0 ? (
+      {loading && data.auditLogs.length === 0 ? (
+        <TableSkeleton rows={6} columns={5} label="جارٍ تحميل سجل التدقيق..." />
+      ) : filteredLogs.length === 0 ? (
         <EmptyState
           title="لا توجد سجلات تدقيق مطابقة"
           description="تُوثّق العمليات الحساسة والتغييرات تلقائياً في هذا السجل فور حدوثها."
@@ -113,7 +117,7 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
         <div className="clay-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
-              <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-slate-500">
+              <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-[#574843] dark:text-[#C7B8B0]">
                 <tr>
                   <th className="py-3 px-4 font-medium">التوقيت</th>
                   <th className="py-3 px-4 font-medium">المستخدم والدور</th>
@@ -145,8 +149,8 @@ export const AuditLogsView: React.FC<AuditLogsViewProps> = ({
                   };
                   return (
                   <tr key={log.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
-                    <td className="py-3 px-4 whitespace-nowrap tabular-nums text-slate-500">
-                      {formatTimestamp(log.timestamp)}
+                    <td className="py-3 px-4 whitespace-nowrap tabular-nums text-[#574843] dark:text-[#C7B8B0]">
+                      {formatTimestamp(log.timestamp, calendarMode)}
                     </td>
                     <td className="py-3 px-4">
                       <div className="font-semibold text-slate-900 dark:text-white">

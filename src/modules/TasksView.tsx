@@ -2,11 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { Plus, Edit2, Trash2, AlertCircle } from 'lucide-react';
 import type { OfficeDataBundle, OfficeTask, TaskPriority, TaskStatus, UserProfile } from '../types/legal';
 import {
+  formatIsoDate,
   TASK_PRIORITY_LABELS,
   TASK_STATUS_LABELS,
   todayIso,
   USER_ROLE_LABELS,
 } from '../lib/jordanCatalog';
+import { useCalendarMode } from '../hooks/useCalendarMode';
 import {
   cleanText,
   formatUserFriendlyError,
@@ -26,6 +28,7 @@ interface TasksViewProps {
 }
 
 export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) => {
+  const [calendarMode] = useCalendarMode();
   const [scopeFilter, setScopeFilter] = useState<'all' | 'mine'>('all');
   const [statusFilter, setStatusFilter] = useState<string>('open');
   const [modalOpen, setModalOpen] = useState(false);
@@ -237,7 +240,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
           <div className="overflow-x-auto">
             <table className="w-full text-right border-collapse">
               <thead>
-                <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-slate-500">
+                <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-[#574843] dark:text-[#C7B8B0]">
                   <th className="py-3 px-4 font-medium">المهمة</th>
                   <th className="py-3 px-4 font-medium">القضية</th>
                   <th className="py-3 px-4 font-medium">المكلّف</th>
@@ -259,9 +262,9 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
                   <tr key={t.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
                     <td className="py-3 px-4">
                       <div className="font-semibold text-slate-900 dark:text-white">{t.title}</div>
-                      {t.description && <div className="text-xs text-slate-500 truncate max-w-md">{t.description}</div>}
+                      {t.description && <div className="text-xs text-[#574843] dark:text-[#C7B8B0] truncate max-w-md">{t.description}</div>}
                     </td>
-                    <td className="py-3 px-4 font-mono text-xs text-slate-500">{t.caseNumberSnapshot || 'عام'}</td>
+                    <td className="py-3 px-4 font-mono text-xs text-[#574843] dark:text-[#C7B8B0]">{t.caseNumberSnapshot || 'عام'}</td>
                     <td className="py-3 px-4 text-xs">{t.assignedToName || '—'}</td>
                     <td className="py-3 px-4">
                       <StatusLabel
@@ -269,7 +272,7 @@ export const TasksView: React.FC<TasksViewProps> = ({ user, data, onRefresh }) =
                         text={TASK_PRIORITY_LABELS[t.priority]}
                       />
                     </td>
-                    <td className="py-3 px-4 font-mono text-xs tabular-nums">{t.dueDate}</td>
+                    <td className="py-3 px-4 text-xs tabular-nums">{formatIsoDate(t.dueDate, calendarMode)}</td>
                     <td className="py-3 px-4">
                       <select
                         value={t.status}

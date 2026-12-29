@@ -5,10 +5,12 @@ import {
   CASE_STATUS_LABELS,
   CLIENT_TYPE_LABELS,
   FINANCIAL_TYPE_LABELS,
+  formatIsoDate,
   formatJod,
   PAYMENT_METHOD_LABELS,
   todayIso,
 } from '../lib/jordanCatalog';
+import { useCalendarMode } from '../hooks/useCalendarMode';
 import { computeUnifiedFinancialTotals, triggerIsolatedPrint } from '../lib/exportUtils';
 import officeLogoImg from '../assets/images/office-logo.png';
 import { Modal } from './UiPrimitives';
@@ -20,6 +22,7 @@ interface ClientStatementModalProps {
 }
 
 export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({ client, data, onClose }) => {
+  const [calendarMode] = useCalendarMode();
   const statement = useMemo(() => {
     if (!client) return null;
     const cases = data.cases.filter(
@@ -65,7 +68,7 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({ clie
               </div>
               <div className="text-left text-xs space-y-0.5">
                 <div className="font-bold text-slate-900 dark:text-white">كشف حساب مالي</div>
-                <div className="font-mono text-slate-500">تاريخ الإصدار: {todayIso()}</div>
+                <div className="tabular-nums text-slate-500">تاريخ الإصدار: {formatIsoDate(todayIso(), calendarMode)}</div>
                 <div className="font-mono text-slate-500">العملة: دينار أردني (JOD)</div>
               </div>
             </div>
@@ -168,7 +171,7 @@ export const ClientStatementModal: React.FC<ClientStatementModalProps> = ({ clie
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {statement.entries.map((entry) => (
                         <tr key={entry.id}>
-                          <td className="py-2 px-3 font-mono tabular-nums">{entry.entryDate}</td>
+                          <td className="py-2 px-3 tabular-nums">{formatIsoDate(entry.entryDate, calendarMode)}</td>
                           <td className="py-2 px-3 font-semibold">{FINANCIAL_TYPE_LABELS[entry.entryType]}</td>
                           <td className="py-2 px-3 font-mono text-slate-500">{entry.caseNumberSnapshot || '—'}</td>
                           <td className="py-2 px-3">{entry.description}</td>

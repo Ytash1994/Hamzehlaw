@@ -33,11 +33,12 @@ import type {
   UserProfile,
 } from './types/legal';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { AppShell } from './components/AppShell';
+import { AppShell, MODULE_TITLES, getSubmenuLabel, type BreadcrumbItem } from './components/AppShell';
 import { LoginView } from './components/LoginView';
-import { ConfirmActionModal } from './components/UiPrimitives';
+import { ConfirmActionModal, DashboardSkeleton, ModuleViewSkeleton } from './components/UiPrimitives';
 import { DashboardView } from './modules/DashboardView';
 import { useThemeMode } from './hooks/useThemeMode';
+import { useCalendarMode } from './hooks/useCalendarMode';
 
 const ClientsView = lazy(() => import('./modules/ClientsView').then((m) => ({ default: m.ClientsView })));
 const CasesView = lazy(() => import('./modules/CasesView').then((m) => ({ default: m.CasesView })));
@@ -123,8 +124,10 @@ function AppContent() {
   const auditLogsLimitRef = useRef(auditLogsLimit);
   auditLogsLimitRef.current = auditLogsLimit;
   const [loadingDeferred, setLoadingDeferred] = useState(false);
+  const [hasLoadedCoreOnce, setHasLoadedCoreOnce] = useState(false);
 
   const [darkMode, setDarkMode] = useThemeMode();
+  const [calendarMode, setCalendarMode] = useCalendarMode();
 
   // Privacy Auto-Lock after 15 minutes of inactivity to protect client & case confidentiality
   useEffect(() => {
@@ -163,6 +166,7 @@ function AppContent() {
       setData(bundle);
     } finally {
       setLoadingData(false);
+      setHasLoadedCoreOnce(true);
     }
   }, []);
 
@@ -623,6 +627,7 @@ function AppContent() {
     setIsScreenLocked(false);
     setHasUnsavedDraft(false);
     setPendingNavAction(null);
+    setHasLoadedCoreOnce(false);
     loadedDeferredRef.current.clear();
     sliceSeqRef.current = {};
     timelineStaleRef.current = false;
@@ -744,6 +749,41 @@ function AppContent() {
   const activeCase = selectedCaseId ? data.cases.find((c) => c.id === selectedCaseId) : undefined;
   const officeName = data.settings?.officeName || 'مكتب المحامي حمزه الشرعة';
 
+  const breadcrumbs: BreadcrumbItem[] = (() => {
+    if (effectiveModule === 'dashboard') {
+      return [{ label: MODULE_TITLES.dashboard }];
+    }
+    const items: BreadcrumbItem[] = [
+      {
+        label: MODULE_TITLES.dashboard,
+        onClick: () => handleSelectModule('dashboard'),
+      },
+    ];
+    const submenuLabel =
+      activeSubmenuKey && !activeSubmenuKey.endsWith(':all') && !activeSubmenuKey.endsWith(':list')
+        ? getSubmenuLabel(effectiveModule, activeSubmenuKey)
+        : undefined;
+    if (effectiveModule === 'cases' && activeCase) {
+      items.push({
+        label: MODULE_TITLES.cases,
+        onClick: () => handleSelectModule('cases'),
+      });
+      items.push({ label: `قضية رقم ${activeCase.caseNumber}` });
+    } else if (submenuLabel) {
+      items.push({
+        label: MODULE_TITLES[effectiveModule],
+        onClick: () => handleSelectModule(effectiveModule),
+      });
+      items.push({ label: submenuLabel });
+    } else {
+      items.push({ label: MODULE_TITLES[effectiveModule] });
+    }
+    return items;
+  })();
+
+  const isInitialCoreLoading = loadingData && !hasLoadedCoreOnce;
+  const isDeferredOrInitialLoading = loadingDeferred || isInitialCoreLoading;
+
   const handleModuleRefresh = async (
     moduleId: ModuleId,
     customSlices?: readonly OfficeDataSlice[]
@@ -788,7 +828,7 @@ function AppContent() {
               <h2 className="text-lg font-bold text-[#2C2422] dark:text-[#F5EDE4]">
                 تم قفل الشاشة تلقائياً لحماية سرية الملفات
               </h2>
-              <p className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] leading-relaxed">
+              <p className="text-xs text-[#574843] dark:text-[#C7B8B0] leading-relaxed">
                 لم يُسجّل أي نشاط لمدة 15 دقيقة. تم إخفاء محتوى الشاشة ومنع البحث والطباعة مؤقتاً مع الاحتفاظ بأي نموذج كنت تعمل عليه دون فقدان.
               </p>
               <p className="text-xs font-semibold text-[#9E4735] dark:text-[#DF8671]">
@@ -822,7 +862,9 @@ function AppContent() {
           activeSubmenuKey={activeSubmenuKey}
           onSelectModule={handleSelectModule}
           onOpenCase={handleOpenCase}
-          breadcrumbSub={effectiveModule === 'cases' && activeCase ? `قضية رقم ${activeCase.caseNumber}` : undefined}
+          breadcrumbs={breadcrumbs}
+          calendarMode={calendarMode}
+          onChangeCalendarMode={setCalendarMode}
           user={userProfile}
           data={data}
           officeName={officeName}
@@ -893,14 +935,10 @@ function AppContent() {
         </div>
       )}
 
-      <Suspense
-        fallback={
-          <div className="py-16 flex flex-col items-center justify-center gap-2 text-xs text-[#6E5F5A] dark:text-[#B6A69E]">
-            <div className="w-6 h-6 border-2 border-[#9E4735] border-t-transparent rounded-full animate-spin" />
-            <span>جارٍ تحميل القسم...</span>
-          </div>
-        }
-      >
+      {isInitialCoreLoading ? (
+        effectiveModule === 'dashboard' ? <DashboardSkeleton /> : <ModuleViewSkeleton />
+      ) : (
+      <Suspense fallback={<ModuleViewSkeleton />}>
         {effectiveModule === 'dashboard' && (
           <DashboardView
             user={userProfile}
@@ -961,6 +999,7 @@ function AppContent() {
           <DocumentsView
             user={userProfile}
             data={data}
+            loading={isDeferredOrInitialLoading}
             onRefresh={() => handleModuleRefresh('documents')}
             onOpenCase={handleOpenCase}
             onSendDocumentToAi={handleSendDocumentToAi}
@@ -1016,6 +1055,7 @@ function AppContent() {
           <AiAssistantView
             user={userProfile}
             data={data}
+            loadingHistory={isDeferredOrInitialLoading}
             preloadedCaseId={aiPreloadCaseId}
             preloadedDoc={aiPreloadDoc}
             onClearPreload={() => {
@@ -1028,7 +1068,7 @@ function AppContent() {
         {effectiveModule === 'audit_logs' && (
           <AuditLogsView
             data={data}
-            loading={loadingDeferred || loadingData}
+            loading={isDeferredOrInitialLoading}
             currentLimit={auditLogsLimit}
             onLoadMore={() => void handleLoadMoreAuditLogs()}
           />
@@ -1043,6 +1083,7 @@ function AppContent() {
           />
         )}
       </Suspense>
+      )}
 
       <ConfirmActionModal
         open={Boolean(pendingNavAction)}

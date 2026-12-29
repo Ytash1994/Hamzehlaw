@@ -62,12 +62,15 @@ import {
   Modal,
   PaginationBar,
   StatusLabel,
+  TableSkeleton,
   usePagination,
 } from '../components/UiPrimitives';
+import { useCalendarMode } from '../hooks/useCalendarMode';
 
 interface DocumentsViewProps {
   user: UserProfile;
   data: OfficeDataBundle;
+  loading?: boolean;
   onRefresh: () => Promise<void>;
   onOpenCase: (caseId: string) => void;
   onSendDocumentToAi: (docItem: LegalDocument) => void;
@@ -98,12 +101,14 @@ interface PendingLocalUpload {
 export const DocumentsView: React.FC<DocumentsViewProps> = ({
   user,
   data,
+  loading = false,
   onRefresh,
   onOpenCase,
   onSendDocumentToAi,
   navIntent,
   navIntentNonce = 0,
 }) => {
+  const [calendarMode] = useCalendarMode();
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [confFilter, setConfFilter] = useState<string>('all');
@@ -639,7 +644,9 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
       </div>
 
       {/* Table */}
-      {filteredDocs.length === 0 ? (
+      {loading && data.documents.length === 0 ? (
+        <TableSkeleton rows={6} columns={6} label="جارٍ تحميل المستندات..." />
+      ) : filteredDocs.length === 0 ? (
         <EmptyState
           title="لا توجد مستندات مطابقة"
           description="يمكنك رفع وإرفاق عدة ملفات (PDF، صور، عقود، أحكام) لكل مستند وربطها مباشرة بملف القضية."
@@ -1133,7 +1140,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({
               <div>
                 <div className="text-slate-500">تاريخ التسجيل</div>
                 <div className="font-medium text-slate-800 dark:text-slate-200 mt-0.5">
-                  {formatTimestamp(previewDoc.createdAt)}
+                  {formatTimestamp(previewDoc.createdAt, calendarMode)}
                 </div>
               </div>
             </div>

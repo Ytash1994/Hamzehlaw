@@ -15,9 +15,11 @@ import type { ModuleId, OfficeDataBundle, UserProfile } from '../types/legal';
 import {
   CASE_STATUS_LABELS,
   FINANCIAL_TYPE_LABELS,
+  formatIsoDate,
   formatJod,
   normalizeArabic,
 } from '../lib/jordanCatalog';
+import { useCalendarMode } from '../hooks/useCalendarMode';
 import { canAccessModule } from '../lib/permissions';
 
 interface GlobalSearchModalProps {
@@ -47,6 +49,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
   onSelectModule,
   onOpenCase,
 }) => {
+  const [calendarMode] = useCalendarMode();
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -150,7 +153,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
           hits.push({
             id: `hrg-${h.id}`,
             group: 'الجلسات',
-            title: `${h.hearingDate} (${h.hearingTime}) — ${h.purpose}`,
+            title: `${formatIsoDate(h.hearingDate, calendarMode)} (${h.hearingTime}) — ${h.purpose}`,
             subtitle: `${h.caseNumberSnapshot || ''} ${h.courtNameSnapshot ? `· ${h.courtNameSnapshot}` : ''}`,
             icon: Calendar,
             onSelect: () => {
@@ -175,7 +178,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
             id: `poa-${p.id}`,
             group: 'الوكالات',
             title: `وكالة رقم ${p.poaNumber} — ${p.clientNameSnapshot}`,
-            subtitle: `${p.notaryOffice} · تاريخ الإصدار: ${p.issueDate}`,
+            subtitle: `${p.notaryOffice} · تاريخ الإصدار: ${formatIsoDate(p.issueDate, calendarMode)}`,
             icon: FileSignature,
             onSelect: () => {
               onSelectModule('poa');
@@ -224,7 +227,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
             group: 'المالية',
             title: `${FINANCIAL_TYPE_LABELS[f.entryType]} — ${formatJod(f.amountJod)}`,
             subtitle: `${f.clientNameSnapshot || 'مصروف مكتب'} · ${f.description}`,
-            badge: f.receiptNumber ? `#${f.receiptNumber}` : f.entryDate,
+            badge: f.receiptNumber ? `#${f.receiptNumber}` : formatIsoDate(f.entryDate, calendarMode),
             icon: Banknote,
             onSelect: () => {
               onSelectModule('finances');

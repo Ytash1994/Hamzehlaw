@@ -56,13 +56,13 @@ export const Modal: React.FC<{
             <h2 id={titleId} className="text-base font-bold text-[#2C2422] dark:text-[#F5EDE4]">
               {title}
             </h2>
-            {subtitle && <p className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] mt-0.5">{subtitle}</p>}
+            {subtitle && <p className="text-xs text-[#574843] dark:text-[#C7B8B0] mt-0.5">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={closeDisabled}
-            className="p-1.5 rounded-xl text-[#6E5F5A] dark:text-[#B6A69E] hover:bg-[#EFE4D8] dark:hover:bg-[#2F2731] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            className="p-1.5 rounded-xl text-[#574843] dark:text-[#C7B8B0] hover:bg-[#EFE4D8] dark:hover:bg-[#2F2731] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             aria-label="إغلاق"
           >
             <X className="w-4 h-4" />
@@ -82,7 +82,7 @@ export const EmptyState: React.FC<{
 }> = ({ title, description, actionLabel, onAction }) => (
   <div className="clay-card p-10 text-center space-y-3">
     <h3 className="text-sm font-semibold text-[#2C2422] dark:text-[#F5EDE4]">{title}</h3>
-    <p className="text-xs text-[#6E5F5A] dark:text-[#B6A69E] max-w-md mx-auto leading-relaxed">{description}</p>
+    <p className="text-xs text-[#574843] dark:text-[#C7B8B0] max-w-md mx-auto leading-relaxed">{description}</p>
     {actionLabel && onAction && (
       <div className="pt-2">
         <button
@@ -157,7 +157,7 @@ export const StatusLabel: React.FC<{
   text: string;
 }> = ({ tone, text }) => {
   const colorMap: Record<typeof tone, string> = {
-    neutral: 'text-[#6E5F5A] dark:text-[#B6A69E]',
+    neutral: 'text-[#574843] dark:text-[#C7B8B0]',
     success: 'text-emerald-700 dark:text-emerald-400',
     warning: 'text-amber-700 dark:text-amber-400',
     danger: 'text-red-700 dark:text-red-400',
@@ -167,7 +167,7 @@ export const StatusLabel: React.FC<{
 };
 
 export const inputClass =
-  'w-full px-3.5 py-2 text-sm rounded-xl clay-recessed text-[#2C2422] dark:text-[#F5EDE4] placeholder:text-[#96837B] dark:placeholder:text-[#7E6E68] focus:outline-none focus:ring-2 focus:ring-[#9E4735]/35 focus:border-[#9E4735] transition-shadow';
+  'w-full px-3.5 py-2 text-sm rounded-xl clay-recessed text-[#2C2422] dark:text-[#F5EDE4] placeholder:text-[#78655E] dark:placeholder:text-[#9A8A83] focus:outline-none focus:ring-2 focus:ring-[#9E4735]/35 focus:border-[#9E4735] transition-shadow';
 
 export const labelClass = 'block text-xs font-semibold text-[#4E3F3B] dark:text-[#DFD1C8] mb-1.5';
 
@@ -221,7 +221,7 @@ export const PaginationBar: React.FC<{
   const end = Math.min(page * pageSize, totalItems);
   return (
     <div className="px-4 py-3 border-t border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/45 dark:bg-[#1A161C]/65 flex flex-wrap items-center justify-between gap-3 text-xs">
-      <span className="text-[#6E5F5A] dark:text-[#B6A69E] tabular-nums">
+      <span className="text-[#574843] dark:text-[#C7B8B0] tabular-nums">
         عرض {start}–{end} من أصل {totalItems} (صفحة {page} من {totalPages})
       </span>
       <div className="flex items-center gap-2">
@@ -246,3 +246,94 @@ export const PaginationBar: React.FC<{
   );
 };
 
+const skeletonBarClass = 'animate-pulse motion-reduce:animate-none bg-[#E5D7C8]/75 dark:bg-[#2F2833] rounded-lg';
+
+export const TableSkeleton: React.FC<{
+  rows?: number;
+  columns?: number;
+  label?: string;
+}> = ({ rows = 6, columns = 5, label = 'جارٍ تحميل البيانات...' }) => (
+  <div className="clay-card overflow-hidden" role="status" aria-live="polite" aria-label={label}>
+    <span className="sr-only">{label}</span>
+    <div className="px-4 py-3.5 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/50 dark:bg-[#1A161C]/70 flex items-center gap-4">
+      {Array.from({ length: columns }).map((_, colIdx) => (
+        <div
+          key={colIdx}
+          className={`h-3.5 ${skeletonBarClass} ${colIdx === 0 ? 'w-32' : 'flex-1 max-w-[140px]'}`}
+        />
+      ))}
+    </div>
+    <div className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
+      {Array.from({ length: rows }).map((_, rowIdx) => (
+        <div key={rowIdx} className="px-4 py-3.5 flex items-center gap-4">
+          {Array.from({ length: columns }).map((__, colIdx) => (
+            <div
+              key={colIdx}
+              className={`h-4 ${skeletonBarClass} ${
+                colIdx === 0 ? 'w-36' : colIdx === columns - 1 ? 'w-20 mr-auto' : 'flex-1 max-w-[160px]'
+              }`}
+            />
+          ))}
+        </div>
+      ))}
+    </div>
+  </div>
+);
+
+export const DashboardSkeleton: React.FC = () => (
+  <div className="space-y-6" role="status" aria-live="polite" aria-label="جارٍ تحميل لوحة التحكم...">
+    <span className="sr-only">جارٍ تحميل لوحة التحكم...</span>
+    <div className="clay-card p-6 flex flex-wrap items-center justify-between gap-4">
+      <div className="space-y-2.5 flex-1 min-w-[220px]">
+        <div className={`h-6 w-52 ${skeletonBarClass}`} />
+        <div className={`h-4 w-72 max-w-full ${skeletonBarClass}`} />
+      </div>
+      <div className="flex gap-2">
+        <div className={`h-9 w-28 ${skeletonBarClass} rounded-xl`} />
+        <div className={`h-9 w-28 ${skeletonBarClass} rounded-xl`} />
+      </div>
+    </div>
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      {Array.from({ length: 4 }).map((_, idx) => (
+        <div key={idx} className="clay-card p-5 space-y-3">
+          <div className={`h-3.5 w-24 ${skeletonBarClass}`} />
+          <div className={`h-8 w-16 ${skeletonBarClass}`} />
+          <div className={`h-3 w-32 max-w-full ${skeletonBarClass}`} />
+        </div>
+      ))}
+    </div>
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+      <div className="lg:col-span-2">
+        <TableSkeleton rows={5} columns={4} label="جارٍ تحميل جدول الجلسات..." />
+      </div>
+      <div className="clay-card p-5 space-y-3.5">
+        <div className={`h-5 w-36 ${skeletonBarClass}`} />
+        {Array.from({ length: 4 }).map((_, idx) => (
+          <div key={idx} className="p-3 rounded-xl bg-[#EFE4D8]/45 dark:bg-[#1A161C]/55 space-y-2">
+            <div className={`h-4 w-3/4 ${skeletonBarClass}`} />
+            <div className={`h-3 w-1/2 ${skeletonBarClass}`} />
+          </div>
+        ))}
+      </div>
+    </div>
+  </div>
+);
+
+export const ModuleViewSkeleton: React.FC = () => (
+  <div className="space-y-5" role="status" aria-live="polite" aria-label="جارٍ تحميل القسم...">
+    <span className="sr-only">جارٍ تحميل القسم...</span>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="space-y-2">
+        <div className={`h-6 w-44 ${skeletonBarClass}`} />
+        <div className={`h-3.5 w-64 max-w-full ${skeletonBarClass}`} />
+      </div>
+      <div className={`h-9 w-32 ${skeletonBarClass} rounded-xl`} />
+    </div>
+    <div className="clay-card p-4 flex flex-wrap gap-3">
+      <div className={`h-9 flex-1 min-w-[200px] ${skeletonBarClass} rounded-xl`} />
+      <div className={`h-9 w-36 ${skeletonBarClass} rounded-xl`} />
+      <div className={`h-9 w-36 ${skeletonBarClass} rounded-xl`} />
+    </div>
+    <TableSkeleton rows={6} columns={5} />
+  </div>
+);

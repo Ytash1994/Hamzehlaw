@@ -9,7 +9,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { ModuleId, OfficeDataBundle, UserProfile } from '../types/legal';
-import { todayIso } from '../lib/jordanCatalog';
+import { formatIsoDate, todayIso } from '../lib/jordanCatalog';
+import { useCalendarMode } from '../hooks/useCalendarMode';
 import { canAccessModule } from '../lib/permissions';
 
 interface NotificationsPopoverProps {
@@ -42,6 +43,7 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
   onSelectModule,
   onOpenCase,
 }) => {
+  const [calendarMode] = useCalendarMode();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -251,7 +253,7 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
           <div className="px-4 py-3 border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 flex items-center justify-between">
             <div>
               <div className="text-xs font-bold text-[#2C2422] dark:text-[#F5EDE4]">مركز التنبيهات القانونية</div>
-              <div className="text-[11px] text-[#6E5F5A] dark:text-[#B6A69E]">
+              <div className="text-[11px] text-[#574843] dark:text-[#C7B8B0]">
                 الجلسات القريبة، المدد الحتمية، والوكالات
               </div>
             </div>
@@ -262,7 +264,7 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
 
           <div className="max-h-96 overflow-y-auto divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10">
             {alerts.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[#6E5F5A] dark:text-[#B6A69E]">
+              <div className="p-6 text-center text-xs text-[#574843] dark:text-[#C7B8B0]">
                 لا توجد تنبيهات عاجلة حالياً — جميع المواعيد تحت السيطرة.
               </div>
             ) : (
@@ -273,7 +275,7 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
                     ? 'bg-red-100/80 dark:bg-red-950/40 text-red-700 dark:text-red-400'
                     : alert.severity === 'warning'
                       ? 'bg-amber-100/80 dark:bg-amber-950/40 text-amber-800 dark:text-amber-400'
-                      : 'clay-recessed text-[#6E5F5A] dark:text-[#D9C7BE]';
+                      : 'clay-recessed text-[#574843] dark:text-[#D9C7BE]';
                 return (
                   <button
                     key={alert.id}
@@ -290,12 +292,12 @@ export const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({
                           {alert.title}
                         </span>
                         {alert.dateLabel && (
-                          <span className="text-[10px] font-mono tabular-nums text-[#6E5F5A] dark:text-[#B6A69E] shrink-0">
-                            {alert.dateLabel}
+                          <span className="text-[10px] tabular-nums text-[#574843] dark:text-[#C7B8B0] shrink-0">
+                            {formatIsoDate(alert.dateLabel, calendarMode)}
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-[#6E5F5A] dark:text-[#B6A69E] mt-0.5 truncate">
+                      <div className="text-[11px] text-[#574843] dark:text-[#C7B8B0] mt-0.5 truncate">
                         {alert.detail}
                       </div>
                     </div>
