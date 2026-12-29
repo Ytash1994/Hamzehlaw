@@ -11,11 +11,13 @@ import type {
 } from '../types/legal';
 import {
   calculateJordanDeadline,
+  formatIsoDate,
   JORDAN_STATUTORY_DEADLINES,
   PROCEDURE_STATUS_LABELS,
   PROCEDURE_TYPE_LABELS,
   todayIso,
 } from '../lib/jordanCatalog';
+import { useCalendarMode } from '../hooks/useCalendarMode';
 import {
   buildProcedureReminderMessage,
   buildWhatsappReminderUrl,
@@ -53,6 +55,7 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({
   navIntent,
   navIntentNonce = 0,
 }) => {
+  const [calendarMode] = useCalendarMode();
   const [filter, setFilter] = useState<'all' | 'open' | 'statutory' | 'completed'>('open');
   const lastHandledNonceRef = React.useRef(0);
   const [modalOpen, setModalOpen] = useState(false);
@@ -358,7 +361,7 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-right border-collapse">
               <thead>
-                <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-slate-500">
+                <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-[#574843] dark:text-[#C7B8B0]">
                   <th className="py-3 px-4 font-medium">الإجراء</th>
                   <th className="py-3 px-4 font-medium">النوع</th>
                   <th className="py-3 px-4 font-medium">القضية</th>
@@ -382,7 +385,7 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({
                           {p.caseNumberSnapshot || p.caseId}
                         </button>
                       </td>
-                      <td className="py-3 px-4 font-mono text-xs tabular-nums">{p.dueDate}</td>
+                      <td className="py-3 px-4 text-xs tabular-nums">{formatIsoDate(p.dueDate, calendarMode)}</td>
                       <td className="py-3 px-4">
                         <StatusLabel
                           tone={p.status === 'completed' ? 'success' : overdue ? 'danger' : 'warning'}
@@ -546,13 +549,14 @@ export const ProceduresView: React.FC<ProceduresViewProps> = ({
                     <div className="text-xs space-y-0.5">
                       <div>
                         آخر يوم للمدة:{' '}
-                        <strong className="font-mono text-[#9E4735] dark:text-[#DF8671]">
-                          {calcResult.dueDateIso} ({calcResult.weekdayAr})
+                        <strong className="tabular-nums text-[#9E4735] dark:text-[#DF8671]">
+                          {formatIsoDate(calcResult.dueDateIso, calendarMode)}
+                          {calendarMode === 'hijri' ? ` (${calcResult.dueDateIso})` : ''} ({calcResult.weekdayAr})
                         </strong>
                       </div>
                       {calcResult.shiftedForWeekend && (
                         <div className="text-[11px] text-amber-700 dark:text-amber-400">
-                          تم ترحيل الموعد من عطلة نهاية الأسبوع ({calcResult.rawDateIso}) إلى أول يوم عمل (الأحد).
+                          تم ترحيل الموعد من عطلة نهاية الأسبوع ({formatIsoDate(calcResult.rawDateIso, calendarMode)}) إلى أول يوم عمل (الأحد).
                         </div>
                       )}
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">

@@ -12,11 +12,13 @@ import type {
 } from '../types/legal';
 import {
   FINANCIAL_TYPE_LABELS,
+  formatIsoDate,
   formatJod,
   normalizeArabic,
   PAYMENT_METHOD_LABELS,
   todayIso,
 } from '../lib/jordanCatalog';
+import { useCalendarMode } from '../hooks/useCalendarMode';
 import {
   addTimelineEvent,
   cleanText,
@@ -59,6 +61,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
   navIntent,
   navIntentNonce = 0,
 }) => {
+  const [calendarMode] = useCalendarMode();
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [clientFilter, setClientFilter] = useState<string>('all');
@@ -325,7 +328,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
             كشف الأتعاب والمصاريف (بالدينار الأردني){selectedFilterClient ? ` — الموكل: ${selectedFilterClient.fullName}` : ''}
           </div>
         </div>
-        <div className="text-xs text-slate-600 tabular-nums">تاريخ الطباعة: {todayIso()}</div>
+        <div className="text-xs text-slate-600 tabular-nums">تاريخ الطباعة: {formatIsoDate(todayIso(), calendarMode)}</div>
       </div>
 
       {actionError && (
@@ -345,36 +348,36 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
       {user.role !== 'secretary' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="clay-card p-4">
-            <div className="text-xs text-slate-500 dark:text-slate-400">إجمالي اتفاقيات الأتعاب</div>
+            <div className="text-xs text-[#574843] dark:text-[#C7B8B0]">إجمالي اتفاقيات الأتعاب</div>
             <div className="text-xl font-bold text-slate-900 dark:text-white mt-1.5 tabular-nums">
               {formatJod(summary.agreed)}
             </div>
           </div>
           <div className="clay-card p-4">
-            <div className="text-xs text-slate-500 dark:text-slate-400">
+            <div className="text-xs text-[#574843] dark:text-[#C7B8B0]">
               {summary.refunds > 0 ? 'صافي المقبوض من الأتعاب' : 'المقبوض من الأتعاب'}
             </div>
             <div className="text-xl font-bold text-emerald-700 dark:text-emerald-400 mt-1.5 tabular-nums">
               {formatJod(summary.netCollected)}
             </div>
             {summary.refunds > 0 && (
-              <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+              <div className="text-[11px] text-[#574843] dark:text-[#C7B8B0] mt-0.5 tabular-nums">
                 الإجمالي {formatJod(summary.collected)} − مسترد {formatJod(summary.refunds)}
               </div>
             )}
           </div>
           <div className="clay-card p-4">
-            <div className="text-xs text-slate-500 dark:text-slate-400">الرصيد المتبقي للتحصيل</div>
+            <div className="text-xs text-[#574843] dark:text-[#C7B8B0]">الرصيد المتبقي للتحصيل</div>
             <div className="text-xl font-bold text-amber-700 dark:text-amber-400 mt-1.5 tabular-nums">
               {formatJod(summary.outstanding)}
             </div>
           </div>
           <div className="clay-card p-4">
-            <div className="text-xs text-slate-500 dark:text-slate-400">رسوم المحاكم والمصاريف</div>
+            <div className="text-xs text-[#574843] dark:text-[#C7B8B0]">رسوم المحاكم والمصاريف</div>
             <div className="text-xl font-bold text-slate-900 dark:text-white mt-1.5 tabular-nums">
               {formatJod(summary.courtExpenses + summary.officeExpenses)}
             </div>
-            <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+            <div className="text-[11px] text-[#574843] dark:text-[#C7B8B0] mt-0.5 tabular-nums">
               محاكم: {formatJod(summary.courtExpenses)} • مكتب: {formatJod(summary.officeExpenses)}
             </div>
           </div>
@@ -384,7 +387,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
           <div className="flex items-center gap-3">
             <Banknote className="w-5 h-5 text-[#9E4735] dark:text-[#DF8671]" />
             <div>
-              <div className="text-xs text-slate-500">إجمالي مصاريف ورسوم المحاكم المسجّلة</div>
+              <div className="text-xs text-[#574843] dark:text-[#C7B8B0]">إجمالي مصاريف ورسوم المحاكم المسجّلة</div>
               <div className="text-lg font-bold text-slate-900 dark:text-white tabular-nums">
                 {formatJod(summary.courtExpenses)}
               </div>
@@ -401,7 +404,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
               <h2 className="text-sm font-bold text-amber-900 dark:text-amber-300">
                 قائمة الأتعاب المستحقة للتحصيل ({outstandingClients.length} موكل)
               </h2>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-[#574843] dark:text-[#C7B8B0]">
                 مرتبة من الأعلى رصيداً مع إمكانية فتح كشف الحساب أو إرسال تذكير ودي عبر واتساب
               </p>
             </div>
@@ -418,7 +421,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
             <div className="overflow-x-auto border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 rounded-xl">
               <table className="w-full text-right border-collapse text-xs">
                 <thead>
-                  <tr className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-slate-500">
+                  <tr className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-[#574843] dark:text-[#C7B8B0]">
                     <th className="py-2.5 px-3 font-medium">الموكل</th>
                     <th className="py-2.5 px-3 font-medium">المتفق عليه / المستحق</th>
                     <th className="py-2.5 px-3 font-medium">المحصّل</th>
@@ -439,7 +442,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
                         <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-white">
                           {client.fullName}
                           {client.phone && (
-                            <div className="text-[11px] font-mono text-slate-500" dir="ltr">
+                            <div className="text-[11px] font-mono text-[#574843] dark:text-[#C7B8B0]" dir="ltr">
                               {client.phone}
                             </div>
                           )}
@@ -489,7 +492,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
       {/* Filters */}
       <div className="clay-card p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 no-print">
         <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-[#574843] dark:text-[#C7B8B0] absolute right-3 top-1/2 -translate-y-1/2" />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -529,7 +532,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
         <div className="clay-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-right text-sm">
-              <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-xs text-slate-500 dark:text-slate-400">
+              <thead className="bg-[#EFE4D8]/65 dark:bg-[#1A161C] border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-xs text-[#574843] dark:text-[#C7B8B0]">
                 <tr>
                   <th className="py-3 px-4 font-medium">التاريخ</th>
                   <th className="py-3 px-4 font-medium">نوع القيد</th>
@@ -544,7 +547,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
                 {entriesPagination.pageItems.map((entry) => (
                   <tr key={entry.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
                     <td className="py-3 px-4 text-xs tabular-nums text-slate-600 dark:text-slate-300">
-                      {entry.entryDate}
+                      {formatIsoDate(entry.entryDate, calendarMode)}
                     </td>
                     <td className="py-3 px-4">
                       <StatusLabel
@@ -585,7 +588,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
                     <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">
                       <div>{PAYMENT_METHOD_LABELS[entry.paymentMethod]}</div>
                       {entry.receiptNumber && (
-                        <div className="text-[11px] text-slate-500 tabular-nums">سند #{entry.receiptNumber}</div>
+                        <div className="text-[11px] text-[#574843] dark:text-[#C7B8B0] tabular-nums">سند #{entry.receiptNumber}</div>
                       )}
                     </td>
                     <td className="py-3 px-4 text-sm font-bold tabular-nums text-slate-900 dark:text-white">
@@ -864,7 +867,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
                   </div>
                 </div>
                 <div className="text-left text-xs tabular-nums text-slate-600 dark:text-slate-300">
-                  <div>التاريخ: {receiptEntry.entryDate}</div>
+                  <div>التاريخ: {formatIsoDate(receiptEntry.entryDate, calendarMode)}</div>
                   <div>رقم السند: {receiptEntry.receiptNumber || receiptEntry.id.slice(-6).toUpperCase()}</div>
                 </div>
               </div>
@@ -921,7 +924,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
                   const msg = [
                     `🧾 *سند مالي رسمي (${FINANCIAL_TYPE_LABELS[receiptEntry.entryType]})*`,
                     `رقم السند: ${receiptNo}`,
-                    `التاريخ: ${receiptEntry.entryDate}`,
+                    `التاريخ: ${formatIsoDate(receiptEntry.entryDate, calendarMode)}`,
                     receiptEntry.clientNameSnapshot ? `الجهة / الموكل: ${receiptEntry.clientNameSnapshot}` : '',
                     receiptEntry.caseNumberSnapshot ? `رقم القضية: ${receiptEntry.caseNumberSnapshot}` : '',
                     `المبلغ: ${formatJod(receiptEntry.amountJod)}`,

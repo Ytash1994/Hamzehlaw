@@ -48,11 +48,13 @@ import {
 import { exportLegalDraftToWord, isSafeHttpUrl } from '../lib/exportUtils';
 import { canUseAiTask } from '../lib/permissions';
 import { redactPiiText } from '../lib/piiRedactor';
-import { inputClass, labelClass, Modal, StatusLabel } from '../components/UiPrimitives';
+import { inputClass, labelClass, Modal, StatusLabel, TableSkeleton } from '../components/UiPrimitives';
+import { useCalendarMode } from '../hooks/useCalendarMode';
 
 interface AiAssistantViewProps {
   user: UserProfile;
   data: OfficeDataBundle;
+  loadingHistory?: boolean;
   preloadedCaseId?: string | null;
   preloadedDoc?: LegalDocument | null;
   onClearPreload: () => void;
@@ -100,11 +102,13 @@ const MAX_AI_TOTAL_BYTES = 12 * 1024 * 1024;
 export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
   user,
   data,
+  loadingHistory = false,
   preloadedCaseId,
   preloadedDoc,
   onClearPreload,
   onRefresh,
 }) => {
+  const [calendarMode] = useCalendarMode();
   const allowedTasks = useMemo(
     () => ALL_TASKS.filter((t) => canUseAiTask(user, t)),
     [user]
@@ -938,8 +942,10 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
       ) : (
         /* History Tab */
         <div className="clay-card overflow-hidden">
-          {sortedHistory.length === 0 ? (
-            <div className="p-10 text-center text-xs text-slate-500">
+          {loadingHistory && sortedHistory.length === 0 ? (
+            <TableSkeleton rows={5} columns={4} label="جارٍ تحميل سجل المساعد الذكي..." />
+          ) : sortedHistory.length === 0 ? (
+            <div className="p-10 text-center text-xs text-[#574843] dark:text-[#C7B8B0]">
               لا توجد عمليات سابقة مسجّلة للمساعد القانوني الذكي حتى الآن.
             </div>
           ) : (
@@ -962,8 +968,8 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                     <div className="text-xs text-slate-600 dark:text-slate-300 truncate max-w-2xl">
                       {item.promptSummary}
                     </div>
-                    <div className="text-[11px] text-slate-400">
-                      {item.userName || item.userRole} • {formatTimestamp(item.createdAt)}
+                    <div className="text-[11px] text-[#574843] dark:text-[#C7B8B0]">
+                      {item.userName || item.userRole} • {formatTimestamp(item.createdAt, calendarMode)}
                     </div>
                   </div>
                   <button
@@ -1008,7 +1014,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
                     className="px-3 py-1.5 rounded-lg bg-[#EFE4D8]/65 dark:bg-[#1A161C] border border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 text-xs flex justify-between"
                   >
                     <span className="truncate">{att.name}</span>
-                    <span className="text-slate-500 tabular-nums shrink-0 mr-2">
+                    <span className="text-[#574843] dark:text-[#C7B8B0] tabular-nums shrink-0 mr-2">
                       {formatFileSize(att.sizeBytes)}
                     </span>
                   </div>
@@ -1086,7 +1092,7 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
         open={Boolean(viewingHistory)}
         onClose={() => setViewingHistory(null)}
         title={viewingHistory ? AI_TASK_LABELS[viewingHistory.taskType]?.title ?? 'مسودة سابقة' : ''}
-        subtitle={viewingHistory ? formatTimestamp(viewingHistory.createdAt) : undefined}
+        subtitle={viewingHistory ? formatTimestamp(viewingHistory.createdAt, calendarMode) : undefined}
         maxWidthClass="max-w-3xl"
       >
         {viewingHistory && (

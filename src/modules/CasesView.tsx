@@ -58,6 +58,7 @@ import {
   COURT_LEVEL_LABELS,
   DOCUMENT_CATEGORY_LABELS,
   FINANCIAL_TYPE_LABELS,
+  formatIsoDate,
   formatJod,
   formatTimestamp,
   HEARING_STATUS_LABELS,
@@ -74,6 +75,7 @@ import {
   todayIso,
   USER_ROLE_LABELS,
 } from '../lib/jordanCatalog';
+import { useCalendarMode } from '../hooks/useCalendarMode';
 import {
   addTimelineEvent,
   cleanText,
@@ -164,6 +166,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
   navIntent,
   navIntentNonce = 0,
 }) => {
+  const [calendarMode] = useCalendarMode();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<string>('all');
@@ -1746,9 +1749,9 @@ export const CasesView: React.FC<CasesViewProps> = ({
                     `المحامي المسؤول: ${currentCase.assignedLawyerName || '—'}`,
                     `الحالة: ${CASE_STATUS_LABELS[currentCase.status]}`,
                     nextHearing
-                      ? `الجلسة القادمة: ${nextHearing.hearingDate} الساعة ${nextHearing.hearingTime}`
+                      ? `الجلسة القادمة: ${formatIsoDate(nextHearing.hearingDate, calendarMode)} الساعة ${nextHearing.hearingTime}`
                       : currentCase.nextHearingDate
-                        ? `الجلسة القادمة: ${currentCase.nextHearingDate}`
+                        ? `الجلسة القادمة: ${formatIsoDate(currentCase.nextHearingDate, calendarMode)}`
                         : null,
                   ].filter(Boolean);
                   try {
@@ -1792,10 +1795,10 @@ export const CasesView: React.FC<CasesViewProps> = ({
                     ];
                     if (nextHearing) {
                       lines.push(
-                        `• موعد الجلسة القادمة: ${nextHearing.hearingDate} الساعة ${nextHearing.hearingTime}${nextHearing.purpose ? ` (${nextHearing.purpose})` : ''}`
+                        `• موعد الجلسة القادمة: ${formatIsoDate(nextHearing.hearingDate, calendarMode)} الساعة ${nextHearing.hearingTime}${nextHearing.purpose ? ` (${nextHearing.purpose})` : ''}`
                       );
                     } else if (currentCase.nextHearingDate) {
-                      lines.push(`• موعد الجلسة القادمة: ${currentCase.nextHearingDate}`);
+                      lines.push(`• موعد الجلسة القادمة: ${formatIsoDate(currentCase.nextHearingDate, calendarMode)}`);
                     }
                     if (latestProc) {
                       lines.push(`• آخر إجراء مسجّل: ${latestProc.title}`);
@@ -2034,7 +2037,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                 <div><span className="text-slate-500">نوع القضية:</span> <strong>{CASE_TYPE_LABELS[currentCase.caseType]}</strong></div>
                 <div><span className="text-slate-500">درجة المحكمة:</span> <strong>{COURT_LEVEL_LABELS[currentCase.courtLevel]}</strong></div>
                 <div><span className="text-slate-500">المحامي المسؤول:</span> <strong>{currentCase.assignedLawyerName}</strong></div>
-                <div><span className="text-slate-500">تاريخ التسجيل:</span> <strong className="font-mono">{currentCase.registrationDate}</strong></div>
+                <div><span className="text-slate-500">تاريخ التسجيل:</span> <strong className="tabular-nums">{formatIsoDate(currentCase.registrationDate, calendarMode)}</strong></div>
                 <div><span className="text-slate-500">مستوى السرية:</span> <strong>{CONFIDENTIALITY_LABELS[currentCase.confidentialityLevel]}</strong></div>
                 <div><span className="text-slate-500">الوكالة المرتبطة:</span> <strong className="font-mono">{caseRelated.linkedPoa ? `${caseRelated.linkedPoa.poaNumber} (${caseRelated.linkedPoa.notaryOffice})` : 'غير مرتبطة'}</strong></div>
                 <div><span className="text-slate-500">قيمة المطالبة:</span> <strong className="font-mono">{formatJod(currentCase.claimAmountJod)}</strong></div>
@@ -2112,7 +2115,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                         {canSoftDelete(user) && (
                           <button
                             type="button"
-                            onClick={() => setSubDeleteTarget({ collection: 'hearings', id: h.id, label: `جلسة ${h.hearingDate}` })}
+                            onClick={() => setSubDeleteTarget({ collection: 'hearings', id: h.id, label: `جلسة ${formatIsoDate(h.hearingDate, calendarMode)}` })}
                             className="p-1 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
                             title="نقل إلى سلة المحذوفات"
                           >
@@ -2121,8 +2124,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
                         )}
                       </div>
                     </div>
-                    <div className="text-xs text-slate-500 font-mono">
-                      {h.hearingDate} · {h.hearingTime} {h.hallOrJudge ? `· ${h.hallOrJudge}` : ''}
+                    <div className="text-xs text-[#574843] dark:text-[#C7B8B0] tabular-nums">
+                      {formatIsoDate(h.hearingDate, calendarMode)} · {h.hearingTime} {h.hallOrJudge ? `· ${h.hallOrJudge}` : ''}
                     </div>
                     {h.minutesSummary && <p className="text-xs text-slate-700 dark:text-slate-300 pt-1">{h.minutesSummary}</p>}
                   </div>
@@ -2151,8 +2154,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
                   <div key={p.id} className="py-3.5 flex items-start justify-between gap-4">
                     <div>
                       <div className="text-sm font-semibold">{p.title}</div>
-                      <div className="text-xs text-slate-500 mt-0.5">
-                        {PROCEDURE_TYPE_LABELS[p.procedureType]} · الموعد: <span className="font-mono">{p.dueDate}</span>
+                      <div className="text-xs text-[#574843] dark:text-[#C7B8B0] mt-0.5">
+                        {PROCEDURE_TYPE_LABELS[p.procedureType]} · الموعد: <span className="tabular-nums">{formatIsoDate(p.dueDate, calendarMode)}</span>
                         {p.isStatutoryDeadline && <span className="text-red-600 font-semibold"> · موعد حتمي</span>}
                       </div>
                       {p.description && <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">{p.description}</p>}
@@ -2325,8 +2328,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
                         )}
                       </div>
                     </div>
-                    <div className="text-xs text-slate-500 font-mono">
-                      تاريخ الصدور: {j.issueDate} {j.isAppealable && j.appealDeadline ? `· آخر موعد للطعن: ${j.appealDeadline}` : ''}
+                    <div className="text-xs text-[#574843] dark:text-[#C7B8B0] tabular-nums">
+                      تاريخ الصدور: {formatIsoDate(j.issueDate, calendarMode)} {j.isAppealable && j.appealDeadline ? `· آخر موعد للطعن: ${formatIsoDate(j.appealDeadline, calendarMode)}` : ''}
                     </div>
                     <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">{j.rulingSummary}</p>
                   </div>
@@ -2397,7 +2400,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                     <div className="flex items-center justify-between text-xs text-slate-500 gap-2">
                       <span className="font-semibold text-slate-700 dark:text-slate-300">{n.createdByName || 'محامٍ'}</span>
                       <div className="flex items-center gap-2">
-                        <span>{NOTE_VISIBILITY_LABELS[n.visibility]} · {formatTimestamp(n.createdAt)}</span>
+                        <span>{NOTE_VISIBILITY_LABELS[n.visibility]} · {formatTimestamp(n.createdAt, calendarMode)}</span>
                         {(user.role === 'owner' || n.createdBy === user.uid) && (
                           <button
                             type="button"
@@ -2451,7 +2454,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                   <div key={f.id} className="py-3 flex items-center justify-between gap-4 text-xs">
                     <div>
                       <div className="font-semibold text-slate-900 dark:text-white">{FINANCIAL_TYPE_LABELS[f.entryType]} — {f.description}</div>
-                      <div className="text-slate-500 mt-0.5 font-mono">{f.entryDate} · {PAYMENT_METHOD_LABELS[f.paymentMethod]} {f.receiptNumber ? `· سند ${f.receiptNumber}` : ''}</div>
+                      <div className="text-[#574843] dark:text-[#C7B8B0] mt-0.5 tabular-nums">{formatIsoDate(f.entryDate, calendarMode)} · {PAYMENT_METHOD_LABELS[f.paymentMethod]} {f.receiptNumber ? `· سند ${f.receiptNumber}` : ''}</div>
                     </div>
                     <div className="font-mono font-bold text-sm tabular-nums">{formatJod(f.amountJod)}</div>
                   </div>
@@ -2474,7 +2477,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                     <Clock className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                     <div>
                       <div className="font-medium text-slate-900 dark:text-white">{ev.summaryAr}</div>
-                      <div className="text-slate-500 mt-0.5">{ev.actorName} · {formatTimestamp(ev.occurredAt)}</div>
+                      <div className="text-[#574843] dark:text-[#C7B8B0] mt-0.5">{ev.actorName} · {formatTimestamp(ev.occurredAt, calendarMode)}</div>
                     </div>
                   </div>
                 ))}

@@ -14,7 +14,7 @@
     --clay-accent-hover: #853828;
     --clay-bronze: #B6833A;
     --clay-ink: #2C2422;
-    --clay-muted: #6E5F5A;
+    --clay-muted: #574843;
     --clay-shadow: 0 12px 26px -10px rgba(74, 42, 33, 0.12), 0 4px 10px -4px rgba(74, 42, 33, 0.06), inset 0 2px 4px rgba(255, 255, 255, 0.85), inset 0 -2px 5px rgba(158, 71, 53, 0.05);
     --clay-shadow-sm: 0 6px 14px -6px rgba(74, 42, 33, 0.10), inset 0 1.5px 3px rgba(255, 255, 255, 0.85), inset 0 -1.5px 3px rgba(158, 71, 53, 0.04);
     --clay-recessed-shadow: inset 0 2px 5px rgba(74, 42, 33, 0.08), inset 0 -1px 2px rgba(255, 255, 255, 0.72);
@@ -33,7 +33,7 @@
     --clay-accent-hover: #AF523E;
     --clay-bronze: #D2A35A;
     --clay-ink: #F5EDE4;
-    --clay-muted: #B6A69E;
+    --clay-muted: #C7B8B0;
     --clay-shadow: 0 14px 28px -10px rgba(0, 0, 0, 0.48), 0 4px 12px -4px rgba(0, 0, 0, 0.28), inset 0 1.5px 2px rgba(255, 238, 226, 0.08), inset 0 -2px 6px rgba(0, 0, 0, 0.35);
     --clay-shadow-sm: 0 8px 16px -6px rgba(0, 0, 0, 0.38), inset 0 1px 2px rgba(255, 238, 226, 0.07), inset 0 -1.5px 4px rgba(0, 0, 0, 0.28);
     --clay-recessed-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.42), inset 0 -1px 2px rgba(255, 238, 226, 0.05);
@@ -106,7 +106,13 @@
   }
 
   .clay-btn-primary:active:not(:disabled) {
-    transform: translateY(1px);
+    transform: translateY(1px) scale(0.99);
+    filter: brightness(0.97);
+  }
+
+  .clay-btn-primary:focus-visible {
+    outline: 2px solid var(--clay-accent);
+    outline-offset: 2px;
   }
 
   .clay-btn-secondary {
@@ -114,11 +120,21 @@
     color: var(--clay-ink);
     border: 1px solid var(--clay-border);
     box-shadow: var(--clay-shadow-sm);
-    transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms ease;
+    transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms ease, box-shadow 150ms ease;
   }
 
   .clay-btn-secondary:hover:not(:disabled) {
     background-color: var(--clay-surface-recessed);
+  }
+
+  .clay-btn-secondary:active:not(:disabled) {
+    transform: translateY(1px) scale(0.99);
+    box-shadow: var(--clay-recessed-shadow);
+  }
+
+  .clay-btn-secondary:focus-visible {
+    outline: 2px solid var(--clay-accent);
+    outline-offset: 2px;
   }
 
   .clay-seal-badge {

@@ -23,6 +23,23 @@ import type {
   TaskStatus,
   UserRole,
 } from '../types/legal';
+import {
+  formatDateTimeValue,
+  formatIsoDate,
+  formatLongDate,
+  formatMonthHeading,
+  formatHijriDayShort,
+  type CalendarMode,
+} from './calendarPreference';
+
+export {
+  formatDateTimeValue,
+  formatIsoDate,
+  formatLongDate,
+  formatMonthHeading,
+  formatHijriDayShort,
+  type CalendarMode,
+};
 
 export const JORDAN_COURTS: string[] = [
   'محكمة صلح حقوق عمان',
@@ -388,20 +405,8 @@ export function timestampToMillis(ts: unknown): number {
   return 0;
 }
 
-export function formatTimestamp(ts: unknown): string {
-  if (!ts) return '—';
-  if (typeof ts === 'string') {
-    const d = new Date(ts);
-    return Number.isNaN(d.getTime()) ? ts : d.toLocaleString('ar-JO', { dateStyle: 'medium', timeStyle: 'short' });
-  }
-  if (typeof ts === 'object' && ts !== null && 'toDate' in ts && typeof (ts as { toDate: () => Date }).toDate === 'function') {
-    return (ts as { toDate: () => Date }).toDate().toLocaleString('ar-JO', { dateStyle: 'medium', timeStyle: 'short' });
-  }
-  const ms = timestampToMillis(ts);
-  if (ms > 0) {
-    return new Date(ms).toLocaleString('ar-JO', { dateStyle: 'medium', timeStyle: 'short' });
-  }
-  return '—';
+export function formatTimestamp(ts: unknown, mode?: CalendarMode): string {
+  return formatDateTimeValue(ts, mode);
 }
 
 export interface JordanDeadlinePreset {

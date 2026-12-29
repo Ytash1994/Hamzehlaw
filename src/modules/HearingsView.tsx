@@ -7,7 +7,14 @@ import type {
   OfficeDataBundle,
   UserProfile,
 } from '../types/legal';
-import { HEARING_STATUS_LABELS, todayIso } from '../lib/jordanCatalog';
+import {
+  formatHijriDayShort,
+  formatIsoDate,
+  formatMonthHeading,
+  HEARING_STATUS_LABELS,
+  todayIso,
+} from '../lib/jordanCatalog';
+import { useCalendarMode } from '../hooks/useCalendarMode';
 import { triggerIsolatedPrint } from '../lib/exportUtils';
 import {
   buildHearingReminderMessage,
@@ -49,6 +56,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
   navIntent,
   navIntentNonce = 0,
 }) => {
+  const [calendarMode] = useCalendarMode();
   const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [dateScope, setDateScope] = useState<'all' | 'today' | 'week'>('all');
@@ -472,25 +480,22 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
     const officeName = data.settings?.officeName || 'مكتب المحامي حمزه الشرعة';
     const header =
       scope === 'today'
-        ? `📅 جدول جلسات اليوم (${todayDate}) — ${officeName}`
-        : `📅 جدول جلسات الأسبوع (${todayDate} إلى ${weekEndDate}) — ${officeName}`;
+        ? `📅 جدول جلسات اليوم (${formatIsoDate(todayDate, calendarMode)}) — ${officeName}`
+        : `📅 جدول جلسات الأسبوع (${formatIsoDate(todayDate, calendarMode)} إلى ${formatIsoDate(weekEndDate, calendarMode)}) — ${officeName}`;
     if (list.length === 0) {
       setActionError(scope === 'today' ? 'لا توجد جلسات مجدولة لليوم لمشاركتها.' : 'لا توجد جلسات مجدولة خلال الأسبوع القادم.');
       return;
     }
     const lines = list.map(
       (h, idx) =>
-        `${idx + 1}. ${h.hearingDate} الساعة ${h.hearingTime} | ${h.courtNameSnapshot || 'المحكمة'}${h.hallOrJudge ? ` (${h.hallOrJudge})` : ''}\n   قضية: ${h.caseNumberSnapshot || '—'} — الموكل: ${h.clientNameSnapshot || '—'}\n   الغرض: ${h.purpose}`
+        `${idx + 1}. ${formatIsoDate(h.hearingDate, calendarMode)} الساعة ${h.hearingTime} | ${h.courtNameSnapshot || 'المحكمة'}${h.hallOrJudge ? ` (${h.hallOrJudge})` : ''}\n   قضية: ${h.caseNumberSnapshot || '—'} — الموكل: ${h.clientNameSnapshot || '—'}\n   الغرض: ${h.purpose}`
     );
     const message = `${header}\n\n${lines.join('\n\n')}`;
     const url = buildWhatsappReminderUrl({ message });
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
-  const monthTitle = new Date(monthCursor.year, monthCursor.month, 1).toLocaleDateString('ar-JO', {
-    month: 'long',
-    year: 'numeric',
-  });
+  const monthTitle = formatMonthHeading(monthCursor.year, monthCursor.month, calendarMode);
 
   return (
     <div className="space-y-5">
@@ -629,13 +634,13 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
             <h1 className="text-lg font-bold">{data.settings?.officeName || 'مكتب المحامي حمزه الشرعة'}</h1>
             <p className="text-xs text-slate-600">
               {printRollScope === 'today'
-                ? `جدول جلسات اليوم — ${todayDate}`
-                : `جدول جلسات الأسبوع — من ${todayDate} إلى ${weekEndDate}`}
+                ? `جدول جلسات اليوم — ${formatIsoDate(todayDate, calendarMode)}`
+                : `جدول جلسات الأسبوع — من ${formatIsoDate(todayDate, calendarMode)} إلى ${formatIsoDate(weekEndDate, calendarMode)}`}
             </p>
           </div>
           <div className="text-xs text-slate-600 text-left">
             <div>عدد الجلسات: {activePrintHearings.length}</div>
-            <div>تاريخ الطباعة: {todayDate}</div>
+            <div>تاريخ الطباعة: {formatIsoDate(todayDate, calendarMode)}</div>
           </div>
         </div>
         {activePrintHearings.length === 0 ? (
@@ -655,8 +660,8 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
               {activePrintHearings.map((h, idx) => (
                 <tr key={h.id}>
                   <td className="border border-slate-400 p-2">{idx + 1}</td>
-                  <td className="border border-slate-400 p-2 font-mono whitespace-nowrap">
-                    {h.hearingDate} · {h.hearingTime}
+                  <td className="border border-slate-400 p-2 tabular-nums whitespace-nowrap">
+                    {formatIsoDate(h.hearingDate, calendarMode)} · {h.hearingTime}
                   </td>
                   <td className="border border-slate-400 p-2">
                     <div className="font-semibold">{h.courtNameSnapshot || '—'}</div>
@@ -700,7 +705,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
             <div className="overflow-x-auto">
               <table className="w-full text-right border-collapse">
                 <thead>
-                  <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-slate-500">
+                  <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-[#574843] dark:text-[#C7B8B0]">
                     <th className="py-3 px-4 font-medium">التاريخ والوقت</th>
                     <th className="py-3 px-4 font-medium">القضية</th>
                     <th className="py-3 px-4 font-medium">المحكمة</th>
@@ -712,14 +717,14 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
                 <tbody className="divide-y divide-[#8E5C4A]/10 dark:divide-[#EBD0C0]/10 text-sm">
                   {hearings.map((h) => (
                     <tr key={h.id} className="hover:bg-[#EFE4D8]/50 dark:hover:bg-[#2F2731]/50">
-                      <td className="py-3 px-4 font-mono text-xs tabular-nums">
-                        <div className="font-semibold text-slate-900 dark:text-white">{h.hearingDate}</div>
-                        <div className="text-slate-500">{h.hearingTime}</div>
+                      <td className="py-3 px-4 text-xs tabular-nums">
+                        <div className="font-semibold text-slate-900 dark:text-white">{formatIsoDate(h.hearingDate, calendarMode)}</div>
+                        <div className="text-[#574843] dark:text-[#C7B8B0] font-mono">{h.hearingTime}</div>
                       </td>
                       <td className="py-3 px-4">
                         <button type="button" onClick={() => onOpenCase(h.caseId)} className="text-right hover:underline cursor-pointer">
                           <div className="font-semibold text-slate-900 dark:text-white text-xs">{h.caseTitleSnapshot || 'ملف القضية'}</div>
-                          <div className="text-[11px] font-mono text-slate-500">{h.caseNumberSnapshot} · {h.clientNameSnapshot}</div>
+                          <div className="text-[11px] font-mono text-[#574843] dark:text-[#C7B8B0]">{h.caseNumberSnapshot} · {h.clientNameSnapshot}</div>
                         </button>
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{h.courtNameSnapshot || '—'}</td>
@@ -844,7 +849,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-7 gap-1 text-center text-xs font-medium text-slate-500">
+          <div className="grid grid-cols-7 gap-1 text-center text-xs font-medium text-[#574843] dark:text-[#C7B8B0]">
             {WEEKDAYS_AR.map((d) => <div key={d} className="py-2">{d}</div>)}
           </div>
           <div className="grid grid-cols-7 gap-1">
@@ -864,7 +869,18 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
                       : 'border-transparent'
                   }`}
                 >
-                  {cell.dayNum && <div className="text-xs font-mono font-semibold text-slate-700 dark:text-slate-300 mb-1">{cell.dayNum}</div>}
+                  {cell.dayNum && cell.dateIso && (
+                    <div className="flex items-baseline justify-between gap-1 mb-1">
+                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
+                        {calendarMode === 'hijri' ? formatHijriDayShort(cell.dateIso) : cell.dayNum}
+                      </span>
+                      {calendarMode === 'hijri' && (
+                        <span className="text-[10px] font-mono text-[#574843] dark:text-[#C7B8B0] tabular-nums">
+                          {cell.dayNum}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <div className="space-y-1">
                     {dayHearings.slice(0, 2).map((h) => (
                       <button
@@ -896,7 +912,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
       <Modal
         open={Boolean(calendarDayModalDate)}
         onClose={() => setCalendarDayModalDate(null)}
-        title={`جميع جلسات يوم ${calendarDayModalDate ?? ''}`}
+        title={`جميع جلسات يوم ${calendarDayModalDate ? formatIsoDate(calendarDayModalDate, calendarMode) : ''}`}
         maxWidthClass="max-w-lg"
       >
         {calendarDayModalDate && (
@@ -912,7 +928,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
                     <div className="text-xs font-bold text-[#2C2422] dark:text-[#F5EDE4]">
                       {h.hearingTime} — قضية {h.caseNumberSnapshot} ({h.clientNameSnapshot})
                     </div>
-                    <div className="text-[11px] text-[#6E5F5A] dark:text-[#B6A69E] truncate">
+                    <div className="text-[11px] text-[#574843] dark:text-[#C7B8B0] truncate">
                       {h.courtNameSnapshot || '—'} · {h.purpose}
                     </div>
                   </div>
@@ -975,7 +991,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
             return (
               <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/35 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 space-y-1">
                 <div className="font-bold">
-                  تنبيه تعارض مواعيد ({conflicts.length}) للمحامي المسؤول في نفس اليوم ({hearingDate}):
+                  تنبيه تعارض مواعيد ({conflicts.length}) للمحامي المسؤول في نفس اليوم ({formatIsoDate(hearingDate, calendarMode)}):
                 </div>
                 {conflicts.slice(0, 3).map((c) => (
                   <div key={c.id} className="text-[11px]">
@@ -1058,8 +1074,8 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
               <div className="font-bold text-[#2C2422] dark:text-[#F5EDE4]">
                 قضية {quickCourtHearing.caseNumberSnapshot} — {quickCourtHearing.caseTitleSnapshot || 'ملف القضية'}
               </div>
-              <div className="text-[11px] text-[#6E5F5A] dark:text-[#B6A69E]">
-                {quickCourtHearing.courtNameSnapshot || 'المحكمة'} · جلسة {quickCourtHearing.hearingDate} ({quickCourtHearing.hearingTime})
+              <div className="text-[11px] text-[#574843] dark:text-[#C7B8B0]">
+                {quickCourtHearing.courtNameSnapshot || 'المحكمة'} · جلسة {formatIsoDate(quickCourtHearing.hearingDate, calendarMode)} ({quickCourtHearing.hearingTime})
               </div>
             </div>
 
@@ -1133,7 +1149,7 @@ export const HearingsView: React.FC<HearingsViewProps> = ({
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleDeleteHearing}
         title="نقل الجلسة إلى سلة المحذوفات"
-        description={`هل تريد نقل جلسة تاريخ ${deleteTarget?.hearingDate} (${deleteTarget?.purpose}) إلى سلة المحذوفات؟ يمكن للمالك استعادتها لاحقاً.`}
+        description={`هل تريد نقل جلسة تاريخ ${formatIsoDate(deleteTarget?.hearingDate, calendarMode)} (${deleteTarget?.purpose}) إلى سلة المحذوفات؟ يمكن للمالك استعادتها لاحقاً.`}
         confirmLabel="نقل إلى سلة المحذوفات"
         danger
         busy={saving}

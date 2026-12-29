@@ -24,6 +24,7 @@ import {
   RefreshCw,
   Search,
   ChevronDown,
+  ChevronLeft,
   Landmark,
 } from 'lucide-react';
 import type { ModuleId, ModuleNavigationOptions, OfficeDataBundle, UserProfile } from '../types/legal';
@@ -33,7 +34,7 @@ import {
   canCreateCase,
   canCreateClient,
 } from '../lib/permissions';
-import { USER_ROLE_LABELS } from '../lib/jordanCatalog';
+import { USER_ROLE_LABELS, type CalendarMode } from '../lib/jordanCatalog';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 import { GlobalSearchModal } from './GlobalSearchModal';
 import { NotificationsPopover } from './NotificationsPopover';
@@ -263,12 +264,33 @@ export const MODULE_TITLES: Record<ModuleId, string> = {
   settings: 'الإعدادات والنسخ الاحتياطي',
 };
 
+export interface BreadcrumbItem {
+  label: string;
+  onClick?: () => void;
+}
+
+export function getSubmenuLabel(
+  moduleId: ModuleId,
+  submenuKey: string | null | undefined
+): string | undefined {
+  if (!submenuKey) return undefined;
+  for (const group of NAV_GROUPS) {
+    const item = group.items.find((entry) => entry.id === moduleId);
+    const sub = item?.submenus?.find((s) => s.key === submenuKey);
+    if (sub) return sub.label;
+  }
+  return undefined;
+}
+
 interface AppShellProps {
   activeModule: ModuleId;
   activeSubmenuKey?: string | null;
   onSelectModule: (m: ModuleId, options?: ModuleNavigationOptions) => void;
   onOpenCase: (caseId: string) => void;
   breadcrumbSub?: string;
+  breadcrumbs?: BreadcrumbItem[];
+  calendarMode: CalendarMode;
+  onChangeCalendarMode: (next: CalendarMode) => void;
   user: UserProfile;
   data: OfficeDataBundle;
   officeName: string;
@@ -288,6 +310,9 @@ export const AppShell: React.FC<AppShellProps> = ({
   onSelectModule,
   onOpenCase,
   breadcrumbSub,
+  breadcrumbs,
+  calendarMode,
+  onChangeCalendarMode,
   user,
   data,
   officeName,
@@ -567,6 +592,37 @@ export const AppShell: React.FC<AppShellProps> = ({
           </button>
         )}
 
+        <div
+          role="group"
+          aria-label="نظام التاريخ"
+          className="grid grid-cols-2 p-1 rounded-xl bg-black/25 border border-white/10 text-[11px] font-semibold"
+        >
+          <button
+            type="button"
+            aria-pressed={calendarMode === 'gregorian'}
+            onClick={() => onChangeCalendarMode('gregorian')}
+            className={`px-2 py-1.5 rounded-lg transition-colors cursor-pointer ${
+              calendarMode === 'gregorian'
+                ? 'bg-[#9E4735] text-[#FFFDF9] shadow-sm'
+                : 'text-[#CEBCB2] hover:text-white'
+            }`}
+          >
+            ميلادي
+          </button>
+          <button
+            type="button"
+            aria-pressed={calendarMode === 'hijri'}
+            onClick={() => onChangeCalendarMode('hijri')}
+            className={`px-2 py-1.5 rounded-lg transition-colors cursor-pointer ${
+              calendarMode === 'hijri'
+                ? 'bg-[#9E4735] text-[#FFFDF9] shadow-sm'
+                : 'text-[#CEBCB2] hover:text-white'
+            }`}
+          >
+            هجري
+          </button>
+        </div>
+
         <div className="px-3.5 py-2.5 rounded-xl bg-black/25 border border-white/10">
           <div className="text-xs font-semibold text-[#FFF9F2] truncate">{user.fullName}</div>
           <div className="text-[11px] text-[#CEBCB2] truncate mt-0.5">
@@ -585,6 +641,14 @@ export const AppShell: React.FC<AppShellProps> = ({
       </div>
     </div>
   );
+
+  const resolvedBreadcrumbs: BreadcrumbItem[] =
+    breadcrumbs && breadcrumbs.length > 0
+      ? breadcrumbs
+      : [
+          { label: MODULE_TITLES[activeModule] },
+          ...(breadcrumbSub ? [{ label: breadcrumbSub }] : []),
+        ];
 
   return (
     <div className="min-h-screen flex clay-canvas-bg text-[#2C2422] dark:text-[#F5EDE4]" dir="rtl">
@@ -616,30 +680,94 @@ export const AppShell: React.FC<AppShellProps> = ({
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0 overflow-hidden">
-              <span className="font-bold text-[#2C2422] dark:text-[#F5EDE4] truncate">
-                {MODULE_TITLES[activeModule]}
-              </span>
-              {breadcrumbSub && (
-                <>
-                  <span className="hidden sm:inline text-[#9E8B83] shrink-0">/</span>
-                  <span className="hidden sm:inline text-[#6E5F5A] dark:text-[#C5B3AA] truncate">{breadcrumbSub}</span>
-                </>
-              )}
-            </div>
+            <nav
+              aria-label="مسار التنقل"
+              className="flex items-center gap-1 sm:gap-1.5 text-xs sm:text-sm min-w-0 overflow-hidden"
+            >
+              {resolvedBreadcrumbs.map((crumb, idx) => {
+                const isLast = idx === resolvedBreadcrumbs.length - 1;
+                const hideOnMobile = !isLast && resolvedBreadcrumbs.length > 1;
+                return (
+                  <React.Fragment key={`${crumb.label}-${idx}`}>
+                    {idx > 0 && (
+                      <ChevronLeft
+                        className="w-3.5 h-3.5 text-[#7A665F] dark:text-[#B6A39B] shrink-0 hidden sm:inline"
+                        aria-hidden="true"
+                      />
+                    )}
+                    {isLast ? (
+                      <span
+                        aria-current="page"
+                        className="font-bold text-[#2C2422] dark:text-[#F5EDE4] truncate"
+                      >
+                        {crumb.label}
+                      </span>
+                    ) : crumb.onClick ? (
+                      <button
+                        type="button"
+                        onClick={crumb.onClick}
+                        className={`${
+                          hideOnMobile ? 'hidden sm:inline' : 'inline'
+                        } text-[#574843] dark:text-[#C7B8B0] hover:text-[#9E4735] dark:hover:text-[#E5937F] font-medium truncate transition-colors cursor-pointer`}
+                      >
+                        {crumb.label}
+                      </button>
+                    ) : (
+                      <span
+                        className={`${
+                          hideOnMobile ? 'hidden sm:inline' : 'inline'
+                        } text-[#574843] dark:text-[#C7B8B0] font-medium truncate`}
+                      >
+                        {crumb.label}
+                      </span>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </nav>
           </div>
 
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            <div
+              role="group"
+              aria-label="نظام التاريخ"
+              className="hidden sm:inline-flex items-center p-0.5 rounded-xl clay-recessed text-[11px] font-semibold shrink-0"
+            >
+              <button
+                type="button"
+                aria-pressed={calendarMode === 'gregorian'}
+                onClick={() => onChangeCalendarMode('gregorian')}
+                className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${
+                  calendarMode === 'gregorian'
+                    ? 'bg-[#9E4735] text-[#FFFDF9] shadow-xs'
+                    : 'text-[#574843] dark:text-[#C7B8B0] hover:text-[#2C2422] dark:hover:text-[#F5EDE4]'
+                }`}
+              >
+                ميلادي
+              </button>
+              <button
+                type="button"
+                aria-pressed={calendarMode === 'hijri'}
+                onClick={() => onChangeCalendarMode('hijri')}
+                className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${
+                  calendarMode === 'hijri'
+                    ? 'bg-[#9E4735] text-[#FFFDF9] shadow-xs'
+                    : 'text-[#574843] dark:text-[#C7B8B0] hover:text-[#2C2422] dark:hover:text-[#F5EDE4]'
+                }`}
+              >
+                هجري
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="inline-flex items-center gap-2 px-2 sm:px-3 py-1.5 rounded-xl clay-recessed text-[#5E4E4A] dark:text-[#D9C7BE] hover:brightness-95 transition-all cursor-pointer"
+              className="inline-flex items-center gap-2 px-2 sm:px-3 py-1.5 rounded-xl clay-recessed text-[#574843] dark:text-[#D9C7BE] hover:brightness-95 transition-all cursor-pointer"
               title="بحث شامل (Ctrl+K)"
               aria-label="بحث شامل"
             >
               <Search className="w-4 h-4 text-[#9E4735] dark:text-[#DF8671]" />
               <span className="hidden sm:inline text-xs">بحث شامل...</span>
-              <kbd className="hidden md:inline text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-[#FBF7F2] dark:bg-[#221D24] border border-[#8E5C4A]/15 text-[#7A6962]">
+              <kbd className="hidden md:inline text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-[#FBF7F2] dark:bg-[#221D24] border border-[#8E5C4A]/15 text-[#574843] dark:text-[#C7B8B0]">
                 Ctrl+K
               </kbd>
             </button>
@@ -654,7 +782,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               type="button"
               onClick={onRefresh}
               disabled={refreshing}
-              className="p-1.5 sm:p-2 rounded-xl text-[#5E4E4A] dark:text-[#D9C7BE] hover:bg-[#EFE4D8] dark:hover:bg-[#2F2731] transition-colors cursor-pointer disabled:opacity-50"
+              className="p-1.5 sm:p-2 rounded-xl text-[#574843] dark:text-[#D9C7BE] hover:bg-[#EFE4D8] dark:hover:bg-[#2F2731] transition-colors cursor-pointer disabled:opacity-50"
               title="تحديث البيانات"
               aria-label="تحديث البيانات"
             >
@@ -663,7 +791,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             <button
               type="button"
               onClick={onToggleDark}
-              className="p-1.5 sm:p-2 rounded-xl text-[#5E4E4A] dark:text-[#D9C7BE] hover:bg-[#EFE4D8] dark:hover:bg-[#2F2731] transition-colors cursor-pointer"
+              className="p-1.5 sm:p-2 rounded-xl text-[#574843] dark:text-[#D9C7BE] hover:bg-[#EFE4D8] dark:hover:bg-[#2F2731] transition-colors cursor-pointer"
               title={darkMode ? 'الوضع الفاتح' : 'الوضع الداكن'}
               aria-label={darkMode ? 'تفعيل الوضع الفاتح' : 'تفعيل الوضع الداكن'}
             >

@@ -8,7 +8,8 @@ import type {
   PowerOfAttorney,
   UserProfile,
 } from '../types/legal';
-import { POA_STATUS_LABELS, POA_TYPE_LABELS, todayIso } from '../lib/jordanCatalog';
+import { formatIsoDate, POA_STATUS_LABELS, POA_TYPE_LABELS, todayIso } from '../lib/jordanCatalog';
+import { useCalendarMode } from '../hooks/useCalendarMode';
 import {
   cleanText,
   formatUserFriendlyError,
@@ -38,6 +39,7 @@ export const PoaView: React.FC<PoaViewProps> = ({
   navIntent,
   navIntentNonce = 0,
 }) => {
+  const [calendarMode] = useCalendarMode();
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [quickClientOpen, setQuickClientOpen] = useState(false);
@@ -212,7 +214,7 @@ export const PoaView: React.FC<PoaViewProps> = ({
           <div className="overflow-x-auto">
             <table className="w-full text-right border-collapse">
               <thead>
-                <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-slate-500">
+                <tr className="border-b border-[#8E5C4A]/15 dark:border-[#EBD0C0]/10 bg-[#EFE4D8]/65 dark:bg-[#1A161C]/75 text-xs text-[#574843] dark:text-[#C7B8B0]">
                   <th className="py-3 px-4 font-medium">رقم الوكالة</th>
                   <th className="py-3 px-4 font-medium">الموكل</th>
                   <th className="py-3 px-4 font-medium">النوع</th>
@@ -232,8 +234,8 @@ export const PoaView: React.FC<PoaViewProps> = ({
                       <td className="py-3 px-4 font-medium text-slate-900 dark:text-white">{p.clientNameSnapshot}</td>
                       <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{POA_TYPE_LABELS[p.poaType]}</td>
                       <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">{p.notaryOffice}</td>
-                      <td className="py-3 px-4 font-mono text-xs tabular-nums">{p.issueDate}</td>
-                      <td className="py-3 px-4 font-mono text-xs tabular-nums">{p.expiryDate || 'غير محدد'}</td>
+                      <td className="py-3 px-4 text-xs tabular-nums">{formatIsoDate(p.issueDate, calendarMode)}</td>
+                      <td className="py-3 px-4 text-xs tabular-nums">{p.expiryDate ? formatIsoDate(p.expiryDate, calendarMode) : 'غير محدد'}</td>
                       <td className="py-3 px-4">
                         <StatusLabel
                           tone={expiredSoon || p.status === 'revoked' ? 'danger' : p.status === 'expired' ? 'warning' : 'success'}

@@ -69,6 +69,7 @@ import {
 } from '../lib/attachmentsVault';
 import { formatFileSize } from '../lib/localAttachmentsDb';
 import { formatTimestamp, JORDAN_CITIES } from '../lib/jordanCatalog';
+import { useCalendarMode } from '../hooks/useCalendarMode';
 import { canManageBackups } from '../lib/permissions';
 import { ConfirmActionModal, inputClass, labelClass, StatusLabel } from '../components/UiPrimitives';
 
@@ -96,6 +97,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   initialTab,
   initialTabNonce,
 }) => {
+  const [calendarMode] = useCalendarMode();
   const isOwner = user.role === 'owner' && user.isActive;
   const hasBackupAccess = canManageBackups(user);
   const resolvedInitialTab: 'general' | 'trash' | 'backup' = !isOwner && hasBackupAccess
@@ -1273,7 +1275,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div className="font-semibold text-slate-900 dark:text-white">النسخة الاحتياطية المشفّرة</div>
                   <div className="text-[11px] text-slate-500 mt-0.5">
                     {backupRecent
-                      ? `آخر نسخة خلال 7 أيام (${formatTimestamp(effectiveLastBackupAt)})`
+                      ? `آخر نسخة خلال 7 أيام (${formatTimestamp(effectiveLastBackupAt, calendarMode)})`
                       : 'يُوصى بأخذ نسخة مشفّرة AES-256 أسبوعياً من تبويب النسخ الاحتياطي.'}
                   </div>
                 </div>
@@ -1322,7 +1324,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                     <div className="text-xs text-slate-500 mt-0.5">
                       النوع: {item.collectionLabel}
-                      {item.deletedAt ? ` • تاريخ الحذف: ${formatTimestamp(item.deletedAt)}` : ''}
+                      {item.deletedAt ? ` • تاريخ الحذف: ${formatTimestamp(item.deletedAt, calendarMode)}` : ''}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1407,9 +1409,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <span>آخر نسخة معتمدة (توقيت الأردن):</span>
                     <span className="font-semibold text-slate-900 dark:text-white">
                       {backupStatus?.approvedBackupDateAmman
-                        ? `${backupStatus.approvedBackupDateAmman} (${formatTimestamp(backupStatus.approvedCompletedAtIso || effectiveLastBackupAt)})`
+                        ? `${backupStatus.approvedBackupDateAmman} (${formatTimestamp(backupStatus.approvedCompletedAtIso || effectiveLastBackupAt, calendarMode)})`
                         : effectiveLastBackupAt
-                          ? formatTimestamp(effectiveLastBackupAt)
+                          ? formatTimestamp(effectiveLastBackupAt, calendarMode)
                           : 'لم يتم اعتماد نسخة بعد'}
                     </span>
                   </div>
@@ -2112,7 +2114,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-slate-600 dark:text-slate-300">
                     <div>المكتب: <strong className="text-slate-900 dark:text-white">{dryRunResult.verified.payload.officeName}</strong></div>
-                    <div>تاريخ التصدير: <strong className="text-slate-900 dark:text-white">{formatTimestamp(dryRunResult.verified.payload.exportedAt)}</strong></div>
+                    <div>تاريخ التصدير: <strong className="text-slate-900 dark:text-white">{formatTimestamp(dryRunResult.verified.payload.exportedAt, calendarMode)}</strong></div>
                     <div>بواسطة: <strong className="text-slate-900 dark:text-white" dir="ltr">{dryRunResult.verified.payload.exportedBy}</strong></div>
                     <div className="tabular-nums">إجمالي السجلات بالنسخة: <strong>{dryRunResult.preview.totalInBackup}</strong></div>
                     <div className="tabular-nums text-emerald-700 dark:text-emerald-400">سجلات ناقصة ستُنشأ: <strong>{dryRunResult.preview.missingCount}</strong></div>
@@ -2319,7 +2321,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800 space-y-2.5 text-xs">
                   <div className="font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4" />
-                    تقرير نتيجة الاستعادة ({formatTimestamp(restoreReport.restoredAt)})
+                    تقرير نتيجة الاستعادة ({formatTimestamp(restoreReport.restoredAt, calendarMode)})
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-emerald-900 dark:text-emerald-300 tabular-nums">
                     <div>الوضع: <strong>{restoreReport.mode === 'skip_existing' ? 'حماية البيانات الحالية' : 'دمج'}</strong></div>
@@ -2385,7 +2387,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           restorePreviewExpired
             ? 'انتهت صلاحية معاينة النسخة الاحتياطية بعد مرور 5 دقائق وتم مسح البيانات المفكوكة وكلمة المرور من الذاكرة تلقائياً حفاظاً على السرية. يرجى إغلاق هذه النافذة وإعادة اختيار ملف النسخة وفحصه لإنشاء معاينة جديدة قبل تنفيذ الاستعادة.'
             : dryRunResult
-              ? `سيتم تنفيذ الاستعادة من النسخة المؤرخة (${formatTimestamp(dryRunResult.verified.payload.exportedAt)}) بوضع «${
+              ? `سيتم تنفيذ الاستعادة من النسخة المؤرخة (${formatTimestamp(dryRunResult.verified.payload.exportedAt, calendarMode)}) بوضع «${
                   restoreMode === 'skip_existing'
                     ? 'حماية البيانات الحالية وتخطي الموجود مسبقاً'
                     : 'دمج وتحديث السجلات الموجودة'
